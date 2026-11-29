@@ -1122,9 +1122,11 @@ export class IVRSystem {
       if (process.env.FS_AUDIO_STREAM_ENABLED === 'true') {
         const port = process.env.MEDIA_STREAM_WS_PORT || '3004';
         const addr = config.freeswitch.listenAddress;
-        const streamUrl = `ws://${addr}:${port}/${endpoint.uuid}?provider=freeswitch&mode=log`;
+        const mode = process.env.FS_AUDIO_STREAM_MODE || 'log';
+        const streamUrl = `ws://${addr}:${port}/${endpoint.uuid}?provider=freeswitch&mode=${mode}`;
         try {
-          this.ms!.api(`uuid_audio_stream ${endpoint.uuid} start ${streamUrl} mono 16k`, (res: any) => {
+          // 8k matches the 8 kHz mu-law every Transcriber expects (no resampling on our side).
+          this.ms!.api(`uuid_audio_stream ${endpoint.uuid} start ${streamUrl} mono 8k`, (res: any) => {
             const body = res?.body || res?.getBody?.() || '';
             if (body.startsWith('-ERR')) console.warn(`⚠️ IVR: audio stream: ${body.trim()} [${callId}]`);
             else console.log(`🎤 IVR: audio stream started [${callId}]`);

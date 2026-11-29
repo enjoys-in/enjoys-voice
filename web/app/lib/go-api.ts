@@ -663,7 +663,7 @@ export interface GoWebhookInput {
 // ─── AI voice agents (per-user configurable speech agents) ──────────
 
 /** Selectable speech-to-text providers for an AI agent. */
-export const GO_AI_AGENT_STT_PROVIDERS = ["speechmatics", "deepgram"] as const;
+export const GO_AI_AGENT_STT_PROVIDERS = ["speechmatics", "deepgram", "vosk"] as const;
 /** Selectable LLM providers for an AI agent. */
 export const GO_AI_AGENT_LLM_PROVIDERS = ["openai", "gemini"] as const;
 /** Selectable text-to-speech providers for an AI agent. */

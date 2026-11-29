@@ -47,7 +47,7 @@ func (AiAgent) TableName() string { return "ai_agents" }
 // the dashboard and the Node runtime registry stay in lock-step.
 var (
 	// AiAgentSttProviders are the supported speech-to-text engines.
-	AiAgentSttProviders = []string{"speechmatics", "deepgram"}
+	AiAgentSttProviders = []string{"speechmatics", "deepgram", "vosk"}
 	// AiAgentLlmProviders are the supported LLM engines.
 	AiAgentLlmProviders = []string{"openai", "gemini"}
 	// AiAgentTtsProviders are the supported text-to-speech engines.

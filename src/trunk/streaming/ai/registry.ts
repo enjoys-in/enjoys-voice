@@ -10,6 +10,7 @@ import { streamingConfig } from "../config";
 import type { Responder, Synthesizer, Transcriber } from "./brain";
 import { SpeechmaticsTranscriber } from "./speechmatics.transcriber";
 import { DeepgramTranscriber } from "./providers/stt/deepgram.transcriber";
+import { VoskTranscriber } from "./providers/stt/vosk.transcriber";
 import { OpenAiResponder } from "./providers/llm/openai.responder";
 import { GeminiResponder } from "./providers/llm/gemini.responder";
 import { DeepgramSynthesizer } from "./providers/tts/deepgram.synthesizer";
@@ -27,6 +28,8 @@ export function createTranscriber(provider: SttProvider, language: string): Tran
   switch (provider) {
     case "deepgram":
       return new DeepgramTranscriber({ apiKey: streamingConfig.ai.deepgramApiKey, language });
+    case "vosk":
+      return new VoskTranscriber({ url: streamingConfig.ai.voskUrl });
     case "speechmatics":
     default:
       return new SpeechmaticsTranscriber(language);

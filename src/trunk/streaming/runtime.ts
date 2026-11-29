@@ -14,10 +14,11 @@ import {
   createDefaultBrain,
 } from "./ai/ai.handlers";
 import { buildBrainFromAgent } from "./ai/agent.brain";
+import { createTranscribeHandlers } from "./transcribe.handlers";
 import type { AgentRuntimeConfig } from "./ai/providers/types";
 import type { MediaStreamHandlers } from "./types";
 
-export type MediaStreamMode = "log" | "bridge" | "ai" | "auto";
+export type MediaStreamMode = "log" | "bridge" | "ai" | "transcribe" | "auto";
 
 /** Resolve a per-call agent config from the `agentId` stream parameter. */
 export type AgentResolver = (agentId: string) => Promise<AgentRuntimeConfig | undefined>;
@@ -136,6 +137,7 @@ function buildAiHandlers(resolveAgent?: AgentResolver): MediaStreamHandlers {
  *   auto   (default) route each call by its `mode` param: bridge | ai
  *   bridge force every call to a browser listener (also starts the bridge WS)
  *   ai     force the voice agent for every call
+ *   transcribe  live speech-to-text for every call (LIVE_STT_PROVIDER)
  *   log    log frame activity only (no audio routing)
  */
 export function createMediaStreamRuntime(
@@ -153,6 +155,7 @@ export function createMediaStreamRuntime(
       {
         bridge: bridge.handlers(),
         ai: buildAiHandlers(opts.resolveAgent),
+        transcribe: createTranscribeHandlers(),
         log: createLogHandlers(),
       },
       "bridge",
@@ -162,6 +165,8 @@ export function createMediaStreamRuntime(
     handlers = bridge.handlers();
   } else if (mode === "ai") {
     handlers = buildAiHandlers(opts.resolveAgent);
+  } else if (mode === "transcribe") {
+    handlers = createTranscribeHandlers();
   } else {
     handlers = createLogHandlers();
   }
