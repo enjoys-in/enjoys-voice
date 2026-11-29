@@ -54,6 +54,18 @@ type Config struct {
 	// gate both read the same window (CALLER_ID_VERIFY_TTL_DAYS) so they agree on
 	// when a verification has gone stale. Zero disables expiry.
 	CallerIDVerifyTTL time.Duration
+	// InternalAPIKey authenticates Node → Go calls on /internal/*. Empty disables them.
+	InternalAPIKey string
+	Tts            TtsConfig
+}
+
+// TtsConfig points at the Kokoro TTS server used to pre-render IVR prompts.
+// An empty KokoroURL disables rendering and the engine falls back to Piper.
+type TtsConfig struct {
+	KokoroURL   string
+	KokoroModel string
+	Voice       string
+	Timeout     time.Duration
 }
 
 // BillingConfig controls the prepaid wallet. When PrepaidEnabled is false the
@@ -175,6 +187,13 @@ func Load() *Config {
 		// Days a verified caller ID stays fresh; 0 disables expiry. Converted to a
 		// duration here so the service can compare against caller_id_verified_at.
 		CallerIDVerifyTTL: time.Duration(getEnvInt("CALLER_ID_VERIFY_TTL_DAYS", 90)) * 24 * time.Hour,
+		InternalAPIKey:    getEnv("INTERNAL_API_KEY", ""),
+		Tts: TtsConfig{
+			KokoroURL:   getEnv("KOKORO_URL", ""),
+			KokoroModel: getEnv("KOKORO_MODEL", "kokoro"),
+			Voice:       getEnv("KOKORO_VOICE", "af_heart"),
+			Timeout:     getEnvDuration("KOKORO_TIMEOUT", 45*time.Second),
+		},
 	}
 }
 

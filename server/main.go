@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"os"
+	"path/filepath"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/audio"
 	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
@@ -15,6 +16,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/router"
 	"github.com/enjoys-in/enjoys-voice/api/internal/service"
 	"github.com/enjoys-in/enjoys-voice/api/internal/token"
+	"github.com/enjoys-in/enjoys-voice/api/internal/tts"
 	"github.com/enjoys-in/enjoys-voice/api/internal/twilio"
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/postgres"
@@ -99,6 +101,16 @@ func main() {
 	aiAgentRepo := repository.NewAiAgentRepository(db)
 	edgeRepo := repository.NewEdgeRepository(db)
 
+	// ─── Audio ───────────────────────────────────────────
+	// ffmpeg-backed transcoder for normalizing IVR sound uploads to the
+	// FreeSWITCH-canonical WAV. Disabled gracefully when no ffmpeg is present.
+	transcoder := audio.NewTranscoder(cfg.FFmpegPath)
+
+	// ─── TTS ─────────────────────────────────────────────
+	ttsDir := filepath.Join(cfg.IvrDir, "tts")
+	kokoro := tts.NewKokoro(cfg.Tts.KokoroURL, cfg.Tts.KokoroModel, cfg.Tts.Timeout)
+	ttsSvc := service.NewTtsService(kokoro, transcoder, valkey, ttsDir, cfg.Tts.Voice)
+
 	// ─── Services ────────────────────────────────────────
 	authSvc := service.NewAuthService(userRepo, settingsRepo, valkey)
 	userSvc := service.NewUserService(userRepo, settingsRepo, blockRepo, fwdRepo, soundRepo, valkey)
@@ -107,7 +119,7 @@ func main() {
 	blockSvc := service.NewBlockService(blockRepo, userRepo, valkey)
 	fwdSvc := service.NewForwardingService(fwdRepo, userRepo, valkey)
 	soundSvc := service.NewSoundService(soundRepo, userRepo, valkey)
-	ivrSvc := service.NewIvrService(ivrRepo, valkey)
+	ivrSvc := service.NewIvrService(ivrRepo, valkey, ttsSvc)
 	auditSvc := service.NewAuditService(auditRepo)
 	vmSvc := service.NewVoicemailService(vmRepo)
 	systemSettingsSvc := service.NewSystemSettingsService(systemSettingsRepo)
@@ -134,11 +146,6 @@ func main() {
 	// ─── Tokens ──────────────────────────────────────────
 	tokenMgr := token.NewManager(cfg.JWTSecret, cfg.JWTIssuer, cfg.AccessTTL, cfg.RefreshTTL)
 
-	// ─── Audio ───────────────────────────────────────────
-	// ffmpeg-backed transcoder for normalizing IVR sound uploads to the
-	// FreeSWITCH-canonical WAV. Disabled gracefully when no ffmpeg is present.
-	transcoder := audio.NewTranscoder(cfg.FFmpegPath)
-
 	// ─── Handlers ────────────────────────────────────────
 	handlers := &router.Handlers{
 		Auth:           handler.NewAuthHandler(authSvc, otpSvc, tokenMgr, cfg.Sip, cfg.Cookie),
@@ -164,6 +171,7 @@ func main() {
 		Webhook:        handler.NewWebhookHandler(webhookSvc),
 		AiAgent:        handler.NewAiAgentHandler(aiAgentSvc),
 		Edge:           handler.NewEdgeHandler(edgeSvc, cfg.VoicemailDir),
+		Tts:            handler.NewTtsHandler(ttsSvc),
 	}
 
 	// ─── Ensure upload dir ───────────────────────────────
@@ -174,10 +182,13 @@ func main() {
 	if err := os.MkdirAll(cfg.IvrDir, 0755); err != nil {
 		log.Fatalf("Failed to create IVR sound dir: %v", err)
 	}
+	if err := os.MkdirAll(ttsDir, 0755); err != nil {
+		log.Fatalf("Failed to create TTS cache dir: %v", err)
+	}
 
 	// ─── Router ──────────────────────────────────────────
 	r := gin.Default()
-	router.Setup(r, handlers, tokenMgr, middleware.AdminSet(cfg.AdminExtensions))
+	router.Setup(r, handlers, tokenMgr, middleware.AdminSet(cfg.AdminExtensions), cfg.InternalAPIKey)
 
 	// ─── Start ───────────────────────────────────────────
 	log.Printf("Enjoys Voice API starting on :%s", cfg.Port)

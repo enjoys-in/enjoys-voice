@@ -35,9 +35,10 @@ type Handlers struct {
 	Webhook        *handler.WebhookHandler
 	AiAgent        *handler.AiAgentHandler
 	Edge           *handler.EdgeHandler
+	Tts            *handler.TtsHandler
 }
 
-func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool) {
+func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool, internalKey string) {
 	r.Use(middleware.CORS())
 
 	// Reply with the standard { success, message, data } envelope for unknown
@@ -306,6 +307,14 @@ func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool
 			edge.POST("/cdr", h.Edge.IngestCDR)
 			edge.POST("/voicemail", h.Edge.UploadVoicemail)
 		}
+	}
+
+	// Service-to-service routes for the Node engine. Kept outside /api/g so the
+	// public reverse proxy never exposes them.
+	internal := r.Group("/internal")
+	internal.Use(middleware.RequireInternalKey(internalKey))
+	{
+		internal.POST("/tts/render", h.Tts.Render)
 	}
 
 	// Serve uploaded sounds as static files with aggressive caching

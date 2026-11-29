@@ -4,11 +4,11 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { config, IVRCallState, Department } from '@/core';
-import { DatabaseService } from '@/services';
+import { DatabaseService, PromptCache } from '@/services';
 import { sendConnectorEmail } from '@/services';
 import { runFlow, type FlowRunnerContext, type FlowRunnerHandlers, type FlowResult } from './ivr/flow-runner';
 import type { IvrFlowGraph } from './ivr/flow.types';
-import { DecisionType, UnavailableReason, type RoutingOrchestrator } from '@/modules/routing';
+import { DecisionType, UnavailableReason, TTS_PROMPTS, type RoutingOrchestrator } from '@/modules/routing';
 
 const DEFAULT_DEPARTMENTS: Department[] = [
   { id: 'sales', name: 'Sales', nameHi: 'बिक्री', agents: ['1001', '1002'], queueName: 'sales_queue', maxWait: 120, priority: 2 },
@@ -32,9 +32,15 @@ export class IVRSystem {
     private db: DatabaseService,
     departments?: Department[],
     private routing?: RoutingOrchestrator,
+    private prompts: PromptCache = new PromptCache(),
   ) {
     this.mrf = new Mrf(srf);
     this.departments = departments || DEFAULT_DEPARTMENTS;
+  }
+
+  /** Render the built-in announcements ahead of the first call. */
+  prewarmPrompts(): Promise<void> {
+    return this.prompts.prewarm(Object.values(TTS_PROMPTS));
   }
 
   /** Register a callback to push events (e.g. new voicemail) to users. */
@@ -803,7 +809,7 @@ export class IVRSystem {
    */
   private async playSafe(endpoint: Mrf.Endpoint, file: string): Promise<void> {
     try {
-      await endpoint.play(file);
+      await endpoint.play(await this.prompts.resolve(file));
     } catch (err: any) {
       console.warn(`   ⚠️ play failed for "${file}": ${err?.message}`);
     }
@@ -854,6 +860,7 @@ export class IVRSystem {
     const waitMs = opts.waitMs ?? 7000;
     const tries = Math.max(1, opts.tries ?? 2);
     const label = opts.label || 'prompt';
+    const file = await this.prompts.resolve(prompt);
 
     // Let any DTMF key stop the prompt the instant it is pressed (barge-in).
     await endpoint.execute('set', 'playback_terminators=0123456789*#');
@@ -886,7 +893,7 @@ export class IVRSystem {
 
         // Play the WHOLE prompt. A barge-in keypress resolves via onDtmf
         // before playback finishes; otherwise we wait waitMs for a key after.
-        endpoint.play(prompt)
+        endpoint.play(file)
           .then(() => {
             if (settled) return;            // caller barged in mid-prompt
             timer = setTimeout(() => finish(''), waitMs);

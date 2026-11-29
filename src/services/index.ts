@@ -27,6 +27,7 @@ export type {
 export { ApiKeyService } from './apikey.service';
 export type { ResolvedApiKey, ApiKeyValidation, ApiKeyDenyReason } from './apikey.service';
 export { PushService } from './push.service';
+export { PromptCache } from './tts';
 export type { IncomingCallPush } from './push.service';
 export { createRegistrationStore, MemoryRegistrationStore, RedisRegistrationStore } from './registration';
 export type { RegistrationStore } from './registration';

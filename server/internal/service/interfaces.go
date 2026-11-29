@@ -237,6 +237,11 @@ type IvrService interface {
 	Delete(ctx context.Context, id string) error
 }
 
+type TtsService interface {
+	Render(ctx context.Context, text, voice string) (string, error)
+	PrewarmGraph(graph models.JSONB)
+}
+
 type AuditService interface {
 	Query(ctx context.Context, q repository.AuditQuery) ([]models.AuditLog, error)
 	GetByExtension(ctx context.Context, ext string, limit int) ([]models.AuditLog, error)

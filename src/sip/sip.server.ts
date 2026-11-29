@@ -150,8 +150,12 @@ export class SipServer {
     this.ivr = new IVRSystem(this.srf, this.db, undefined, this.routing);
     if (this.notifyFn) this.ivr.setNotifier(this.notifyFn);
     const ok = await this.ivr.initialize();
-    if (ok) console.log('🎙️ IVR: Ready');
-    else console.warn('⚠️ IVR: Not available (media features disabled)');
+    if (ok) {
+      console.log('🎙️ IVR: Ready');
+      void this.ivr.prewarmPrompts();
+    } else {
+      console.warn('⚠️ IVR: Not available (media features disabled)');
+    }
   }
 
   // ─── SIP Method Handlers ─────────────────────────────

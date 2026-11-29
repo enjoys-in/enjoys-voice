@@ -103,6 +103,15 @@ export interface AppConfig {
     engine: string;
     voice: string;
   };
+  // Kokoro prompts pre-rendered by the Go API (/internal/tts/render) and played
+  // as cached files. Disabled without INTERNAL_API_KEY; `say:` then uses Piper.
+  ttsCache: {
+    enabled: boolean;
+    renderUrl: string;
+    internalKey: string;
+    voice: string;
+    timeoutMs: number;
+  };
   voicemail: {
     enabled: boolean;
     // Path FreeSWITCH writes recordings to (inside the FS container).
@@ -460,6 +469,13 @@ export const config: AppConfig = {
   tts: {
     engine: process.env.TTS_ENGINE || 'tts_commandline',
     voice: process.env.TTS_VOICE || 'en_US-amy-medium',
+  },
+  ttsCache: {
+    enabled: Boolean(process.env.INTERNAL_API_KEY) && process.env.TTS_CACHE_ENABLED !== 'false',
+    renderUrl: (process.env.GO_INTERNAL_URL || 'http://localhost:3003').replace(/\/$/, ''),
+    internalKey: process.env.INTERNAL_API_KEY || '',
+    voice: process.env.KOKORO_VOICE || 'af_heart',
+    timeoutMs: parseInt(process.env.TTS_RENDER_TIMEOUT_MS || '5000'),
   },
   voicemail: {
     enabled: process.env.VOICEMAIL_ENABLED !== 'false',
