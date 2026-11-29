@@ -194,7 +194,11 @@ export interface Voicemail {
   duration?: number;   // seconds
   createdAt: string;
   read: boolean;
+  transcript?: string;
+  transcriptStatus?: TranscriptStatus;
 }
+
+export type TranscriptStatus = 'pending' | 'done' | 'failed';
 
 export interface SipUser {
   extension: string;

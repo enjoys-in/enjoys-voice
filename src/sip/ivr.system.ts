@@ -3,8 +3,8 @@ import Mrf from 'drachtio-fsmrf';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { config, IVRCallState, Department } from '@/core';
-import { DatabaseService, PromptCache } from '@/services';
+import { config, IVRCallState, Department, type Voicemail } from '@/core';
+import { DatabaseService, PromptCache, VoicemailTranscriber } from '@/services';
 import { sendConnectorEmail } from '@/services';
 import { runFlow, type FlowRunnerContext, type FlowRunnerHandlers, type FlowResult } from './ivr/flow-runner';
 import type { IvrFlowGraph } from './ivr/flow.types';
@@ -33,14 +33,19 @@ export class IVRSystem {
     departments?: Department[],
     private routing?: RoutingOrchestrator,
     private prompts: PromptCache = new PromptCache(),
+    private transcriber: VoicemailTranscriber = new VoicemailTranscriber(db),
   ) {
     this.mrf = new Mrf(srf);
     this.departments = departments || DEFAULT_DEPARTMENTS;
+    this.transcriber.onTranscribed((vm) => {
+      this.notifyFn?.(vm.mailbox, 'voicemail_transcribed', { id: vm.id });
+    });
   }
 
-  /** Render the built-in announcements ahead of the first call. */
-  prewarmPrompts(): Promise<void> {
-    return this.prompts.prewarm(Object.values(TTS_PROMPTS));
+  /** Prewarm built-in prompts and resume transcripts interrupted by a restart. */
+  startBackgroundJobs(): void {
+    void this.prompts.prewarm(Object.values(TTS_PROMPTS));
+    void this.transcriber.resumePending();
   }
 
   /** Register a callback to push events (e.g. new voicemail) to users. */
@@ -239,7 +244,7 @@ export class IVRSystem {
       ? Math.round(Number(rec.recordSeconds))
       : Math.round((Date.now() - startedAt) / 1000);
 
-    await this.db.addVoicemail({
+    const voicemail: Voicemail = {
       id,
       mailbox,
       from: callerNumber,
@@ -248,7 +253,10 @@ export class IVRSystem {
       duration,
       createdAt: new Date().toISOString(),
       read: false,
-    });
+      transcriptStatus: this.transcriber.enabled ? 'pending' : undefined,
+    };
+    const rowId = await this.db.addVoicemail(voicemail);
+    this.transcriber.enqueue({ ...voicemail, id: rowId });
 
     this.notifyFn?.(mailbox, 'voicemail', {
       id,

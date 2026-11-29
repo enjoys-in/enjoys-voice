@@ -86,6 +86,8 @@ export interface VoicemailRecord {
   duration?: number;
   createdAt: string;
   read: boolean;
+  transcript?: string;
+  transcriptStatus?: "pending" | "done" | "failed";
 }
 
 export interface VoicemailListResponse {

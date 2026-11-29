@@ -152,7 +152,7 @@ export class SipServer {
     const ok = await this.ivr.initialize();
     if (ok) {
       console.log('🎙️ IVR: Ready');
-      void this.ivr.prewarmPrompts();
+      this.ivr.startBackgroundJobs();
     } else {
       console.warn('⚠️ IVR: Not available (media features disabled)');
     }

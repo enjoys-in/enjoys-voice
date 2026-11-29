@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "../ui/EmptyState";
 import { ListScreenSkeleton } from "./ScreenSkeletons";
 import { useAuthStore, useVoicemailStore } from "../../stores";
-import { api } from "../../lib/api";
+import { api, type VoicemailRecord } from "../../lib/api";
 import { getCachedVoicemailUrl, invalidateCachedVoicemail } from "../../lib/voicemail-cache";
 import { formatPhone } from "../../lib/phone";
 
@@ -215,6 +215,7 @@ export function VoicemailScreen({ onCall }: VoicemailScreenProps) {
                       {formatTime(vm.createdAt)}
                       {vm.duration ? ` · ${formatDuration(vm.duration)}` : ""}
                     </p>
+                    <VoicemailTranscript vm={vm} />
                   </div>
 
                   <Button
@@ -256,4 +257,14 @@ export function VoicemailScreen({ onCall }: VoicemailScreenProps) {
       </ScrollArea>
     </div>
   );
+}
+
+function VoicemailTranscript({ vm }: { vm: VoicemailRecord }) {
+  if (vm.transcriptStatus === "pending") {
+    return <p className="mt-1 text-xs italic text-muted-foreground">Transcribing…</p>;
+  }
+  if (vm.transcriptStatus === "done" && vm.transcript) {
+    return <p className="mt-1 line-clamp-3 text-xs text-foreground/80">“{vm.transcript}”</p>;
+  }
+  return null;
 }

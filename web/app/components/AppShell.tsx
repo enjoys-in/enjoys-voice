@@ -249,7 +249,9 @@ export function AppShell({ initialExtension }: AppShellProps) {
 
   useEffect(() => {
     return onMessage((msg) => {
-      if (msg.type === "call_event" && msg.event === "voicemail") refreshVoicemails(true);
+      if (msg.type === "call_event" && (msg.event === "voicemail" || msg.event === "voicemail_transcribed")) {
+        refreshVoicemails(true);
+      }
     });
   }, [onMessage, refreshVoicemails]);
 

@@ -1,6 +1,6 @@
 import { getPool } from './pool';
 import { config } from '@/core';
-import type { Voicemail } from '@/core';
+import type { Voicemail, TranscriptStatus } from '@/core';
 
 /**
  * Direct CRUD against the shared Postgres `voicemails` table — the single source
@@ -16,6 +16,7 @@ import type { Voicemail } from '@/core';
 function rowToVoicemail(r: {
   id: number; extension: string; from: string; filename: string;
   duration: number | string | null; read: boolean; created_at: Date | string;
+  transcript: string | null; transcript_status: string | null;
 }): Voicemail {
   return {
     id: String(r.id),
@@ -27,6 +28,8 @@ function rowToVoicemail(r: {
     duration: r.duration != null ? Number(r.duration) : undefined,
     createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
     read: !!r.read,
+    transcript: r.transcript || undefined,
+    transcriptStatus: (r.transcript_status || undefined) as TranscriptStatus | undefined,
   };
 }
 
@@ -41,14 +44,38 @@ function parseId(id: string): number | undefined {
   return Number.isInteger(n) && n > 0 ? n : undefined;
 }
 
-const SELECT_COLS = `id, extension, "from", filename, duration, read, created_at`;
+const SELECT_COLS = `id, extension, "from", filename, duration, read, created_at, transcript, transcript_status`;
 
-export async function insertVoicemail(vm: Voicemail): Promise<void> {
-  await getPool().query(
-    `INSERT INTO voicemails (extension, "from", filename, duration, path, read, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [vm.mailbox, vm.from, vm.file, vm.duration ?? 0, absolutePath(vm.file), vm.read, vm.createdAt],
+/** Inserts the row and returns its SERIAL id. */
+export async function insertVoicemail(vm: Voicemail): Promise<string> {
+  const { rows } = await getPool().query(
+    `INSERT INTO voicemails (extension, "from", filename, duration, path, read, created_at, transcript_status)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     RETURNING id`,
+    [vm.mailbox, vm.from, vm.file, vm.duration ?? 0, absolutePath(vm.file), vm.read, vm.createdAt, vm.transcriptStatus ?? ''],
   );
+  return String(rows[0].id);
+}
+
+export async function updateVoicemailTranscript(id: string, status: TranscriptStatus, transcript = ''): Promise<void> {
+  const pid = parseId(id);
+  if (pid === undefined) return;
+  await getPool().query(
+    `UPDATE voicemails SET transcript = $1, transcript_status = $2 WHERE id = $3`,
+    [transcript, status, pid],
+  );
+}
+
+/** Voicemails still waiting for a transcript (e.g. interrupted by a restart). */
+export async function selectPendingTranscripts(limit = 50): Promise<Voicemail[]> {
+  const { rows } = await getPool().query(
+    `SELECT ${SELECT_COLS} FROM voicemails
+      WHERE transcript_status = 'pending'
+      ORDER BY created_at ASC
+      LIMIT $1`,
+    [limit],
+  );
+  return rows.map(rowToVoicemail);
 }
 
 /**

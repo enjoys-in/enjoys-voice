@@ -42,7 +42,7 @@ interface VoicemailRecord {
 export interface StreamingWebhookDeps {
   /** Live database for presence / block / forwarding lookups. Omit = bridge-only. */
   db?: CallRouterDb & {
-    addVoicemail?(vm: VoicemailRecord): Promise<void> | void;
+    addVoicemail?(vm: VoicemailRecord): Promise<unknown> | void;
     /** Resolve the inbound routing rule for a dialed number (for an ai_agent override). */
     getRoutingRule?(
       number: string,

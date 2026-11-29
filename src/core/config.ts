@@ -112,6 +112,14 @@ export interface AppConfig {
     voice: string;
     timeoutMs: number;
   };
+  // faster-whisper (speaches) voicemail transcription. Off without WHISPER_URL.
+  transcription: {
+    enabled: boolean;
+    url: string;
+    model: string;
+    language: string;
+    timeoutMs: number;
+  };
   voicemail: {
     enabled: boolean;
     // Path FreeSWITCH writes recordings to (inside the FS container).
@@ -476,6 +484,13 @@ export const config: AppConfig = {
     internalKey: process.env.INTERNAL_API_KEY || '',
     voice: process.env.KOKORO_VOICE || 'af_heart',
     timeoutMs: parseInt(process.env.TTS_RENDER_TIMEOUT_MS || '5000'),
+  },
+  transcription: {
+    enabled: Boolean(process.env.WHISPER_URL),
+    url: (process.env.WHISPER_URL || '').replace(/\/$/, ''),
+    model: process.env.WHISPER_MODEL || 'Systran/faster-whisper-small',
+    language: process.env.WHISPER_LANGUAGE || '',
+    timeoutMs: parseInt(process.env.WHISPER_TIMEOUT_MS || '600000'),
   },
   voicemail: {
     enabled: process.env.VOICEMAIL_ENABLED !== 'false',

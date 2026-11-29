@@ -1,4 +1,4 @@
-import { CallLog, SipUser, SipRegistration, Voicemail, DbEvent, config, type BalanceDebitJob } from '@/core';
+import { CallLog, SipUser, SipRegistration, Voicemail, DbEvent, config, type BalanceDebitJob, type TranscriptStatus } from '@/core';
 import { EventEmitter } from 'events';
 import {
   loadAllUsers,
@@ -18,6 +18,8 @@ import {
   updateVoicemailRead,
   removeVoicemail,
   countUnreadVoicemails,
+  updateVoicemailTranscript,
+  selectPendingTranscripts,
   loadIvrFlowByExtension,
   loadEnabledIvrFlowExtensions,
   loadConnectorById,
@@ -562,8 +564,17 @@ export class DatabaseService extends EventEmitter {
   // demand. So messages are durable across restarts and shared with the Go
   // dashboard without any sync. These delegate straight to the repo.
 
-  async addVoicemail(vm: Voicemail): Promise<void> {
-    await insertVoicemail(vm);
+  /** Resolves to the new row id. */
+  addVoicemail(vm: Voicemail): Promise<string> {
+    return insertVoicemail(vm);
+  }
+
+  setVoicemailTranscript(id: string, status: TranscriptStatus, transcript?: string): Promise<void> {
+    return updateVoicemailTranscript(id, status, transcript);
+  }
+
+  pendingTranscripts(): Promise<Voicemail[]> {
+    return selectPendingTranscripts();
   }
 
   /** A mailbox's voicemails (newest first) plus its unread count, in one query. */
