@@ -1,46 +1,42 @@
 "use client";
 
-import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { Position, type NodeProps } from "@xyflow/react";
 import { NODE_META } from "../../ivr.constants";
 import type { MenuNode as MenuNodeType } from "../../ivr.types";
-import { NodeShell, PromptPreview } from "./NodeShell";
+import { HandlePin, handleColorFor, NodeShell, PromptPreview } from "./NodeShell";
 
-export function MenuNode({ data, selected }: NodeProps<MenuNodeType>) {
+export function MenuNode({ id, data, selected }: NodeProps<MenuNodeType>) {
+  const color = handleColorFor("menu");
   return (
-    <NodeShell meta={NODE_META.menu} selected={!!selected} title={data.label} width={240}>
-      {/* Input */}
-      <Handle
-        type="target"
-        position={Position.Left}
-        style={{ width: 12, height: 12, background: "#0ea5e9" }}
-      />
+    <NodeShell nodeId={id} meta={NODE_META.menu} selected={!!selected} title={data.label} width={256}>
+      <HandlePin type="target" position={Position.Left} color={color} />
 
       <PromptPreview prompt={data.prompt} />
-      <p className="text-[10px] uppercase tracking-wide text-muted-foreground/70">
-        tries {data.tries} · {Math.round(data.timeoutMs / 1000)}s
+      <p className="text-[10px] uppercase tracking-wider text-muted-foreground/70">
+        {data.tries} tries · {Math.round(data.timeoutMs / 1000)}s timeout
       </p>
 
-      {/* One output handle per digit option, anchored to its row. */}
-      <div className="mt-1 space-y-1">
+      <div className="mt-1 space-y-1.5">
         {data.options.length === 0 && (
-          <p className="italic text-muted-foreground/60">no options</p>
+          <p className="italic text-muted-foreground/60">No key options yet</p>
         )}
         {data.options.map((opt) => (
           <div
             key={opt.id}
-            className="relative flex items-center gap-2 rounded-md bg-muted/40 px-2 py-1"
+            className="relative flex items-center gap-2 rounded-lg border border-border/50 bg-muted/40 px-2 py-1"
           >
-            <span className="flex h-5 w-5 items-center justify-center rounded bg-sky-500/15 font-mono text-[11px] font-semibold text-sky-600 dark:text-sky-400">
+            <span className="flex h-5 min-w-5 items-center justify-center rounded bg-sky-500/15 px-1 font-mono text-[11px] font-semibold text-sky-500">
               {opt.digit}
             </span>
-            <span className="truncate text-[11px] text-foreground/80">
-              {opt.label || <span className="italic text-muted-foreground/60">unlabeled</span>}
+            <span className="truncate text-[11px] text-foreground/85">
+              {opt.label || <span className="italic text-muted-foreground">Unlabeled</span>}
             </span>
-            <Handle
+            <HandlePin
               id={opt.id}
               type="source"
               position={Position.Right}
-              style={{ right: -18, top: "50%", width: 12, height: 12, background: "#0ea5e9" }}
+              color={color}
+              style={{ right: -18, top: "50%" }}
             />
           </div>
         ))}

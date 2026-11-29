@@ -154,15 +154,15 @@ export function FlowCanvas() {
         onEdgeContextMenu={onEdgeContextMenu}
         onPaneContextMenu={onPaneContextMenu}
         onMoveStart={closeMenu}
-        colorMode={"system" as ColorMode}
+        colorMode={"dark" as ColorMode}
         fitView
-        fitViewOptions={{ maxZoom: 0.85, padding: 0.3 }}
+        fitViewOptions={{ maxZoom: 0.9, padding: 0.25 }}
         minZoom={0.2}
         deleteKeyCode={null}
         proOptions={{ hideAttribution: true }}
-        defaultEdgeOptions={{ animated: true }}
+        defaultEdgeOptions={{ animated: true, style: { strokeWidth: 2 } }}
       >
-        <Background gap={16} />
+        <Background gap={20} size={1.2} />
         <Controls />
         <MiniMap pannable zoomable style={{ background: "var(--card)" }} />
       </ReactFlow>

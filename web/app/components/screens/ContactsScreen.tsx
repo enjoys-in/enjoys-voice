@@ -100,11 +100,14 @@ export function ContactsScreen({ onCall }: ContactsScreenProps) {
   };
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="mx-auto flex h-full w-full max-w-3xl flex-col p-4 sm:p-6">
       {/* Header */}
-      <div className="px-4 pt-6 pb-3 space-y-3">
+      <div className="pb-4 space-y-3">
         <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-bold">Contacts</h1>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Contacts</h1>
+            <p className="text-xs text-muted-foreground">Personal directory with live SIP presence.</p>
+          </div>
           <div className="flex items-center gap-1">
             <Button
               size="icon"
@@ -140,7 +143,7 @@ export function ContactsScreen({ onCall }: ContactsScreenProps) {
       )}
 
       {/* Contact list */}
-      <ScrollArea className="flex-1 px-4" ref={scrollRef}>
+      <ScrollArea className="flex-1" ref={scrollRef}>
         <div
           className="space-y-1"
           onTouchStart={handleTouchStart}
