@@ -13,11 +13,7 @@ export function StandardNode({ id, data, selected }: NodeProps<IvrNode>) {
   const color = handleColorFor(data.kind);
 
   const hasInput = data.kind !== "start";
-  const hasOutput =
-    data.kind === "start" ||
-    data.kind === "play" ||
-    data.kind === "email" ||
-    data.kind === "meeting_join";
+  const hasOutput = meta.output === "next";
 
   return (
     <NodeShell nodeId={id} meta={meta} selected={!!selected} title={data.label}>

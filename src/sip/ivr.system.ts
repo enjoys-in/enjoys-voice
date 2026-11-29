@@ -6,6 +6,7 @@ import path from 'path';
 import { config, IVRCallState, Department, type Voicemail } from '@/core';
 import { DatabaseService, PromptCache, VoicemailTranscriber } from '@/services';
 import { runFlow, type FlowRunnerContext, type FlowRunnerHandlers, type FlowResult } from './ivr/flow-runner';
+import { collectDigits } from './ivr/dtmf';
 import { createConnectors, type Connectors } from './ivr/connectors';
 import type { IvrFlowGraph } from './ivr/flow.types';
 import { DecisionType, UnavailableReason, TTS_PROMPTS, type RoutingOrchestrator } from '@/modules/routing';
@@ -952,6 +953,7 @@ export class IVRSystem {
     const handlers: FlowRunnerHandlers = {
       play: (file) => this.playSafe(endpoint, file),
       collect: (prompt, opts) => this.promptAndCollect(endpoint, prompt, opts),
+      collectDigits: (prompt, opts) => collectDigits(endpoint, prompt, opts),
       voicemail: async (mailbox, opts) => {
         await this.captureVoicemail(endpoint, mailbox, state.callerNumber, fromName, opts);
       },

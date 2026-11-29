@@ -3,7 +3,7 @@
 import { Position, type NodeProps } from "@xyflow/react";
 import { NODE_BRANCHES, NODE_META } from "../../ivr.constants";
 import type { IvrNode, IvrNodeData } from "../../ivr.types";
-import { HandlePin, handleColorFor, NodeShell } from "./NodeShell";
+import { HandlePin, handleColorFor, NodeShell, PromptPreview } from "./NodeShell";
 
 /** Canvas renderer for any node with named outputs listed in NODE_BRANCHES. */
 export function BranchNode({ id, data, selected }: NodeProps<IvrNode>) {
@@ -51,6 +51,16 @@ function BranchSummary({ data }: { data: IvrNodeData }) {
               saves {data.assign.map((a) => a.variable || "?").join(", ")}
             </p>
           )}
+        </>
+      );
+    case "collect":
+      return (
+        <>
+          <PromptPreview prompt={data.prompt} />
+          <p className="truncate text-[11px] text-muted-foreground">
+            {data.minDigits}–{data.maxDigits} digits →{" "}
+            <span className="font-mono text-foreground">${"{"}{data.variable || "?"}{"}"}</span>
+          </p>
         </>
       );
     default:

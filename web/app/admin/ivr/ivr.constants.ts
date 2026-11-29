@@ -15,6 +15,7 @@ import {
   Bot,
   Video,
   Webhook,
+  KeyRound,
   PhoneOff,
   type LucideIcon,
 } from "lucide-react";
@@ -42,6 +43,11 @@ export type NodeMeta = {
   addable: boolean;
   /** Flags a preview/experimental block (shown with an “experimental” badge). */
   experimental?: boolean;
+  /**
+   * How the block leaves: one `next` edge, named `branches` (NODE_BRANCHES),
+   * `terminal` (ends the call), or `custom` handles (menu options, condition).
+   */
+  output: "next" | "branches" | "terminal" | "custom";
 };
 
 export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
@@ -52,6 +58,7 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
     icon: PhoneIncoming,
     accent: "text-emerald-500 border-emerald-500/40",
     addable: false,
+    output: "next",
   },
   menu: {
     kind: "menu",
@@ -60,6 +67,7 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
     icon: ListTree,
     accent: "text-sky-500 border-sky-500/40",
     addable: true,
+    output: "custom",
   },
   play: {
     kind: "play",
@@ -68,6 +76,7 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
     icon: Volume2,
     accent: "text-violet-500 border-violet-500/40",
     addable: true,
+    output: "next",
   },
   condition: {
     kind: "condition",
@@ -76,6 +85,7 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
     icon: GitBranch,
     accent: "text-indigo-500 border-indigo-500/40",
     addable: true,
+    output: "custom",
   },
   transfer: {
     kind: "transfer",
@@ -84,6 +94,7 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
     icon: PhoneForwarded,
     accent: "text-amber-500 border-amber-500/40",
     addable: true,
+    output: "terminal",
   },
   voicemail: {
     kind: "voicemail",
@@ -92,6 +103,7 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
     icon: Voicemail,
     accent: "text-pink-500 border-pink-500/40",
     addable: true,
+    output: "terminal",
   },
   email: {
     kind: "email",
@@ -100,6 +112,7 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
     icon: Mail,
     accent: "text-teal-500 border-teal-500/40",
     addable: true,
+    output: "next",
     experimental: true,
   },
   ai_agent: {
@@ -109,6 +122,7 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
     icon: Bot,
     accent: "text-cyan-500 border-cyan-500/40",
     addable: true,
+    output: "terminal",
   },
   meeting_join: {
     kind: "meeting_join",
@@ -117,6 +131,7 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
     icon: Video,
     accent: "text-fuchsia-500 border-fuchsia-500/40",
     addable: true,
+    output: "next",
     experimental: true,
   },
   webhook: {
@@ -126,6 +141,16 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
     icon: Webhook,
     accent: "text-orange-500 border-orange-500/40",
     addable: true,
+    output: "branches",
+  },
+  collect: {
+    kind: "collect",
+    title: "Collect input",
+    description: "Collect several digits (account number, PIN) into a variable.",
+    icon: KeyRound,
+    accent: "text-lime-500 border-lime-500/40",
+    addable: true,
+    output: "branches",
   },
   hangup: {
     kind: "hangup",
@@ -134,12 +159,14 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
     icon: PhoneOff,
     accent: "text-rose-500 border-rose-500/40",
     addable: true,
+    output: "terminal",
   },
 };
 
 /** Palette order (start excluded — it is created with the flow). */
 export const PALETTE_KINDS: IvrNodeKind[] = [
   "menu",
+  "collect",
   "play",
   "condition",
   "transfer",
@@ -164,6 +191,10 @@ export const NODE_BRANCHES: Partial<Record<IvrNodeKind, NodeBranch[]>> = {
   webhook: [
     { id: "success", label: "success", color: "#10b981" },
     { id: "failure", label: "failure", color: "#f43f5e" },
+  ],
+  collect: [
+    { id: "success", label: "valid", color: "#10b981" },
+    { id: "invalid", label: "invalid", color: "#f43f5e" },
   ],
 };
 
@@ -291,6 +322,21 @@ export function defaultNodeData(kind: IvrNodeKind, extension = ""): IvrNodeData 
         body: "",
         timeoutMs: DEFAULT_WEBHOOK_TIMEOUT_MS,
         assign: [],
+      };
+    case "collect":
+      return {
+        kind: "collect",
+        label: "Collect input",
+        prompt: emptyPrompt("Please enter your account number, followed by the pound key."),
+        variable: "account",
+        minDigits: 4,
+        maxDigits: 10,
+        terminator: "#",
+        timeoutMs: 8000,
+        interDigitMs: 3000,
+        tries: DEFAULT_TRIES,
+        pattern: "",
+        invalidPrompt: emptyPrompt("Sorry, that number was not valid."),
       };
     case "hangup":
       return { kind: "hangup", label: "Hang up" };

@@ -9,6 +9,7 @@ import { voicemailNode } from './voicemail.node';
 import { emailNode } from './email.node';
 import { meetingJoinNode } from './meeting-join.node';
 import { webhookNode } from './webhook.node';
+import { collectNode } from './collect.node';
 import { hangupNode } from './hangup.node';
 
 /** Every node kind the runtime can execute. Add a new node here. */
@@ -22,6 +23,7 @@ export const builtinNodes: NodeExecutor<any>[] = [
   emailNode,
   meetingJoinNode,
   webhookNode,
+  collectNode,
   hangupNode,
 ];
 

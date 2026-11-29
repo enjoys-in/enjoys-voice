@@ -24,6 +24,7 @@ export type IvrNodeKind =
   | 'email'
   | 'meeting_join'
   | 'webhook'
+  | 'collect'
   | 'hangup';
 
 /** What the caller hears: synthesized speech or a pre-uploaded audio file. */
@@ -171,6 +172,23 @@ export interface WebhookNodeData {
   assign?: VariableAssignment[];
 }
 
+/** Collects several digits into `variable`; branches `success` / `invalid`. */
+export interface CollectNodeData {
+  kind: 'collect';
+  label?: string;
+  prompt?: Prompt;
+  variable?: string;
+  minDigits?: number;
+  maxDigits?: number;
+  terminator?: string;
+  timeoutMs?: number;
+  interDigitMs?: number;
+  tries?: number;
+  /** Optional extra validation, e.g. ^\d{10}$ */
+  pattern?: string;
+  invalidPrompt?: Prompt;
+}
+
 export type IvrNodeData =
   | StartNodeData
   | MenuNodeData
@@ -181,6 +199,7 @@ export type IvrNodeData =
   | EmailNodeData
   | MeetingJoinNodeData
   | WebhookNodeData
+  | CollectNodeData
   | HangupNodeData;
 
 /** A graph node as persisted (React Flow shape — only the fields we need). */

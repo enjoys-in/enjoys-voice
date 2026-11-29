@@ -55,6 +55,8 @@ export function FlowSimulator({ onClose }: { onClose: () => void }) {
         return `Bridge into ${d.joinType} meeting`;
       case "webhook":
         return d.connectorId ? `Call webhook connector #${d.connectorId}` : "No webhook connector selected";
+      case "collect":
+        return `${promptText(d.prompt)} · saves ${d.minDigits}-${d.maxDigits} digits to \${${d.variable || "?"}}`;
       case "hangup":
         return "Call disconnected.";
     }
@@ -78,12 +80,7 @@ export function FlowSimulator({ onClose }: { onClose: () => void }) {
     setSimNode(target.id);
     selectNode(target.id);
 
-    const terminal =
-      target.data.kind === "transfer" ||
-      target.data.kind === "voicemail" ||
-      target.data.kind === "ai_agent" ||
-      target.data.kind === "hangup";
-    if (terminal) {
+    if (NODE_META[target.data.kind].output === "terminal") {
       setEnded(`Finished at ${target.data.label}`);
     } else {
       setEnded(null);
@@ -224,7 +221,7 @@ export function FlowSimulator({ onClose }: { onClose: () => void }) {
             </div>
           )}
 
-          {["start", "play", "email", "meeting_join"].includes(current.data.kind) && (
+          {NODE_META[current.data.kind].output === "next" && (
             <Button size="sm" className="w-full" onClick={() => followEdge()}>
               Next step <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
             </Button>

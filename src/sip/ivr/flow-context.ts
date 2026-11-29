@@ -9,6 +9,16 @@ export interface FlowRunnerContext {
   dialedNumber: string;
 }
 
+export interface CollectDigitsOptions {
+  maxDigits: number;
+  terminator?: string;
+  /** Wait for the first key after the prompt finishes. */
+  firstDigitMs: number;
+  /** Wait between keys once the caller has started typing. */
+  interDigitMs: number;
+  label?: string;
+}
+
 /** Media primitives supplied by the IVR system (FreeSWITCH lives behind these). */
 export interface FlowRunnerHandlers {
   play(file: string): Promise<void>;
@@ -17,6 +27,8 @@ export interface FlowRunnerHandlers {
     prompt: string,
     opts: { valid?: string; tries?: number; waitMs?: number; label?: string },
   ): Promise<string>;
+  /** Play a prompt and collect several digits; '' on no input or hangup. */
+  collectDigits(prompt: string, opts: CollectDigitsOptions): Promise<string>;
   voicemail(mailbox: string, opts: { greeting?: string; maxSeconds?: number }): Promise<void>;
   /** Resolves false when routing gated the transfer and announced instead (terminal). */
   transfer(opts: { department?: string; extension?: string; ringSeconds?: number; isExternalSip?: boolean }): Promise<boolean>;

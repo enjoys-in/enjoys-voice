@@ -19,5 +19,6 @@ export const ivrNodeTypes = {
   ai_agent: StandardNode,
   meeting_join: StandardNode,
   webhook: BranchNode,
+  collect: BranchNode,
   hangup: StandardNode,
 } as unknown as NodeTypes;

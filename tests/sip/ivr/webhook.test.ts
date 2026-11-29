@@ -99,6 +99,7 @@ describe('webhook node', () => {
   const media = {
     play: async () => {},
     collect: async () => '',
+    collectDigits: async () => '',
     voicemail: async () => {},
     transfer: async () => true,
     isHungUp: () => false,

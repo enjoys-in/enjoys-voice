@@ -57,5 +57,5 @@ export async function runFlow(
 }
 
 export { FlowContext } from './flow-context';
-export type { FlowResult, FlowRunnerContext, FlowRunnerHandlers, FlowServices } from './flow-context';
+export type { CollectDigitsOptions, FlowResult, FlowRunnerContext, FlowRunnerHandlers, FlowServices } from './flow-context';
 export * from './helpers';

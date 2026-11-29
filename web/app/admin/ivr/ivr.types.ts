@@ -36,6 +36,7 @@ export const IVR_NODE_KINDS = [
   "ai_agent",
   "meeting_join",
   "webhook",
+  "collect",
   "hangup",
 ] as const;
 
@@ -258,6 +259,26 @@ export type WebhookNodeData = {
   assign: VariableAssignment[];
 };
 
+/** Collects several digits into `variable`; branches valid (success) / invalid. */
+export type CollectNodeData = {
+  kind: "collect";
+  label: string;
+  prompt: Prompt;
+  variable: string;
+  minDigits: number;
+  maxDigits: number;
+  /** Key that ends entry early (usually "#"); "" for none. */
+  terminator: string;
+  /** Wait for the first key after the prompt (ms). */
+  timeoutMs: number;
+  /** Wait between keys (ms). */
+  interDigitMs: number;
+  tries: number;
+  /** Optional regex the entry must match, e.g. ^\d{10}$ */
+  pattern: string;
+  invalidPrompt?: Prompt;
+};
+
 export type IvrNodeData =
   | StartNodeData
   | MenuNodeData
@@ -269,6 +290,7 @@ export type IvrNodeData =
   | AiAgentNodeData
   | MeetingJoinNodeData
   | WebhookNodeData
+  | CollectNodeData
   | HangupNodeData;
 
 // ─── React Flow node/edge aliases ───────────────────────
@@ -283,6 +305,7 @@ export type EmailNode = Node<EmailNodeData, "email">;
 export type AiAgentNode = Node<AiAgentNodeData, "ai_agent">;
 export type MeetingJoinNode = Node<MeetingJoinNodeData, "meeting_join">;
 export type WebhookNode = Node<WebhookNodeData, "webhook">;
+export type CollectNode = Node<CollectNodeData, "collect">;
 export type HangupNode = Node<HangupNodeData, "hangup">;
 
 export type IvrNode =
@@ -296,6 +319,7 @@ export type IvrNode =
   | AiAgentNode
   | MeetingJoinNode
   | WebhookNode
+  | CollectNode
   | HangupNode;
 
 export type IvrEdge = Edge;

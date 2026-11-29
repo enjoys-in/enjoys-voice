@@ -36,6 +36,7 @@ async function run(graph: IvrFlowGraph, script: Script = {}) {
     {
       play: async (file) => { played.push(file); },
       collect: async (prompt) => { collected.push(prompt); return digits.shift() ?? ''; },
+      collectDigits: async (prompt) => { collected.push(prompt); return digits.shift() ?? ''; },
       voicemail: async (mailbox, opts) => { voicemails.push({ mailbox, ...opts }); },
       transfer: async (opts) => { transfers.push(opts); return script.transferResult ?? true; },
       isHungUp: () => script.hangUpAfterPlays !== undefined && played.length >= script.hangUpAfterPlays,

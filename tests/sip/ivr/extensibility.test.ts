@@ -7,6 +7,7 @@ import type { IvrFlowGraph, IvrNodeData } from '@/sip/ivr/flow.types';
 const media = {
   play: async () => {},
   collect: async () => '',
+  collectDigits: async () => '',
   voicemail: async () => {},
   transfer: async () => true,
   isHungUp: () => false,

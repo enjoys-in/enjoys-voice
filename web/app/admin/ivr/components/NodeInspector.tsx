@@ -33,6 +33,7 @@ import {
   emptyPrompt,
   type ConditionOperator,
   type ConditionVariable,
+  type CollectNodeData,
   type DtmfDigit,
   type EmailNodeData,
   type IvrNode,
@@ -283,6 +284,9 @@ function NodeFields({
     case "webhook":
       return <WebhookFields data={data} patch={patch} />;
 
+    case "collect":
+      return <CollectFields data={data} patch={patch} />;
+
     case "ai_agent":
       return <AiAgentSelectFields nodeId={node.id} agentId={data.agentId} updateNodeData={updateNodeData} />;
 
@@ -399,6 +403,47 @@ function WebhookFields({ data, patch }: { data: WebhookNodeData; patch: (next: R
           </div>
         ))}
       </div>
+    </>
+  );
+}
+
+function CollectFields({ data, patch }: { data: CollectNodeData; patch: (next: Record<string, unknown>) => void }) {
+  return (
+    <>
+      <PromptEditor label="Prompt" value={data.prompt} onChange={(prompt) => patch({ prompt })} />
+      <FormField label="Save to variable" hint={`Use it later as \${${data.variable || "name"}}`}>
+        <Input
+          value={data.variable}
+          placeholder="account"
+          onChange={(e) => patch({ variable: e.target.value.replace(/[^A-Za-z0-9_]/g, "") })}
+          className="font-mono text-sm"
+        />
+      </FormField>
+      <div className="grid grid-cols-2 gap-3">
+        <NumberField label="Min digits" value={data.minDigits} min={1} max={32} onChange={(minDigits) => patch({ minDigits })} />
+        <NumberField label="Max digits" value={data.maxDigits} min={1} max={32} onChange={(maxDigits) => patch({ maxDigits })} />
+        <NumberField label="First key wait (ms)" value={data.timeoutMs} min={1000} max={30000} onChange={(timeoutMs) => patch({ timeoutMs })} />
+        <NumberField label="Between keys (ms)" value={data.interDigitMs} min={500} max={10000} onChange={(interDigitMs) => patch({ interDigitMs })} />
+        <NumberField label="Tries" value={data.tries} min={1} max={5} onChange={(tries) => patch({ tries })} />
+        <SelectField
+          label="Finish key"
+          value={data.terminator || "none"}
+          options={[
+            { value: "#", label: "#" },
+            { value: "*", label: "*" },
+            { value: "none", label: "None" },
+          ]}
+          onChange={(t) => patch({ terminator: t === "none" ? "" : t })}
+        />
+      </div>
+      <FormField label="Must match (regex)" hint="Optional, e.g. ^\d{10}$">
+        <Input value={data.pattern} placeholder="^\d{10}$" onChange={(e) => patch({ pattern: e.target.value })} className="font-mono text-sm" />
+      </FormField>
+      <PromptEditor
+        label="Invalid entry prompt"
+        value={data.invalidPrompt ?? emptyPrompt()}
+        onChange={(invalidPrompt) => patch({ invalidPrompt })}
+      />
     </>
   );
 }
