@@ -701,3 +701,55 @@
 - [ ] **Target Assembly:** Construct the target URI as `${meetingId}.${passcode}@zoomcrc.com`.
 - [ ] **Secure Bridge Logic:** Implement `joinZoomMeeting` in `src/sip/ivr.system.ts` to bridge the B-leg using TLS (SIPS) and SRTP (`sip_secure_media=true`).
 - [ ] **Codec Configuration:** Ensure FreeSWITCH external SIP profiles are configured with valid SSL certificates and support G.711 / G.722 / Opus to negotiate successfully with Zoom.
+
+## IVR Flow Builder — Expansion (templates + new nodes)
+> **Goal:** grow the IVR builder (`web/app/admin/ivr/`, runtime `src/sip/ivr/flow-runner.ts`)
+> with ready-made flow templates and the nodes they need. Templates live in
+> `web/app/admin/ivr/ivr.templates.ts`; node metadata in `ivr.constants.ts`; runtime
+> kinds in `src/sip/ivr/flow.types.ts`.
+
+### Fix builder ↔ runtime drift (do first)
+- [ ] **`ai_agent` node doesn't execute** — builder offers it but `runFlow` has no
+      `ai_agent` case (falls to `default` → `error`). Wire it to the existing
+      media-stream AI agent (`agentId` stream param, `resolveAgentConfig` in `src/index.ts`).
+- [ ] **`custom` condition variable is always false** — add a runtime variable store
+      (`vars` map) in `runFlow` and let `condition` / prompts read from it.
+- [ ] **Time conditions use server clock** — route `time_of_day` / `day_of_week`
+      through `BusinessHoursService` (timezone + holiday exceptions).
+
+### Flows that work with today's nodes (add as templates)
+- [ ] **Business hours routing** — open → main menu; closed/holiday → voicemail
+- [ ] **Sales / Support / Billing menu** — 1/2/3, 0 = operator
+- [ ] **VIP routing** — caller-ID condition → senior agent, else normal menu
+- [ ] **Voicemail to email** — voicemail → email node to the team
+
+### New nodes needed (unlock the flows below)
+- [ ] **Collect input** — capture digits into a named variable (min/max length, terminator key)
+- [ ] **Set variable** — store/compute a value for later nodes
+- [ ] **HTTP / webhook** — call an API, map JSON response to variables, branch on success / fail / timeout
+- [ ] **Business hours** — branch open / closed / holiday via `BusinessHoursService`
+- [ ] **Queue** — send caller to an ACD queue (reuse `queue.handler.ts`) with hold music
+- [ ] **Callback** — "press 1 to be called back" instead of waiting
+- [ ] **Sub-flow / goto** — reuse another flow (add a loop guard beyond `MAX_HOPS`)
+- [ ] **Language select** — pick language once; prompts follow it
+- [ ] **SMS** — text a link/confirmation (see `features/FEATURE_SMS.md`)
+- [ ] **Speech input** — accept spoken answers via STT (reuse AI agent STT)
+
+### Flows that depend on the new nodes
+- [ ] **Support queue with callback** (Queue + Callback)
+- [ ] **Appointment booking / reminder** (Collect input + HTTP + SMS/email)
+- [ ] **Order / account status lookup** (Collect input + HTTP + Play)
+- [ ] **Payment reminder** — play amount; 1 = pay, 2 = agent (HTTP + Menu)
+- [ ] **Post-call survey** — rate 1–5, store score, email low scores (Collect input + HTTP/email)
+- [ ] **Language selector flow** (Language select)
+- [ ] **AI receptionist** — AI agent answers, hands off to human when needed (AI agent node)
+- [ ] **After-hours emergency** — announcement; 9 rings on-call number (Business hours + Transfer)
+- [ ] **Department directory** — dial by name / extension then transfer (Collect input + Transfer)
+- [ ] **Meeting dial-in** — Zoom / Meet / Teams (see Zoom CRC section above)
+
+### Builder & tooling
+- [ ] Draft / publish with version history (today saves go live via Redis cache)
+- [ ] Simulator: fake caller ID, time of day and API responses (`FlowSimulator.tsx`)
+- [ ] Per-node analytics (visits, drop-off, avg time)
+- [ ] Graph linter on save (dead ends, unmapped digits, unreachable nodes, cycles)
+- [ ] Prompt variables (`${customer_name}`) in TTS prompts via `substituteVars`
