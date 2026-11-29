@@ -240,6 +240,37 @@ services:
       - voipnet
     restart: unless-stopped
 
+  # Speech services: Kokoro renders IVR prompts (Go API, KOKORO_URL),
+  # Vosk is the free live STT option, faster-whisper transcribes voicemail.
+  kokoro:
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:latest
+    container_name: callnet-kokoro
+    ports:
+      - "127.0.0.1:8880:8880"
+    networks:
+      - voipnet
+    restart: unless-stopped
+
+  vosk:
+    image: alphacep/kaldi-en:latest
+    container_name: callnet-vosk
+    ports:
+      - "127.0.0.1:2700:2700"
+    networks:
+      - voipnet
+    restart: unless-stopped
+
+  faster-whisper:
+    image: ghcr.io/speaches-ai/speaches:latest-cpu
+    container_name: callnet-faster-whisper
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - callnet-whisper-models:/home/ubuntu/.cache/huggingface/hub
+    networks:
+      - voipnet
+    restart: unless-stopped
+
 networks:
   voipnet:
     driver: bridge
@@ -251,3 +282,4 @@ volumes:
   callnet-pgdata:
   callnet-valkeydata:
   callnet-recordings:
+  callnet-whisper-models:
