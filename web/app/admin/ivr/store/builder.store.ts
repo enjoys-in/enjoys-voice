@@ -19,6 +19,7 @@ import {
 
 import { ivrApi } from "../ivr.api";
 import { defaultNodeData, makeMenuOption } from "../ivr.constants";
+import { buildFlowFromTemplate, type IvrTemplateId } from "../ivr.templates";
 import type {
   DtmfDigit,
   IvrEdge,
@@ -180,13 +181,17 @@ interface BuilderState {
   saving: boolean;
   // When true the flow is shown view-only (non-admin); all mutations are no-ops.
   readOnly: boolean;
+  /** Node highlighted by the interactive in-browser flow simulator. */
+  activeSimNodeId: string | null;
 
   // lifecycle
   loadFlow: (flow: IvrFlow) => void;
-  startNewFlow: (name: string, extension: string) => void;
+  startNewFlow: (name: string, extension: string, templateId?: IvrTemplateId) => void;
   save: () => Promise<IvrFlow | null>;
   reset: () => void;
   setReadOnly: (v: boolean) => void;
+  setSimNode: (id: string | null) => void;
+  autoLayout: () => void;
 
   // flow meta
   setMeta: (patch: Partial<Pick<IvrFlow, "name" | "extension" | "enabled">>) => void;
@@ -243,6 +248,7 @@ export const useBuilderStore = create<BuilderState>((set, get) => ({
   dirty: false,
   saving: false,
   readOnly: false,
+  activeSimNodeId: null,
 
   loadFlow: (flow) =>
     set({
@@ -258,13 +264,14 @@ export const useBuilderStore = create<BuilderState>((set, get) => ({
       }),
       edges: flow.edges,
       selectedNodeId: null,
+      activeSimNodeId: null,
       past: [],
       future: [],
       dirty: false,
     }),
 
-  startNewFlow: (name, extension) => {
-    const flow = createEmptyFlow(name, extension);
+  startNewFlow: (name, extension, templateId = "blank") => {
+    const flow = buildFlowFromTemplate(newFlowId(), templateId, name, extension);
     set({
       flowId: flow.id,
       name: flow.name,
@@ -273,6 +280,7 @@ export const useBuilderStore = create<BuilderState>((set, get) => ({
       nodes: flow.nodes,
       edges: flow.edges,
       selectedNodeId: null,
+      activeSimNodeId: null,
       past: [],
       future: [],
       dirty: true,
@@ -316,9 +324,49 @@ export const useBuilderStore = create<BuilderState>((set, get) => ({
       future: [],
       dirty: false,
       saving: false,
+      activeSimNodeId: null,
     }),
 
   setReadOnly: (v) => set({ readOnly: v }),
+
+  setSimNode: (id) => set({ activeSimNodeId: id }),
+
+  autoLayout: () =>
+    set((s) => {
+      if (s.readOnly || s.nodes.length === 0) return s;
+      const start = s.nodes.find((n) => n.type === "start") ?? s.nodes[0];
+      const depth = new Map<string, number>([[start.id, 0]]);
+      const queue = [start.id];
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        const d = depth.get(cur) ?? 0;
+        for (const e of s.edges) {
+          if (e.source === cur && !depth.has(e.target)) {
+            depth.set(e.target, d + 1);
+            queue.push(e.target);
+          }
+        }
+      }
+      const columns = new Map<number, IvrNode[]>();
+      const maxDepth = Math.max(0, ...depth.values());
+      for (const n of s.nodes) {
+        const col = depth.get(n.id) ?? maxDepth + 1;
+        const list = columns.get(col) ?? [];
+        list.push(n);
+        columns.set(col, list);
+      }
+      const positioned = new Map<string, XYPosition>();
+      for (const [col, list] of columns.entries()) {
+        list.forEach((n, row) => {
+          positioned.set(n.id, { x: 60 + col * 300, y: 60 + row * 170 });
+        });
+      }
+      return {
+        ...pushHistory(s),
+        nodes: s.nodes.map((n) => ({ ...n, position: positioned.get(n.id) ?? n.position })),
+        dirty: true,
+      };
+    }),
 
   setMeta: (patch) => set((s) => (s.readOnly ? s : { ...s, ...patch, dirty: true })),
 

@@ -2,7 +2,6 @@
 
 import { useMemo, useState } from "react";
 import { Search, UserPlus, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useContactStore } from "../../stores";
 

@@ -3,24 +3,19 @@
  * Defined once at module scope (React Flow requires a stable reference).
  */
 import type { NodeTypes } from "@xyflow/react";
-import { StartNode } from "./StartNode";
 import { MenuNode } from "./MenuNode";
-import { PlayNode } from "./PlayNode";
 import { ConditionNode } from "./ConditionNode";
-import { TransferNode } from "./TransferNode";
-import { VoicemailNode } from "./VoicemailNode";
-import { EmailNode } from "./EmailNode";
-import { AiAgentNode } from "./AiAgentNode";
-import { HangupNode } from "./HangupNode";
+import { StandardNode } from "./StandardNode";
 
 export const ivrNodeTypes = {
-  start: StartNode,
+  start: StandardNode,
   menu: MenuNode,
-  play: PlayNode,
+  play: StandardNode,
   condition: ConditionNode,
-  transfer: TransferNode,
-  voicemail: VoicemailNode,
-  email: EmailNode,
-  ai_agent: AiAgentNode,
-  hangup: HangupNode,
+  transfer: StandardNode,
+  voicemail: StandardNode,
+  email: StandardNode,
+  ai_agent: StandardNode,
+  meeting_join: StandardNode,
+  hangup: StandardNode,
 } as unknown as NodeTypes;

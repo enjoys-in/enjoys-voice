@@ -159,10 +159,13 @@ export function VoicemailScreen({ onCall }: VoicemailScreenProps) {
       .toUpperCase() || "?";
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="mx-auto flex h-full w-full max-w-3xl flex-col p-4 sm:p-6">
       {/* Header */}
-      <div className="px-4 pt-6 pb-3 flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Voicemail</h1>
+      <div className="pb-4 flex items-center justify-between">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Voicemail</h1>
+          <p className="text-xs text-muted-foreground">Listen to or return missed-call recordings.</p>
+        </div>
         <Button
           size="icon"
           variant="ghost"
@@ -174,7 +177,7 @@ export function VoicemailScreen({ onCall }: VoicemailScreenProps) {
         </Button>
       </div>
 
-      <ScrollArea className="flex-1 px-4">
+      <ScrollArea className="flex-1">
         <div className="space-y-1">
           {voicemails.length === 0 && loading ? (
             <ListScreenSkeleton rows={5} />

@@ -5,6 +5,7 @@ import { Phone, PhoneOff, Mic, MicOff, Volume2, Hash, Circle, UserPlus, Users, C
 import { Button } from "@/components/ui/button";
 import { useCallStore, useSettingsStore, useConferenceStore } from "../../stores";
 import { CallDirection, CallStatus } from "../../types";
+import { playDtmfTone } from "../../lib/dtmf";
 import { AddParticipantSheet } from "../call/AddParticipantSheet";
 
 interface ActiveCallScreenProps {
@@ -21,44 +22,7 @@ interface ActiveCallScreenProps {
   onAddParticipant?: (extension: string) => void;
 }
 
-// DTMF dual-tone frequencies for local audio feedback while in a call.
-const DTMF_FREQS: Record<string, [number, number]> = {
-  "1": [697, 1209], "2": [697, 1336], "3": [697, 1477],
-  "4": [770, 1209], "5": [770, 1336], "6": [770, 1477],
-  "7": [852, 1209], "8": [852, 1336], "9": [852, 1477],
-  "*": [941, 1209], "0": [941, 1336], "#": [941, 1477],
-};
-
 const DTMF_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"];
-
-function playDtmfTone(key: string) {
-  const freqs = DTMF_FREQS[key];
-  if (!freqs) return;
-  const ctx = new AudioContext();
-  const gain = ctx.createGain();
-  gain.gain.value = 0.15;
-  gain.connect(ctx.destination);
-
-  const osc1 = ctx.createOscillator();
-  osc1.frequency.value = freqs[0];
-  osc1.type = "sine";
-  osc1.connect(gain);
-
-  const osc2 = ctx.createOscillator();
-  osc2.frequency.value = freqs[1];
-  osc2.type = "sine";
-  osc2.connect(gain);
-
-  osc1.start();
-  osc2.start();
-
-  const duration = 0.12;
-  gain.gain.setValueAtTime(0.15, ctx.currentTime + duration);
-  gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration + 0.05);
-  osc1.stop(ctx.currentTime + duration + 0.05);
-  osc2.stop(ctx.currentTime + duration + 0.05);
-  setTimeout(() => ctx.close(), 200);
-}
 
 export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecording, isRecording, onAddParticipant }: ActiveCallScreenProps) {
   const { activeCall, muted, speakerOn, toggleMute, toggleSpeaker } = useCallStore();

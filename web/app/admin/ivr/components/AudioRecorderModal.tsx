@@ -764,7 +764,6 @@ export function AudioRecorderModal({
             </p>
 
             {/* Hidden element drives playback + the waveform playhead. */}
-            {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
             <audio
               ref={audioElRef}
               src={recordedUrl ?? undefined}

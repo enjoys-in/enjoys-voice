@@ -1,54 +1,33 @@
-/**
- * IVR admin route: lists flows, or opens the visual builder for one.
- */
 "use client";
 
 import { useState } from "react";
-import { FlowList } from "./components/FlowList";
-import { IvrBuilder } from "./components/IvrBuilder";
-import { useBuilderStore } from "./store/builder.store";
-import { ivrApi } from "./ivr.api";
+import Link from "next/link";
+import { ArrowLeft, Shield } from "lucide-react";
+import { buttonVariants } from "@/components/ui/button";
+import { IvrStudio } from "./components/IvrStudio";
 
 export default function IvrPage() {
   const [editing, setEditing] = useState(false);
-  const loadFlow = useBuilderStore((s) => s.loadFlow);
-  const startNewFlow = useBuilderStore((s) => s.startNewFlow);
-  const setReadOnly = useBuilderStore((s) => s.setReadOnly);
-  const reset = useBuilderStore((s) => s.reset);
-
-  const openFlow = async (id: string) => {
-    const flow = await ivrApi.getFlow(id);
-    if (flow) {
-      loadFlow(flow);
-      // IVR is self-service: the list only ever returns flows the caller may
-      // manage (their own; admins see all), and the API enforces ownership on
-      // every save — so the builder is always editable here.
-      setReadOnly(false);
-      setEditing(true);
-    }
-  };
-
-  const createFlow = (name: string, extension: string) => {
-    startNewFlow(name, extension);
-    setReadOnly(false);
-    setEditing(true);
-  };
-
-  const back = () => {
-    reset();
-    setEditing(false);
-  };
-
-  if (editing) return <IvrBuilder onBack={back} />;
 
   return (
-    <div className="min-h-dvh">
-      <div className="border-b border-border/50 px-6 py-3">
-        <a href="/admin" className="text-sm text-muted-foreground hover:text-foreground">
-          ← Back to Control Plane
-        </a>
+    <div className="flex h-dvh flex-col bg-background">
+      {!editing && (
+        <header className="flex h-13 shrink-0 items-center justify-between border-b border-border/60 bg-background/85 px-4 backdrop-blur-md sm:px-6">
+          <div className="flex items-center gap-3">
+            <Link href="/admin" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+              <ArrowLeft className="h-4 w-4" />
+              Control Plane
+            </Link>
+          </div>
+          <Link href="/" className={buttonVariants({ variant: "outline", size: "sm" })}>
+            <Shield className="h-3.5 w-3.5" />
+            Workspace
+          </Link>
+        </header>
+      )}
+      <div className={editing ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "min-h-0 flex-1 overflow-y-auto"}>
+        <IvrStudio onEditingChange={setEditing} />
       </div>
-      <FlowList onOpen={openFlow} onCreate={createFlow} />
     </div>
   );
 }
