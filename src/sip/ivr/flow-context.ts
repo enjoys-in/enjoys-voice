@@ -1,0 +1,81 @@
+import type { IvrFlowGraph, IvrGraphEdge, Prompt } from './flow.types';
+import type { Connectors } from './connectors';
+import { edgeFrom, renderPrompt, substituteVars } from './helpers';
+
+export interface FlowRunnerContext {
+  callId: string;
+  callerNumber: string;
+  /** The dialed DID/extension that selected this flow. */
+  dialedNumber: string;
+}
+
+/** Media primitives supplied by the IVR system (FreeSWITCH lives behind these). */
+export interface FlowRunnerHandlers {
+  play(file: string): Promise<void>;
+  /** Play a prompt and collect ONE DTMF digit (barge-in); '' on no/invalid input. */
+  collect(
+    prompt: string,
+    opts: { valid?: string; tries?: number; waitMs?: number; label?: string },
+  ): Promise<string>;
+  voicemail(mailbox: string, opts: { greeting?: string; maxSeconds?: number }): Promise<void>;
+  /** Resolves false when routing gated the transfer and announced instead (terminal). */
+  transfer(opts: { department?: string; extension?: string; ringSeconds?: number; isExternalSip?: boolean }): Promise<boolean>;
+  isHungUp(): boolean;
+}
+
+/** Non-media integrations available to nodes. */
+export interface FlowServices {
+  connectors: Connectors;
+}
+
+export type FlowResult =
+  | 'completed'
+  | 'voicemail'
+  | 'transferred'
+  | 'announced'
+  | 'hangup'
+  | 'error';
+
+/** Per-call state shared by every node: call facts, variables and graph lookups. */
+export class FlowContext {
+  readonly vars: Record<string, string>;
+
+  constructor(
+    readonly flow: IvrFlowGraph,
+    readonly call: FlowRunnerContext,
+    readonly media: FlowRunnerHandlers,
+    readonly services: FlowServices,
+  ) {
+    this.vars = {
+      caller_id: call.callerNumber,
+      caller_number: call.callerNumber,
+      dialed_number: call.dialedNumber,
+      destination_number: call.dialedNumber,
+      last_digit: '',
+      digits: '',
+    };
+  }
+
+  /** Record caller input: `last_digit` is its final key, `digits` accumulates. */
+  recordInput(input: string): void {
+    this.vars.last_digit = input.slice(-1);
+    this.vars.digits += input;
+  }
+
+  /** Target of the first edge leaving `nodeId` (optionally through `handle`). */
+  next(nodeId: string, handle?: string): string | undefined {
+    return edgeFrom(this.flow.edges, nodeId, handle)?.target;
+  }
+
+  outEdges(nodeId: string): IvrGraphEdge[] {
+    return this.flow.edges.filter((e) => e.source === nodeId);
+  }
+
+  render(template: string): string {
+    return substituteVars(template, this.vars);
+  }
+
+  prompt(prompt?: Prompt): string | null {
+    return renderPrompt(prompt);
+  }
+}
