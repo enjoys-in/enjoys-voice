@@ -35,6 +35,7 @@ export const IVR_NODE_KINDS = [
   "email",
   "ai_agent",
   "meeting_join",
+  "webhook",
   "hangup",
 ] as const;
 
@@ -238,6 +239,25 @@ export type MeetingJoinNodeData = {
   }[];
 };
 
+/** Maps a response field (dot path, e.g. "customer.name") onto a flow variable. */
+export type VariableAssignment = {
+  variable: string;
+  path: string;
+};
+
+/**
+ * Calls a "webhook" connector and branches on the outcome (success / failure).
+ * `body` is a JSON template with ${var} placeholders; blank sends call facts.
+ */
+export type WebhookNodeData = {
+  kind: "webhook";
+  label: string;
+  connectorId: string;
+  body: string;
+  timeoutMs: number;
+  assign: VariableAssignment[];
+};
+
 export type IvrNodeData =
   | StartNodeData
   | MenuNodeData
@@ -248,6 +268,7 @@ export type IvrNodeData =
   | EmailNodeData
   | AiAgentNodeData
   | MeetingJoinNodeData
+  | WebhookNodeData
   | HangupNodeData;
 
 // ─── React Flow node/edge aliases ───────────────────────
@@ -261,6 +282,7 @@ export type VoicemailNode = Node<VoicemailNodeData, "voicemail">;
 export type EmailNode = Node<EmailNodeData, "email">;
 export type AiAgentNode = Node<AiAgentNodeData, "ai_agent">;
 export type MeetingJoinNode = Node<MeetingJoinNodeData, "meeting_join">;
+export type WebhookNode = Node<WebhookNodeData, "webhook">;
 export type HangupNode = Node<HangupNodeData, "hangup">;
 
 export type IvrNode =
@@ -273,6 +295,7 @@ export type IvrNode =
   | EmailNode
   | AiAgentNode
   | MeetingJoinNode
+  | WebhookNode
   | HangupNode;
 
 export type IvrEdge = Edge;

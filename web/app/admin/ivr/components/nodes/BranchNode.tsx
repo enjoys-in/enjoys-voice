@@ -1,0 +1,59 @@
+"use client";
+
+import { Position, type NodeProps } from "@xyflow/react";
+import { NODE_BRANCHES, NODE_META } from "../../ivr.constants";
+import type { IvrNode, IvrNodeData } from "../../ivr.types";
+import { HandlePin, handleColorFor, NodeShell } from "./NodeShell";
+
+/** Canvas renderer for any node with named outputs listed in NODE_BRANCHES. */
+export function BranchNode({ id, data, selected }: NodeProps<IvrNode>) {
+  const branches = NODE_BRANCHES[data.kind] ?? [];
+
+  return (
+    <NodeShell nodeId={id} meta={NODE_META[data.kind]} selected={!!selected} title={data.label} width={256}>
+      <HandlePin type="target" position={Position.Left} color={handleColorFor(data.kind)} />
+
+      <BranchSummary data={data} />
+
+      <div className="mt-1 space-y-1.5">
+        {branches.map((b) => (
+          <div
+            key={b.id}
+            className="relative flex items-center justify-between rounded-lg px-2.5 py-1"
+            style={{ backgroundColor: `${b.color}1a` }}
+          >
+            <span className="font-mono text-[10px] font-semibold uppercase" style={{ color: b.color }}>
+              {b.label}
+            </span>
+            <span className="text-[11px] text-muted-foreground">→</span>
+            <HandlePin id={b.id} type="source" position={Position.Right} color={b.color} style={{ right: -18, top: "50%" }} />
+          </div>
+        ))}
+      </div>
+    </NodeShell>
+  );
+}
+
+function BranchSummary({ data }: { data: IvrNodeData }) {
+  switch (data.kind) {
+    case "webhook":
+      return (
+        <>
+          <p className="truncate">
+            {data.connectorId ? (
+              <span className="font-mono text-foreground">Connector #{data.connectorId}</span>
+            ) : (
+              <span className="italic text-warning">No connector selected</span>
+            )}
+          </p>
+          {data.assign.length > 0 && (
+            <p className="truncate text-[11px] text-muted-foreground">
+              saves {data.assign.map((a) => a.variable || "?").join(", ")}
+            </p>
+          )}
+        </>
+      );
+    default:
+      return null;
+  }
+}

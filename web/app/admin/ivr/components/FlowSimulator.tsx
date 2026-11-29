@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/app/components/ui/saas-kit";
 import { cn } from "@/lib/utils";
 import { useBuilderStore } from "../store/builder.store";
-import { NODE_META, OPERATOR_LABELS, VARIABLE_LABELS } from "../ivr.constants";
+import { NODE_BRANCHES, NODE_META, OPERATOR_LABELS, VARIABLE_LABELS } from "../ivr.constants";
 import type { IvrNode } from "../ivr.types";
 
 type TraceStep = { id: string; title: string; detail: string };
@@ -53,6 +53,8 @@ export function FlowSimulator({ onClose }: { onClose: () => void }) {
         return d.agentId ? `Connected to AI Agent #${d.agentId}` : "No AI agent configured";
       case "meeting_join":
         return `Bridge into ${d.joinType} meeting`;
+      case "webhook":
+        return d.connectorId ? `Call webhook connector #${d.connectorId}` : "No webhook connector selected";
       case "hangup":
         return "Call disconnected.";
     }
@@ -101,6 +103,7 @@ export function FlowSimulator({ onClose }: { onClose: () => void }) {
   }, []);
 
   const current = findNode(currentId);
+  const branches = current ? NODE_BRANCHES[current.data.kind] : undefined;
 
   const followEdge = (handle?: string, note?: string) => {
     if (!current) return;
@@ -202,6 +205,22 @@ export function FlowSimulator({ onClose }: { onClose: () => void }) {
               <Button size="sm" variant="outline" className="border-destructive/30 text-destructive" onClick={() => followEdge("false", "Condition false")}>
                 Else branch
               </Button>
+            </div>
+          )}
+
+          {branches && (
+            <div className="grid grid-cols-2 gap-2">
+              {branches.map((b) => (
+                <Button
+                  key={b.id}
+                  size="sm"
+                  variant="outline"
+                  style={{ borderColor: `${b.color}55`, color: b.color }}
+                  onClick={() => followEdge(b.id, `Took "${b.label}"`)}
+                >
+                  {b.label}
+                </Button>
+              ))}
             </div>
           )}
 

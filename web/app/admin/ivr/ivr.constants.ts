@@ -14,6 +14,7 @@ import {
   Mail,
   Bot,
   Video,
+  Webhook,
   PhoneOff,
   type LucideIcon,
 } from "lucide-react";
@@ -118,6 +119,14 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
     addable: true,
     experimental: true,
   },
+  webhook: {
+    kind: "webhook",
+    title: "Webhook",
+    description: "Call an API via a webhook connector, save response fields, branch on result.",
+    icon: Webhook,
+    accent: "text-orange-500 border-orange-500/40",
+    addable: true,
+  },
   hangup: {
     kind: "hangup",
     title: "Hang up",
@@ -136,10 +145,27 @@ export const PALETTE_KINDS: IvrNodeKind[] = [
   "transfer",
   "voicemail",
   "email",
+  "webhook",
   "ai_agent",
   "meeting_join",
   "hangup",
 ];
+
+// ─── Named output branches ──────────────────────────────
+
+export type NodeBranch = { id: string; label: string; color: string };
+
+/**
+ * Nodes with named outputs. The id is the edge sourceHandle the runtime follows,
+ * so it must match the Node executor. Kinds listed here render with BranchNode
+ * and get one simulator button per branch.
+ */
+export const NODE_BRANCHES: Partial<Record<IvrNodeKind, NodeBranch[]>> = {
+  webhook: [
+    { id: "success", label: "success", color: "#10b981" },
+    { id: "failure", label: "failure", color: "#f43f5e" },
+  ],
+};
 
 // ─── Condition labels (display) ─────────────────────
 
@@ -169,6 +195,7 @@ export const DEFAULT_TRIES = 2;
 export const DEFAULT_TIMEOUT_MS = 7000;
 export const DEFAULT_RING_SECONDS = 30;
 export const DEFAULT_VOICEMAIL_MAX_SECONDS = 120;
+export const DEFAULT_WEBHOOK_TIMEOUT_MS = 5000;
 
 let optionSeq = 0;
 export function makeMenuOption(digit: DtmfDigit, label = ""): MenuOption {
@@ -255,6 +282,15 @@ export function defaultNodeData(kind: IvrNodeKind, extension = ""): IvrNodeData 
           { digit: "1", domain: "zoomcrc.com" },
           { digit: "2", domain: "meet.google.com" },
         ],
+      };
+    case "webhook":
+      return {
+        kind: "webhook",
+        label: "Webhook",
+        connectorId: "",
+        body: "",
+        timeoutMs: DEFAULT_WEBHOOK_TIMEOUT_MS,
+        assign: [],
       };
     case "hangup":
       return { kind: "hangup", label: "Hang up" };

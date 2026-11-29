@@ -34,8 +34,11 @@ import {
   type ConditionOperator,
   type ConditionVariable,
   type DtmfDigit,
+  type EmailNodeData,
   type IvrNode,
   type MeetingJoinNodeData,
+  type VariableAssignment,
+  type WebhookNodeData,
 } from "../ivr.types";
 import { PromptEditor } from "./PromptEditor";
 
@@ -275,7 +278,10 @@ function NodeFields({
       );
 
     case "email":
-      return <ConnectorSelectFields nodeId={node.id} data={data} updateNodeData={updateNodeData} />;
+      return <EmailFields data={data} patch={patch} />;
+
+    case "webhook":
+      return <WebhookFields data={data} patch={patch} />;
 
     case "ai_agent":
       return <AiAgentSelectFields nodeId={node.id} agentId={data.agentId} updateNodeData={updateNodeData} />;
@@ -288,42 +294,111 @@ function NodeFields({
   }
 }
 
-function ConnectorSelectFields({
-  nodeId,
-  data,
-  updateNodeData,
-}: {
-  nodeId: string;
-  data: { connectorId: string; to: string; subject: string; body: string };
-  updateNodeData: (id: string, patch: Record<string, unknown>) => void;
-}) {
+function useConnectors(type: GoConnector["type"]) {
   const [connectors, setConnectors] = useState<GoConnector[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    goApi.connectors.list().then((all) => setConnectors(all.filter((c) => c.type === "email"))).catch(() => {}).finally(() => setLoading(false));
-  }, []);
+    goApi.connectors
+      .list()
+      .then((all) => setConnectors(all.filter((c) => c.type === type)))
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, [type]);
 
+  return { connectors, loading };
+}
+
+function ConnectorPicker({
+  type,
+  label,
+  value,
+  onChange,
+}: {
+  type: GoConnector["type"];
+  label: string;
+  value: string;
+  onChange: (connectorId: string) => void;
+}) {
+  const { connectors, loading } = useConnectors(type);
+  return (
+    <SelectField
+      label={label}
+      value={value}
+      disabled={loading || connectors.length === 0}
+      placeholder={loading ? "Loading…" : connectors.length === 0 ? `No ${type} connectors` : "Pick connector"}
+      options={connectors.map((c) => ({ value: String(c.id), label: `${c.name}${c.enabled ? "" : " (disabled)"}` }))}
+      onChange={onChange}
+    />
+  );
+}
+
+function EmailFields({ data, patch }: { data: EmailNodeData; patch: (next: Record<string, unknown>) => void }) {
   return (
     <>
       <InfoBanner tone="warning">Experimental — triggers an email when reached, then continues.</InfoBanner>
-      <SelectField
-        label="Email connector"
-        value={data.connectorId}
-        disabled={loading || connectors.length === 0}
-        placeholder={loading ? "Loading…" : connectors.length === 0 ? "No email connectors" : "Pick connector"}
-        options={connectors.map((c) => ({ value: String(c.id), label: `${c.name}${c.enabled ? "" : " (disabled)"}` }))}
-        onChange={(connectorId) => updateNodeData(nodeId, { connectorId })}
-      />
+      <ConnectorPicker type="email" label="Email connector" value={data.connectorId} onChange={(connectorId) => patch({ connectorId })} />
       <FormField label="To">
-        <Input value={data.to} placeholder="ops@example.com, ${caller_id}" onChange={(e) => updateNodeData(nodeId, { to: e.target.value })} />
+        <Input value={data.to} placeholder="ops@example.com, ${caller_id}" onChange={(e) => patch({ to: e.target.value })} />
       </FormField>
       <FormField label="Subject">
-        <Input value={data.subject} onChange={(e) => updateNodeData(nodeId, { subject: e.target.value })} />
+        <Input value={data.subject} onChange={(e) => patch({ subject: e.target.value })} />
       </FormField>
       <FormField label="Body">
-        <Textarea rows={3} value={data.body} onChange={(e) => updateNodeData(nodeId, { body: e.target.value })} />
+        <Textarea rows={3} value={data.body} onChange={(e) => patch({ body: e.target.value })} />
       </FormField>
+    </>
+  );
+}
+
+function WebhookFields({ data, patch }: { data: WebhookNodeData; patch: (next: Record<string, unknown>) => void }) {
+  const updateAssign = (next: VariableAssignment[]) => patch({ assign: next });
+
+  return (
+    <>
+      <InfoBanner tone="info">
+        Calls the connector&apos;s URL. Continues on <b>success</b> (2xx) or <b>failure</b>; the status is saved as{" "}
+        <code>${"{http_status}"}</code>.
+      </InfoBanner>
+      <ConnectorPicker type="webhook" label="Webhook connector" value={data.connectorId} onChange={(connectorId) => patch({ connectorId })} />
+      <FormField label="Body (JSON)" hint="Blank sends call details. Use ${caller_id}, ${digits} or saved variables.">
+        <Textarea
+          rows={4}
+          value={data.body}
+          placeholder={'{"phone": "${caller_id}", "account": "${digits}"}'}
+          onChange={(e) => patch({ body: e.target.value })}
+          className="font-mono text-xs"
+        />
+      </FormField>
+      <NumberField label="Timeout (ms)" value={data.timeoutMs} min={500} max={15000} onChange={(timeoutMs) => patch({ timeoutMs })} />
+
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium text-muted-foreground">Save response fields</span>
+          <Button type="button" size="xs" variant="ghost" onClick={() => updateAssign([...data.assign, { variable: "", path: "" }])}>
+            <Plus className="h-3 w-3" /> Add
+          </Button>
+        </div>
+        {data.assign.map((a, i) => (
+          <div key={i} className="flex items-center gap-1.5">
+            <Input
+              value={a.variable}
+              placeholder="variable"
+              onChange={(e) => updateAssign(data.assign.map((x, idx) => (idx === i ? { ...x, variable: e.target.value } : x)))}
+              className="h-8 w-28 font-mono text-xs"
+            />
+            <Input
+              value={a.path}
+              placeholder="customer.name"
+              onChange={(e) => updateAssign(data.assign.map((x, idx) => (idx === i ? { ...x, path: e.target.value } : x)))}
+              className="h-8 flex-1 font-mono text-xs"
+            />
+            <Button type="button" size="icon-sm" variant="ghost" onClick={() => updateAssign(data.assign.filter((_, idx) => idx !== i))}>
+              <Trash2 className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        ))}
+      </div>
     </>
   );
 }

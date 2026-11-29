@@ -36,6 +36,9 @@ export type FlowResult =
   | 'hangup'
   | 'error';
 
+const VAR_NAME = /^[A-Za-z_]\w{0,63}$/;
+const RESERVED_VARS = new Set(['caller_id', 'caller_number', 'dialed_number', 'destination_number']);
+
 /** Per-call state shared by every node: call facts, variables and graph lookups. */
 export class FlowContext {
   readonly vars: Record<string, string>;
@@ -62,6 +65,13 @@ export class FlowContext {
     this.vars.digits += input;
   }
 
+  /** Set a flow variable; call identity vars and invalid names are refused. */
+  setVar(name: string, value: string): boolean {
+    if (!VAR_NAME.test(name) || RESERVED_VARS.has(name)) return false;
+    this.vars[name] = value;
+    return true;
+  }
+
   /** Target of the first edge leaving `nodeId` (optionally through `handle`). */
   next(nodeId: string, handle?: string): string | undefined {
     return edgeFrom(this.flow.edges, nodeId, handle)?.target;
@@ -73,6 +83,14 @@ export class FlowContext {
 
   render(template: string): string {
     return substituteVars(template, this.vars);
+  }
+
+  /** Like render, but values are JSON-string-escaped for use inside a JSON template. */
+  renderJson(template: string): string {
+    const escaped = Object.fromEntries(
+      Object.entries(this.vars).map(([k, v]) => [k, JSON.stringify(v).slice(1, -1)]),
+    );
+    return substituteVars(template, escaped);
   }
 
   prompt(prompt?: Prompt): string | null {

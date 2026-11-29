@@ -17,6 +17,7 @@ const HANDLE_COLORS: Record<string, string> = {
   email: "#14b8a6",
   ai_agent: "#06b6d4",
   meeting_join: "#d946ef",
+  webhook: "#f97316",
   hangup: "#f43f5e",
 };
 

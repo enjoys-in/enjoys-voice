@@ -92,6 +92,13 @@ export interface AppConfig {
     maxVoicemailSec: number;
     recordingsDir: string;
     defaultLanguage: 'en' | 'hi';
+    // Outbound HTTP from flow nodes (webhook connectors). Private/internal
+    // addresses are refused unless allowed, so a flow can't reach internal services.
+    http: {
+      allowPrivate: boolean;
+      allowedHosts: string[];
+      timeoutMs: number;
+    };
   };
   tts: {
     // Default server-side TTS engine + voice for `say:` prompts (IVR menus,
@@ -473,6 +480,14 @@ export const config: AppConfig = {
     maxVoicemailSec: parseInt(process.env.MAX_VOICEMAIL_SEC || '180'),
     recordingsDir: FS_RECORDINGS_DIR,
     defaultLanguage: (process.env.IVR_DEFAULT_LANG || 'en') as 'en' | 'hi',
+    http: {
+      allowPrivate: process.env.IVR_HTTP_ALLOW_PRIVATE === 'true',
+      allowedHosts: (process.env.IVR_HTTP_ALLOWED_HOSTS || '')
+        .split(',')
+        .map((h) => h.trim().toLowerCase())
+        .filter(Boolean),
+      timeoutMs: parseInt(process.env.IVR_HTTP_TIMEOUT_MS || '5000'),
+    },
   },
   tts: {
     engine: process.env.TTS_ENGINE || 'tts_commandline',

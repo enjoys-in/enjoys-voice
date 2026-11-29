@@ -44,7 +44,7 @@ async function run(graph: IvrFlowGraph, script: Script = {}) {
       connectors: {
         run: async (connectorId, type, payload) => {
           if (type === 'email') emails.push({ connectorId, ...(payload as object) });
-          return true;
+          return { ok: true };
         },
       },
     },

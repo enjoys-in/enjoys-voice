@@ -11,7 +11,7 @@ const media = {
   transfer: async () => true,
   isHungUp: () => false,
 };
-const services = { connectors: { run: async () => true } };
+const services = { connectors: { run: async () => ({ ok: true }) } };
 
 describe('node registry', () => {
   test('runs a custom node without touching the runner', async () => {
@@ -62,16 +62,16 @@ describe('ConnectorRunner', () => {
   const runner = new ConnectorRunner(async (id) => connectors[id], [email]);
 
   test('sends through an enabled connector of the right type', async () => {
-    expect(await runner.run('1', 'email', { to: 'a@b.c' }, 'c')).toBe(true);
+    expect((await runner.run('1', 'email', { to: 'a@b.c' }, 'c')).ok).toBe(true);
     expect(sent).toEqual([{ to: 'a@b.c' }]);
   });
 
   test('skips missing, disabled, mismatched or unhandled connectors', async () => {
-    expect(await runner.run('', 'email', {}, 'c')).toBe(false);
-    expect(await runner.run('9', 'email', {}, 'c')).toBe(false);
-    expect(await runner.run('2', 'email', {}, 'c')).toBe(false);
-    expect(await runner.run('3', 'email', {}, 'c')).toBe(false);
-    expect(await runner.run('3', 'webhook', {}, 'c')).toBe(false);
+    expect((await runner.run('', 'email', {}, 'c')).ok).toBe(false);
+    expect((await runner.run('9', 'email', {}, 'c')).ok).toBe(false);
+    expect((await runner.run('2', 'email', {}, 'c')).ok).toBe(false);
+    expect((await runner.run('3', 'email', {}, 'c')).ok).toBe(false);
+    expect((await runner.run('3', 'webhook', {}, 'c')).ok).toBe(false);
     expect(sent).toHaveLength(1);
   });
 
@@ -79,6 +79,6 @@ describe('ConnectorRunner', () => {
     const failing = new ConnectorRunner(async (id) => connectors[id], [
       { type: 'email', send: async () => { throw new Error('smtp down'); } },
     ]);
-    expect(await failing.run('1', 'email', {}, 'c')).toBe(false);
+    expect((await failing.run('1', 'email', {}, 'c')).ok).toBe(false);
   });
 });

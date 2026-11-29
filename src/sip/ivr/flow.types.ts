@@ -23,6 +23,7 @@ export type IvrNodeKind =
   | 'voicemail'
   | 'email'
   | 'meeting_join'
+  | 'webhook'
   | 'hangup';
 
 /** What the caller hears: synthesized speech or a pre-uploaded audio file. */
@@ -151,6 +152,25 @@ export interface MeetingJoinNodeData {
   }[];
 }
 
+/** Maps a response field (dot path) onto a flow variable. */
+export interface VariableAssignment {
+  variable: string;
+  path: string;
+}
+
+/**
+ * Calls a `webhook` connector and branches on `success` / `failure`. `body` is a
+ * JSON template with ${var} placeholders; blank sends the call facts and vars.
+ */
+export interface WebhookNodeData {
+  kind: 'webhook';
+  label?: string;
+  connectorId?: string;
+  body?: string;
+  timeoutMs?: number;
+  assign?: VariableAssignment[];
+}
+
 export type IvrNodeData =
   | StartNodeData
   | MenuNodeData
@@ -160,6 +180,7 @@ export type IvrNodeData =
   | VoicemailNodeData
   | EmailNodeData
   | MeetingJoinNodeData
+  | WebhookNodeData
   | HangupNodeData;
 
 /** A graph node as persisted (React Flow shape — only the fields we need). */

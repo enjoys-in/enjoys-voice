@@ -20,6 +20,20 @@ export function substituteVars(template: string, vars: Record<string, string>): 
   return template.replace(/\$\{(\w+)\}/g, (_m, k: string) => (k in vars ? vars[k] : `\${${k}}`));
 }
 
+/** Read a dot path (`data.items.0.name`) from parsed JSON. */
+export function getPath(value: unknown, path: string): unknown {
+  return path.split('.').filter(Boolean).reduce<unknown>(
+    (cur, key) => (cur !== null && typeof cur === 'object' ? (cur as Record<string, unknown>)[key] : undefined),
+    value,
+  );
+}
+
+/** Flatten any JSON value into a flow variable string. */
+export function toVarString(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
+
 /** First edge leaving `nodeId`, optionally filtered by sourceHandle. */
 export function edgeFrom(
   edges: IvrGraphEdge[],

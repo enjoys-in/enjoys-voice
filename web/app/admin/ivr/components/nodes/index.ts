@@ -6,6 +6,7 @@ import type { NodeTypes } from "@xyflow/react";
 import { MenuNode } from "./MenuNode";
 import { ConditionNode } from "./ConditionNode";
 import { StandardNode } from "./StandardNode";
+import { BranchNode } from "./BranchNode";
 
 export const ivrNodeTypes = {
   start: StandardNode,
@@ -17,5 +18,6 @@ export const ivrNodeTypes = {
   email: StandardNode,
   ai_agent: StandardNode,
   meeting_join: StandardNode,
+  webhook: BranchNode,
   hangup: StandardNode,
 } as unknown as NodeTypes;
