@@ -31,7 +31,7 @@ type EventStyle = { tone: string; Icon: typeof PhoneCall };
  */
 function styleFor(event: string): EventStyle {
   if (event.startsWith("call_blocked") || event === "block" || event === "unblock") {
-    return { tone: "text-red-400 bg-red-500/10 border-red-500/20", Icon: ShieldAlert };
+    return { tone: "text-destructive bg-destructive/10 border-destructive/20", Icon: ShieldAlert };
   }
   if (event.startsWith("call_")) {
     return { tone: "text-sky-400 bg-sky-500/10 border-sky-500/20", Icon: PhoneCall };
@@ -40,22 +40,22 @@ function styleFor(event: string): EventStyle {
     return { tone: "text-purple-400 bg-purple-500/10 border-purple-500/20", Icon: Voicemail };
   }
   if (event.startsWith("ivr_")) {
-    return { tone: "text-amber-400 bg-amber-500/10 border-amber-500/20", Icon: ListTree };
+    return { tone: "text-warning bg-warning/10 border-warning/20", Icon: ListTree };
   }
   if (event.startsWith("trunk_")) {
     return { tone: "text-cyan-400 bg-cyan-500/10 border-cyan-500/20", Icon: Network };
   }
   if (event === "register" || event === "unregister") {
-    return { tone: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20", Icon: Radio };
+    return { tone: "text-success bg-success/10 border-success/20", Icon: Radio };
   }
   if (event === "login") {
-    return { tone: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20", Icon: LogIn };
+    return { tone: "text-success bg-success/10 border-success/20", Icon: LogIn };
   }
   if (event === "signup") {
-    return { tone: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20", Icon: UserPlus };
+    return { tone: "text-success bg-success/10 border-success/20", Icon: UserPlus };
   }
   if (event === "forwarding_set") {
-    return { tone: "text-indigo-400 bg-indigo-500/10 border-indigo-500/20", Icon: PhoneForwarded };
+    return { tone: "text-primary bg-primary/10 border-primary/20", Icon: PhoneForwarded };
   }
   return { tone: "text-muted-foreground bg-muted/40 border-border", Icon: Circle };
 }
@@ -158,9 +158,9 @@ function LiveActivityFeed() {
         </div>
         <div className="flex items-center gap-2 text-xs">
           <span
-            className={`h-2 w-2 rounded-full ${connected ? "bg-emerald-500 animate-pulse" : "bg-muted-foreground/50"}`}
+            className={`h-2 w-2 rounded-full ${connected ? "bg-success animate-pulse" : "bg-muted-foreground/50"}`}
           />
-          <span className={connected ? "text-emerald-400" : "text-muted-foreground"}>
+          <span className={connected ? "text-success" : "text-muted-foreground"}>
             {connected ? "Live" : "Connecting…"}
           </span>
         </div>

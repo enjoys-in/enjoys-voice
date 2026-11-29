@@ -48,11 +48,11 @@ export function PageHeader({
       <div className="min-w-0 space-y-1">
         <div className="flex flex-wrap items-center gap-2.5">
           {Icon && (
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary ring-1 ring-primary/20">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
               <Icon className="h-4 w-4" />
             </span>
           )}
-          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{title}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
           {badge}
         </div>
         {description && <p className="text-sm text-muted-foreground">{description}</p>}
@@ -65,19 +65,19 @@ export function PageHeader({
 export type Tone = "neutral" | "success" | "warning" | "danger" | "info";
 
 const TONE_STYLES: Record<Tone, string> = {
-  neutral: "border-border/70 bg-muted/50 text-muted-foreground",
-  success: "border-emerald-500/25 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-  warning: "border-amber-500/25 bg-amber-500/10 text-amber-600 dark:text-amber-400",
-  danger: "border-rose-500/25 bg-rose-500/10 text-rose-600 dark:text-rose-400",
-  info: "border-sky-500/25 bg-sky-500/10 text-sky-600 dark:text-sky-400",
+  neutral: "border-border bg-secondary text-secondary-foreground",
+  success: "border-success/25 bg-success/10 text-success",
+  warning: "border-warning/30 bg-warning/12 text-warning",
+  danger: "border-destructive/25 bg-destructive/10 text-destructive",
+  info: "border-primary/25 bg-accent text-accent-foreground",
 };
 
 const DOT_STYLES: Record<Tone, string> = {
   neutral: "bg-muted-foreground/60",
-  success: "bg-emerald-500",
-  warning: "bg-amber-500",
-  danger: "bg-rose-500",
-  info: "bg-sky-500",
+  success: "bg-success",
+  warning: "bg-warning",
+  danger: "bg-destructive",
+  info: "bg-primary",
 };
 
 /** Compact status pill with optional live pulse dot. */
@@ -125,26 +125,26 @@ export function MetricCard({
 }) {
   const valTone =
     tone === "success"
-      ? "text-emerald-500"
+      ? "text-success"
       : tone === "warning"
-        ? "text-amber-500"
+        ? "text-warning"
         : tone === "danger"
-          ? "text-rose-500"
+          ? "text-destructive"
           : tone === "info"
-            ? "text-sky-500"
+            ? "text-primary"
             : "";
   return (
-    <Card className={cn("border-border/60 bg-card/70 shadow-none", className)}>
-      <CardContent className="flex items-start justify-between gap-3 p-4">
+    <Card className={cn("border-border bg-card shadow-xs", className)}>
+      <CardContent className="flex items-start justify-between gap-3 p-5">
         <div className="min-w-0">
           <p className="text-xs font-medium text-muted-foreground">{label}</p>
-          <p className={cn("mt-1 text-2xl font-semibold tracking-tight tabular-nums", valTone)}>
+          <p className={cn("mt-2 font-mono text-2xl font-semibold tracking-tight tabular-nums", valTone)}>
             {value}
           </p>
-          {sub && <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{sub}</p>}
+          {sub && <p className="mt-1 truncate text-[11px] text-muted-foreground">{sub}</p>}
         </div>
         {Icon && (
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-muted/70 text-muted-foreground">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
             <Icon className="h-4 w-4" />
           </span>
         )}
@@ -172,8 +172,8 @@ export function SectionCard({
   className?: string;
 }) {
   return (
-    <Card className={cn("border-border/60 bg-card/70 shadow-none", className)}>
-      <CardHeader className="flex flex-row items-center justify-between gap-3 border-b border-border/50 px-4 py-3">
+    <Card className={cn("border-border bg-card shadow-xs", className)}>
+      <CardHeader className="flex flex-row items-center justify-between gap-3 border-b border-border px-5 py-4">
         <div className="min-w-0">
           <CardTitle className="flex items-center gap-2 text-sm font-semibold">
             {Icon && <Icon className="h-4 w-4 text-primary" />}
@@ -183,7 +183,7 @@ export function SectionCard({
         </div>
         {actions && <div className="shrink-0">{actions}</div>}
       </CardHeader>
-      <CardContent className={flush ? "p-0" : "p-4"}>{children}</CardContent>
+      <CardContent className={flush ? "p-0" : "p-5"}>{children}</CardContent>
     </Card>
   );
 }
@@ -207,7 +207,7 @@ export function FormField({
   return (
     <div className={cn("space-y-1.5", className)}>
       <div className="flex items-center justify-between gap-2">
-        <Label className="text-xs font-medium text-muted-foreground">{label}</Label>
+        <Label className="text-xs font-medium text-foreground/80">{label}</Label>
         {action}
       </div>
       {children}
@@ -330,7 +330,7 @@ export function SegmentedTabs<T extends string>({
   className?: string;
 }) {
   return (
-    <div className={cn("inline-flex items-center gap-0.5 rounded-lg border border-border/60 bg-muted/40 p-0.5", className)}>
+    <div className={cn("inline-flex items-center gap-0.5 rounded-lg border border-border bg-muted/60 p-0.5", className)}>
       {options.map((opt) => {
         const active = opt.value === value;
         return (

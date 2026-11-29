@@ -519,8 +519,8 @@ function SecretRevealDialog({
             </Label>
             <CopyField value={apiKey?.secret || ""} mono />
           </div>
-          <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-muted-foreground">
-            <ShieldAlert className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
+          <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/5 p-3 text-xs text-muted-foreground">
+            <ShieldAlert className="h-4 w-4 text-warning shrink-0 mt-0.5" />
             <span>
               Store the secret in your backend&apos;s environment. Never put the
               secret in browser/widget code — use the publishable key there.
@@ -618,7 +618,7 @@ function CopyField({ value, mono }: { value: string; mono?: boolean }) {
         {value}
       </code>
       <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={copy} aria-label="Copy">
-        {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+        {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
       </Button>
     </div>
   );
@@ -648,7 +648,7 @@ function CodeBlock({ code }: { code: string }) {
         onClick={copy}
         aria-label="Copy snippet"
       >
-        {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+        {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
       </Button>
     </div>
   );

@@ -44,7 +44,7 @@ export function BottomNav({ activeTab, onTabChange, voicemailUnread = 0 }: Botto
           >
             <Icon className="h-5 w-5" />
             {id === "voicemail" && voicemailUnread > 0 && (
-              <span className="absolute top-1 right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-semibold leading-none text-white">
+              <span className="absolute top-1 right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-semibold leading-none text-white">
                 {voicemailUnread > 9 ? "9+" : voicemailUnread}
               </span>
             )}

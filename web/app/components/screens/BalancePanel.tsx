@@ -133,7 +133,7 @@ export function BalancePanel() {
                     className="flex items-center gap-2 px-3 py-2 text-xs"
                   >
                     {credit ? (
-                      <ArrowDownLeft className="h-3.5 w-3.5 text-emerald-600" />
+                      <ArrowDownLeft className="h-3.5 w-3.5 text-success" />
                     ) : (
                       <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
                     )}
@@ -143,7 +143,7 @@ export function BalancePanel() {
                     </span>
                     <span
                       className={`w-20 text-right font-medium ${
-                        credit ? "text-emerald-600" : ""
+                        credit ? "text-success" : ""
                       }`}
                     >
                       {credit ? "+" : ""}

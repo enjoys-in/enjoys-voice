@@ -37,14 +37,14 @@ export function IncomingCallSheet({ onAnswer, onDecline }: IncomingCallSheetProp
           <div className="flex gap-2">
             <Button
               size="icon"
-              className="h-12 w-12 rounded-full bg-red-600 hover:bg-red-700 text-white"
+              className="h-12 w-12 rounded-full bg-destructive hover:bg-destructive/90 text-white"
               onClick={onDecline}
             >
               <PhoneOff className="h-5 w-5" />
             </Button>
             <Button
               size="icon"
-              className="h-12 w-12 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white"
+              className="h-12 w-12 rounded-full bg-success hover:bg-success/90 text-white"
               onClick={onAnswer}
             >
               <Phone className="h-5 w-5" />

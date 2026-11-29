@@ -231,7 +231,7 @@ export function VoicemailScreen({ onCall }: VoicemailScreenProps) {
                     <Button
                       size="icon"
                       variant="ghost"
-                      className="h-9 w-9 text-emerald-600"
+                      className="h-9 w-9 text-success"
                       onClick={() => onCall(vm.from, label)}
                       title="Call back"
                     >

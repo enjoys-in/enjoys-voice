@@ -15,7 +15,7 @@ export function AppHeader({ onQuickDial }: { onQuickDial?: () => void }) {
     <div className="flex items-center gap-2 sm:gap-3">
       {onQuickDial && (
         <Button size="sm" variant="outline" onClick={onQuickDial} className="hidden sm:inline-flex">
-          <PhoneCall className="h-3.5 w-3.5 text-emerald-500" />
+          <PhoneCall className="h-3.5 w-3.5 text-success" />
           Dialer
         </Button>
       )}

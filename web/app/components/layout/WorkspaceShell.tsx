@@ -6,6 +6,7 @@ import { Menu, Phone, type LucideIcon } from "lucide-react";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { BrandMark } from "../BrandMark";
+import { ThemeToggle } from "../ui/ThemeToggle";
 import { useBranding } from "../../hooks/useBranding";
 import { cn } from "@/lib/utils";
 
@@ -56,36 +57,36 @@ function SidebarContent({
 }) {
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
-      <div className="flex items-center gap-2.5 border-b border-sidebar-border px-4 py-3.5">
+      <div className="flex h-16 shrink-0 items-center gap-2.5 px-4">
         {logoUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={logoUrl} alt={brandName} className="h-8 w-8 rounded-lg object-contain" />
         ) : (
-          <BrandMark className="h-8 w-8 shrink-0 rounded-lg shadow-sm" />
+          <BrandMark className="h-8 w-8 shrink-0 rounded-lg shadow-md shadow-primary/30" />
         )}
         <div className="min-w-0">
-          <p className="truncate text-sm font-semibold leading-none">{brandName}</p>
+          <p className="truncate text-[15px] font-semibold leading-none tracking-tight">{brandName}</p>
           <p className="mt-1 truncate text-[11px] text-muted-foreground">
             {brandSubtitle || "Cloud VoIP & IVR"}
           </p>
         </div>
       </div>
 
-      <nav className="flex-1 space-y-5 overflow-y-auto px-2.5 py-3">
+      <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-2">
         {groups.map((group, idx) => (
           <div key={group.title ?? idx} className="space-y-1">
             {group.title && (
-              <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+              <p className="px-2.5 pb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground/80">
                 {group.title}
               </p>
             )}
             {group.items.map(({ id, label, icon: Icon, badge, href }) => {
               const active = id === activeId;
               const cls = cn(
-                "group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors",
+                "group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors",
                 active
-                  ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium shadow-xs"
-                  : "text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground",
+                  ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+                  : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
               );
               const content = (
                 <>
@@ -120,12 +121,11 @@ function SidebarContent({
         ))}
       </nav>
 
-      {footer && <div className="border-t border-sidebar-border p-2.5">{footer}</div>}
+      {footer && <div className="border-t border-sidebar-border p-3">{footer}</div>}
     </div>
   );
 }
 
-/** Shared modern VoIP SaaS workspace shell for both the user app and Control Plane. */
 export function WorkspaceShell({
   groups,
   activeId,
@@ -150,7 +150,7 @@ export function WorkspaceShell({
   return (
     <div className="flex h-dvh bg-background text-foreground">
       {/* Desktop rail */}
-      <aside className="hidden w-60 shrink-0 border-r border-sidebar-border lg:block">
+      <aside className="hidden w-64 shrink-0 border-r border-sidebar-border lg:block">
         <SidebarContent
           groups={groups}
           activeId={activeId}
@@ -164,7 +164,7 @@ export function WorkspaceShell({
 
       {/* Mobile slide-over navigation */}
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-        <SheetContent side="left" className="w-64 p-0">
+        <SheetContent side="left" className="w-72 p-0">
           <SheetTitle className="sr-only">Navigation</SheetTitle>
           <SidebarContent
             groups={groups}
@@ -180,7 +180,7 @@ export function WorkspaceShell({
 
       <div className="flex min-w-0 flex-1 flex-col">
         {!fullBleed && (
-          <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background/85 px-4 backdrop-blur-md lg:px-6">
+          <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/80 px-4 backdrop-blur-lg lg:px-6">
             <div className="flex min-w-0 items-center gap-2.5">
               <Button
                 variant="ghost"
@@ -198,7 +198,10 @@ export function WorkspaceShell({
                 </div>
               )}
             </div>
-            {headerRight && <div className="flex items-center gap-2">{headerRight}</div>}
+            <div className="flex items-center gap-2">
+              {headerRight}
+              <ThemeToggle />
+            </div>
           </header>
         )}
 

@@ -454,7 +454,7 @@ export function AppShell({ initialExtension }: AppShellProps) {
           type="button"
           onClick={() => handleTabChange("keypad")}
           title="Open Web Dialer"
-          className="fixed right-5 bottom-20 z-30 flex h-13 w-13 items-center justify-center rounded-full bg-emerald-600 text-white shadow-lg shadow-emerald-600/30 transition-transform hover:scale-105 hover:bg-emerald-500 active:scale-95 lg:bottom-6"
+          className="fixed right-5 bottom-20 z-30 flex h-13 w-13 items-center justify-center rounded-full bg-success text-white shadow-lg shadow-success/30 transition-transform hover:scale-105 hover:bg-success/90 active:scale-95 lg:bottom-6"
         >
           <Phone className="h-5 w-5" />
         </button>

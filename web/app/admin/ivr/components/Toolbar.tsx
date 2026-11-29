@@ -128,7 +128,7 @@ export function Toolbar({
           {issues.length === 0 ? (
             <StatusBadge label="Ready" tone="success" />
           ) : (
-            <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-500">
+            <span className="inline-flex items-center gap-1 rounded-full border border-warning/30 bg-warning/10 px-2 py-0.5 text-[11px] font-medium text-warning">
               <AlertTriangle className="h-3 w-3" />
               {issues.length} {issues.length === 1 ? "check" : "checks"}
             </span>
@@ -154,7 +154,7 @@ export function Toolbar({
                   }}
                   className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-accent"
                 >
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
                   <span>{issue.message}</span>
                 </button>
               ))}
@@ -181,7 +181,7 @@ export function Toolbar({
         )}
 
         <Button variant={simOpen ? "secondary" : "outline"} size="sm" onClick={onToggleSim}>
-          <Play className="h-3.5 w-3.5 text-emerald-500" />
+          <Play className="h-3.5 w-3.5 text-success" />
           Simulate
         </Button>
 

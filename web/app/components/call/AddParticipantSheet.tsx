@@ -59,7 +59,7 @@ export function AddParticipantSheet({ open, onClose, exclude, title = "Add to ca
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search contacts"
-              className="w-full rounded-lg bg-muted/50 pl-9 pr-9 py-2.5 text-sm outline-none focus:ring-2 focus:ring-emerald-600/40"
+              className="w-full rounded-lg bg-muted/50 pl-9 pr-9 py-2.5 text-sm outline-none focus:ring-2 focus:ring-success/40"
             />
             {query && (
               <button
@@ -90,7 +90,7 @@ export function AddParticipantSheet({ open, onClose, exclude, title = "Add to ca
                     {c.name.slice(0, 2).toUpperCase()}
                   </div>
                   <span
-                    className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-background ${c.online ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
+                    className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-background ${c.online ? "bg-success" : "bg-muted-foreground/40"}`}
                   />
                 </div>
                 <div className="flex-1 min-w-0">
@@ -99,7 +99,7 @@ export function AddParticipantSheet({ open, onClose, exclude, title = "Add to ca
                     {c.extension}{!c.online && " · offline"}
                   </p>
                 </div>
-                <UserPlus className="h-4 w-4 text-emerald-500" />
+                <UserPlus className="h-4 w-4 text-success" />
               </button>
             ))
           )}

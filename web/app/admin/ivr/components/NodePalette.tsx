@@ -59,7 +59,7 @@ export function NodePalette() {
                     <span className="flex items-center gap-1.5">
                       <span className="text-xs font-semibold text-foreground">{meta.title}</span>
                       {meta.experimental && (
-                        <span className="rounded bg-amber-500/15 px-1 py-px text-[8px] font-semibold uppercase text-amber-500">
+                        <span className="rounded bg-warning/15 px-1 py-px text-[8px] font-semibold uppercase text-warning">
                           exp
                         </span>
                       )}

@@ -31,9 +31,9 @@ function fmtSecs(secs: number): string {
 function agentStyle(state: QueueAgentState): { tone: string; label: string } {
   switch (state) {
     case "available":
-      return { tone: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20", label: "Available" };
+      return { tone: "text-success bg-success/10 border-success/20", label: "Available" };
     case "ringing":
-      return { tone: "text-amber-400 bg-amber-500/10 border-amber-500/20", label: "Ringing" };
+      return { tone: "text-warning bg-warning/10 border-warning/20", label: "Ringing" };
     case "busy":
       return { tone: "text-sky-400 bg-sky-500/10 border-sky-500/20", label: "On Call" };
     case "paused":
@@ -49,9 +49,9 @@ function callerStyle(state: QueueCallerState): string {
     case "connected":
       return "text-sky-400 bg-sky-500/10 border-sky-500/20";
     case "ringing":
-      return "text-amber-400 bg-amber-500/10 border-amber-500/20";
+      return "text-warning bg-warning/10 border-warning/20";
     default:
-      return "text-emerald-400 bg-emerald-500/10 border-emerald-500/20";
+      return "text-success bg-success/10 border-success/20";
   }
 }
 
@@ -126,7 +126,7 @@ export function QueuesTab() {
           <h2 className="text-lg font-semibold">Call Queues</h2>
         </div>
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span className={`h-2 w-2 rounded-full ${connected ? "bg-emerald-500" : "bg-muted-foreground"}`} />
+          <span className={`h-2 w-2 rounded-full ${connected ? "bg-success" : "bg-muted-foreground"}`} />
           {connected ? "Live" : "Reconnecting…"}
         </div>
       </div>

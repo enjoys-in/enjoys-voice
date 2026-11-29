@@ -1,12 +1,15 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import { Instrument_Sans, JetBrains_Mono } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
 
-const inter = Inter({
+const instrument = Instrument_Sans({
   variable: "--font-sans",
   subsets: ["latin"],
 });
+
+// Applies the saved theme (or the system preference) before first paint.
+const themeScript = `(function(){try{var t=localStorage.getItem("enjoys_voice_theme");var d=t?t==="dark":matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.classList.toggle("dark",d)}catch(e){document.documentElement.classList.add("dark")}})()`;
 
 const jetbrainsMono = JetBrains_Mono({
   variable: "--font-mono",
@@ -105,7 +108,10 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
-  themeColor: "#0a0a0a",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#fbfbfe" },
+    { media: "(prefers-color-scheme: dark)", color: "#14151f" },
+  ],
 };
 
 export default function RootLayout({
@@ -114,8 +120,9 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
         {/* Runtime config injected at container start (see prod/web-entrypoint.sh). */}
         <Script src="/runtime-config.js" strategy="beforeInteractive" />
         {/* schema.org structured-data graph (author + source repo). */}
@@ -124,7 +131,7 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
       </head>
-      <body className={`${inter.variable} ${jetbrainsMono.variable} antialiased`} suppressHydrationWarning>
+      <body className={`${instrument.variable} ${jetbrainsMono.variable} antialiased`} suppressHydrationWarning>
         {children}
       </body>
     </html>

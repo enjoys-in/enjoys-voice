@@ -132,7 +132,7 @@ export function FlowSimulator({ onClose }: { onClose: () => void }) {
     <div className="flex w-80 shrink-0 flex-col border-l border-border/60 bg-card/95 backdrop-blur-md">
       <div className="flex items-center justify-between border-b border-border/60 px-3.5 py-2.5">
         <div className="flex items-center gap-2">
-          <PhoneCall className="h-4 w-4 text-emerald-500" />
+          <PhoneCall className="h-4 w-4 text-success" />
           <span className="text-sm font-semibold">Call Simulator</span>
           <StatusBadge label={ended ? "Ended" : "Active"} tone={ended ? "neutral" : "success"} dot={!ended} />
         </div>
@@ -155,7 +155,7 @@ export function FlowSimulator({ onClose }: { onClose: () => void }) {
           </div>
         ))}
         {ended && (
-          <div className="flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 p-2.5 text-xs text-emerald-500">
+          <div className="flex items-center gap-2 rounded-lg border border-success/25 bg-success/10 p-2.5 text-xs text-success">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span>{ended}</span>
           </div>
@@ -196,10 +196,10 @@ export function FlowSimulator({ onClose }: { onClose: () => void }) {
 
           {current.data.kind === "condition" && (
             <div className="grid grid-cols-2 gap-2">
-              <Button size="sm" variant="outline" className="border-emerald-500/30 text-emerald-500" onClick={() => followEdge("true", "Condition matched")}>
+              <Button size="sm" variant="outline" className="border-success/30 text-success" onClick={() => followEdge("true", "Condition matched")}>
                 True branch
               </Button>
-              <Button size="sm" variant="outline" className="border-rose-500/30 text-rose-500" onClick={() => followEdge("false", "Condition false")}>
+              <Button size="sm" variant="outline" className="border-destructive/30 text-destructive" onClick={() => followEdge("false", "Condition false")}>
                 Else branch
               </Button>
             </div>

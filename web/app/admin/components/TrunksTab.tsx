@@ -252,7 +252,7 @@ function TrunkRow({
             {result && (
               <div
                 className={`mt-2 inline-flex items-center gap-1.5 text-xs ${
-                  result.ok ? "text-emerald-500" : "text-destructive"
+                  result.ok ? "text-success" : "text-destructive"
                 }`}
               >
                 {result.ok ? (
@@ -297,7 +297,7 @@ function TrunkRow({
 function StatusBadge({ status }: { status: string }) {
   if (status === "ok")
     return (
-      <Badge variant="outline" className="text-[10px] border-emerald-500/40 text-emerald-500">
+      <Badge variant="outline" className="text-[10px] border-success/40 text-success">
         online
       </Badge>
     );

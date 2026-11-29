@@ -110,7 +110,7 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
             <button
               onClick={() => setMinimized(false)}
               className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white ${
-                isActive ? "bg-red-600" : "bg-emerald-600"
+                isActive ? "bg-destructive" : "bg-success"
               } ${isPending ? "ringing" : ""}`}
               aria-label="Expand call"
             >
@@ -118,14 +118,14 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
             </button>
             <button onClick={() => setMinimized(false)} className="flex min-w-0 max-w-32 flex-col text-left">
               <span className="truncate text-sm font-medium leading-tight">{title}</span>
-              <span className={`truncate text-xs leading-tight ${isActive ? "text-emerald-500" : "text-muted-foreground"}`}>
+              <span className={`truncate text-xs leading-tight ${isActive ? "text-success" : "text-muted-foreground"}`}>
                 {getStatusText()}
               </span>
             </button>
             {isIncomingRinging && onAnswer && (
               <Button
                 size="icon"
-                className="h-9 w-9 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white animate-pulse"
+                className="h-9 w-9 rounded-full bg-success hover:bg-success/90 text-white animate-pulse"
                 onClick={onAnswer}
                 aria-label="Answer call"
               >
@@ -134,7 +134,7 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
             )}
             <Button
               size="icon"
-              className="h-9 w-9 rounded-full bg-red-600 hover:bg-red-700 text-white"
+              className="h-9 w-9 rounded-full bg-destructive hover:bg-destructive/90 text-white"
               onClick={onHangUp}
               aria-label={isIncomingRinging ? "Decline call" : "Hang up"}
             >
@@ -164,7 +164,7 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
           <div className="flex items-start gap-3 p-4">
             <div
               className={`relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
-                isConference ? "bg-emerald-600/15 text-emerald-500" : "bg-muted"
+                isConference ? "bg-success/15 text-success" : "bg-muted"
               } ${isPending ? "ringing" : ""}`}
             >
               {isConference ? <Users className="h-5 w-5" /> : peerInitials}
@@ -172,13 +172,13 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
             <div className="min-w-0 flex-1">
               <p className="truncate font-semibold leading-tight">{title}</p>
               <div className="mt-0.5 flex items-center gap-2">
-                <span className={`text-sm font-medium ${isActive ? "text-emerald-500" : "text-muted-foreground"}`}>
+                <span className={`text-sm font-medium ${isActive ? "text-success" : "text-muted-foreground"}`}>
                   {getStatusText()}
                   {isConference && conferenceRoom ? ` · ${joinedCount} joined` : ""}
                 </span>
                 {isActive && isRecording && (
-                  <span className="flex items-center gap-1 text-xs font-semibold text-red-500">
-                    <span className="h-1.5 w-1.5 rounded-full bg-red-500 animate-pulse" />
+                  <span className="flex items-center gap-1 text-xs font-semibold text-destructive">
+                    <span className="h-1.5 w-1.5 rounded-full bg-destructive animate-pulse" />
                     REC
                   </span>
                 )}
@@ -208,9 +208,9 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
                     <span
                       className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-background ${
                         p.state === "joined"
-                          ? "bg-emerald-500"
+                          ? "bg-success"
                           : p.state === "ringing"
-                          ? "bg-amber-400 animate-pulse"
+                          ? "bg-warning animate-pulse"
                           : "bg-muted-foreground/40"
                       }`}
                     />
@@ -218,7 +218,7 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
                   <div className="min-w-0 flex-1">
                     <p className="flex items-center gap-1 truncate text-sm font-medium">
                       {p.name}
-                      {p.isHost && <Crown className="h-3 w-3 text-amber-500" aria-label="Host" />}
+                      {p.isHost && <Crown className="h-3 w-3 text-warning" aria-label="Host" />}
                     </p>
                     <p className="text-xs capitalize text-muted-foreground">
                       {p.state === "joined" ? "In conference" : p.state === "ringing" ? "Connecting…" : "Invited"}
@@ -306,7 +306,7 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
                   <Button
                     size="icon"
                     variant={isRecording ? "default" : "secondary"}
-                    className={`h-11 w-11 rounded-full ${isRecording ? "bg-red-600 hover:bg-red-700 text-white animate-pulse" : ""}`}
+                    className={`h-11 w-11 rounded-full ${isRecording ? "bg-destructive hover:bg-destructive/90 text-white animate-pulse" : ""}`}
                     onClick={onToggleRecording}
                     aria-label={isRecording ? "Stop recording" : "Record call"}
                   >
@@ -322,7 +322,7 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
               <div className="flex justify-center gap-6">
                 <Button
                   size="icon"
-                  className="h-12 w-12 rounded-full bg-red-600 hover:bg-red-700 text-white"
+                  className="h-12 w-12 rounded-full bg-destructive hover:bg-destructive/90 text-white"
                   onClick={onHangUp}
                   aria-label="Decline call"
                 >
@@ -330,7 +330,7 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
                 </Button>
                 <Button
                   size="icon"
-                  className="h-12 w-12 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white animate-pulse"
+                  className="h-12 w-12 rounded-full bg-success hover:bg-success/90 text-white animate-pulse"
                   onClick={onAnswer}
                   aria-label="Answer call"
                 >
@@ -341,7 +341,7 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
               <div className="flex justify-center">
                 <Button
                   size="icon"
-                  className="h-12 w-12 rounded-full bg-red-600 hover:bg-red-700 text-white"
+                  className="h-12 w-12 rounded-full bg-destructive hover:bg-destructive/90 text-white"
                   onClick={onHangUp}
                   aria-label="Hang up"
                 >

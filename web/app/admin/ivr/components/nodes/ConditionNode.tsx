@@ -22,8 +22,8 @@ export function ConditionNode({ id, data, selected }: NodeProps<ConditionNodeTyp
       </p>
 
       <div className="mt-1 space-y-1.5">
-        <div className="relative flex items-center justify-between rounded-lg bg-emerald-500/10 px-2.5 py-1">
-          <span className="font-mono text-[10px] font-semibold uppercase text-emerald-500">
+        <div className="relative flex items-center justify-between rounded-lg bg-success/10 px-2.5 py-1">
+          <span className="font-mono text-[10px] font-semibold uppercase text-success">
             if true
           </span>
           <span className="text-[11px] text-muted-foreground">then →</span>
@@ -35,8 +35,8 @@ export function ConditionNode({ id, data, selected }: NodeProps<ConditionNodeTyp
             style={{ right: -18, top: "50%" }}
           />
         </div>
-        <div className="relative flex items-center justify-between rounded-lg bg-rose-500/10 px-2.5 py-1">
-          <span className="font-mono text-[10px] font-semibold uppercase text-rose-500">
+        <div className="relative flex items-center justify-between rounded-lg bg-destructive/10 px-2.5 py-1">
+          <span className="font-mono text-[10px] font-semibold uppercase text-destructive">
             else
           </span>
           <span className="text-[11px] text-muted-foreground">otherwise →</span>
