@@ -79,7 +79,7 @@ export function NodeShell({
       className={cn(
         "rounded-xl border bg-card/95 shadow-md backdrop-blur-xs transition-all",
         isSimActive
-          ? "border-emerald-500 ring-2 ring-emerald-500/70 shadow-emerald-500/20"
+          ? "border-success ring-2 ring-success/70 shadow-success/20"
           : selected
             ? "border-primary/70 ring-2 ring-primary/40"
             : "border-border/70 hover:border-border",
@@ -91,12 +91,12 @@ export function NodeShell({
         </span>
         <span className="flex-1 truncate text-xs font-semibold tracking-tight">{title}</span>
         {meta.experimental && (
-          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-amber-500">
+          <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-warning">
             exp
           </span>
         )}
         {isSimActive && (
-          <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" title="Active in simulator" />
+          <span className="h-2 w-2 rounded-full bg-success animate-pulse" title="Active in simulator" />
         )}
       </div>
       <div className="space-y-1.5 px-3 py-2.5 text-xs text-muted-foreground">{children}</div>

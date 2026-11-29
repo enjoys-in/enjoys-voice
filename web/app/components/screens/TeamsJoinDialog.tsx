@@ -76,7 +76,7 @@ export function TeamsJoinDialog({ onJoin }: TeamsJoinDialogProps) {
           <Button
             size="icon"
             variant="ghost"
-            className="h-14 w-14 rounded-full text-indigo-500"
+            className="h-14 w-14 rounded-full text-primary"
             title="Join Teams meeting"
           />
         }

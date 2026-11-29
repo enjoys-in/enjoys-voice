@@ -101,7 +101,7 @@ export function KeypadScreen({ onCall, onJoinTeams, active = true }: KeypadScree
             {onJoinTeams ? <TeamsJoinDialog onJoin={onJoinTeams} /> : <div className="w-12" />}
             <Button
               size="lg"
-              className="h-14 w-14 rounded-full bg-emerald-600 text-white shadow-lg shadow-emerald-600/25 hover:bg-emerald-500"
+              className="h-14 w-14 rounded-full bg-success text-white shadow-lg shadow-success/25 hover:bg-success/90"
               onClick={handleCall}
               disabled={!number.trim()}
             >

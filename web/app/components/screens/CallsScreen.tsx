@@ -92,10 +92,10 @@ export function CallsScreen({ onCall }: CallsScreenProps) {
   );
 
   const getCallIcon = (call: CallRecord) => {
-    if (call.status === CallRecordStatus.Voicemail) return <Voicemail className="h-4 w-4 text-amber-500" />;
+    if (call.status === CallRecordStatus.Voicemail) return <Voicemail className="h-4 w-4 text-warning" />;
     if (call.status === CallRecordStatus.Unreachable) return <PhoneOff className="h-4 w-4 text-destructive" />;
     if (call.status === CallRecordStatus.Missed) return <PhoneMissed className="h-4 w-4 text-destructive" />;
-    if (isOutbound(call)) return <PhoneOutgoing className="h-4 w-4 text-emerald-500" />;
+    if (isOutbound(call)) return <PhoneOutgoing className="h-4 w-4 text-success" />;
     return <PhoneIncoming className="h-4 w-4 text-blue-500" />;
   };
 
@@ -253,7 +253,7 @@ export function CallsScreen({ onCall }: CallsScreenProps) {
                             className="h-8 w-8 opacity-0 group-hover:opacity-100 transition-opacity"
                             onClick={() => onCall(row.peer, row.peerLabel)}
                           >
-                            <Phone className="h-4 w-4 text-emerald-500" />
+                            <Phone className="h-4 w-4 text-success" />
                           </Button>
                         </div>
                       </div>

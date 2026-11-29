@@ -27,7 +27,7 @@ export function StandardNode({ id, data, selected }: NodeProps<IvrNode>) {
         <>
           <div className="flex items-center justify-between">
             <span>Entry DID</span>
-            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-500">
+            <span className="rounded bg-success/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-success">
               {data.extension || flowExt || "—"}
             </span>
           </div>
@@ -75,7 +75,7 @@ export function StandardNode({ id, data, selected }: NodeProps<IvrNode>) {
             {data.connectorId ? (
               <>To {data.to || "—"}</>
             ) : (
-              <span className="italic text-amber-500">No connector selected</span>
+              <span className="italic text-warning">No connector selected</span>
             )}
           </p>
           {data.subject && <p className="truncate text-[11px]">“{data.subject}”</p>}
@@ -88,7 +88,7 @@ export function StandardNode({ id, data, selected }: NodeProps<IvrNode>) {
             {data.agentId ? (
               <span className="font-mono text-foreground">Agent #{data.agentId}</span>
             ) : (
-              <span className="italic text-amber-500">No agent selected</span>
+              <span className="italic text-warning">No agent selected</span>
             )}
           </p>
           <p className="text-[10px] uppercase tracking-wider text-muted-foreground/70">

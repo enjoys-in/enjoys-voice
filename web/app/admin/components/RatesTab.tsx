@@ -152,7 +152,7 @@ export function RatesTab() {
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium truncate flex items-center gap-1.5">
                   {plan.default && (
-                    <Star className="h-3.5 w-3.5 text-amber-500 fill-amber-500 shrink-0" />
+                    <Star className="h-3.5 w-3.5 text-warning fill-warning shrink-0" />
                   )}
                   {plan.name}
                 </span>
@@ -279,7 +279,7 @@ function PlanDetail({
     <Card className="border-border/50 bg-card/40">
       <div className="flex items-center justify-between gap-2 p-4 border-b border-border/50">
         <div className="min-w-0 flex items-center gap-2">
-          {plan.default && <Star className="h-4 w-4 text-amber-500 fill-amber-500 shrink-0" />}
+          {plan.default && <Star className="h-4 w-4 text-warning fill-warning shrink-0" />}
           <h3 className="font-semibold truncate">{plan.name}</h3>
           <Badge variant="outline" className="text-[10px]">{plan.currency}</Badge>
         </div>

@@ -114,7 +114,7 @@ export function CallerIdPanel() {
         <CardTitle className="text-sm font-medium flex items-center gap-2">
           <PhoneCall className="h-4 w-4" /> Outbound Caller ID
           {verified && (
-            <Badge variant="secondary" className="ml-auto gap-1 text-emerald-600">
+            <Badge variant="secondary" className="ml-auto gap-1 text-success">
               <ShieldCheck className="h-3 w-3" /> Verified
             </Badge>
           )}

@@ -172,7 +172,7 @@ export function ContactsScreen({ onCall }: ContactsScreenProps) {
                       </AvatarFallback>
                     </Avatar>
                     {online && (
-                      <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-background" />
+                      <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-success border-2 border-background" />
                     )}
                   </div>
                 }
@@ -208,7 +208,7 @@ export function ContactsScreen({ onCall }: ContactsScreenProps) {
                       onClick={(e) => { e.stopPropagation(); onCall(contact.extension, contact.name); }}
                       title="Call"
                     >
-                      <Phone className="h-3.5 w-3.5 text-emerald-500" />
+                      <Phone className="h-3.5 w-3.5 text-success" />
                     </Button>
                   </div>
                 }
