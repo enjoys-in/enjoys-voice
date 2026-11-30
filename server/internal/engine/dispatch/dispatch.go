@@ -31,7 +31,12 @@ type Call struct {
 	FromTrunk  bool
 	// Rule is the routing rule that chose Route, if any.
 	Rule *models.RoutingRule
+	// Widget is the click-to-call token that authorised the call, if any.
+	Widget *WidgetClaims
 }
+
+// TeamsHeader carries the Teams conference id to join.
+const TeamsHeader = "X-Teams-Conf-Id"
 
 type Handler func(ctx context.Context, call *Call, req *drachtio.Request, res *drachtio.Response)
 
@@ -74,6 +79,7 @@ type Deps struct {
 	Flows         Flows
 	Rules         Rules
 	Inbound       Inbound
+	Widgets       *WidgetVerifier
 	Calls         Calls
 	Log           *slog.Logger
 }
@@ -104,6 +110,9 @@ func (r *Router) HandleInvite(ctx context.Context, req *drachtio.Request, res *d
 
 	call := &Call{Source: ip, Dialed: req.CalledNumber(), FromTrunk: r.fromTrunk(ip)}
 	call.Caller = callerOf(req, call.FromTrunk)
+	if call.Widget = r.Widgets.Verify(req.Header(WidgetHeader)); call.Widget != nil && call.Widget.CallerID != "" {
+		call.Caller = call.Widget.CallerID
+	}
 	log := r.Log.With("from", call.Caller, "to", call.Dialed, "ip", ip)
 
 	route, err := r.resolve(ctx, req.Recipient)
@@ -112,7 +121,10 @@ func (r *Router) HandleInvite(ctx context.Context, req *drachtio.Request, res *d
 		_ = res.Send(500, "", nil)
 		return
 	}
-	if !call.FromTrunk {
+	if conf := digitsOf(req.Header(TeamsHeader)); conf != "" && call.Widget == nil {
+		route = dialplan.Route{Type: dialplan.Teams, Target: conf, Original: call.Dialed, Normalized: "teams:" + conf}
+	}
+	if !call.FromTrunk && call.Widget == nil {
 		status, headers, err := r.screen(ctx, ip, call.Caller, req.Header("Authorization"), route)
 		if err != nil {
 			log.Error("invite screening failed", "err", err)
@@ -140,8 +152,16 @@ func (r *Router) HandleInvite(ctx context.Context, req *drachtio.Request, res *d
 		log.Warn("call log failed", "err", err)
 	}
 
-	r.applyRule(ctx, call, log)
-	if call.FromTrunk && call.Rule == nil && !r.routeInbound(ctx, call, log) {
+	if call.Widget != nil {
+		if !r.applyWidget(call, log) {
+			_ = res.Send(403, "", nil)
+			r.end(call.ID, "failed")
+			return
+		}
+	} else {
+		r.applyRule(ctx, call, log)
+	}
+	if call.FromTrunk && call.Widget == nil && call.Rule == nil && !r.routeInbound(ctx, call, log) {
 		log.Info("no user for inbound number")
 		_ = res.Send(480, "", nil)
 		r.end(call.ID, "missed")
@@ -187,7 +207,7 @@ func (r *Router) screen(ctx context.Context, ip, caller, authorization string, r
 	switch route.Type {
 	case dialplan.Internal:
 		legit, err = r.Users.Exists(ctx, route.Target)
-	case dialplan.External, dialplan.SipURI, dialplan.Conference, dialplan.Queue:
+	case dialplan.External, dialplan.SipURI, dialplan.Conference, dialplan.Queue, dialplan.Teams:
 		legit, err = r.Registrations.Active(ctx, caller)
 	case dialplan.IVR, dialplan.Emergency:
 		legit = true
@@ -275,9 +295,34 @@ func (r *Router) routeInbound(ctx context.Context, call *Call, log *slog.Logger)
 	return true
 }
 
+// applyWidget pins a widget call to its token: the dialled number must be
+// the token's destination; trunk keys go out through the trunk, the others
+// follow the dial plan but never to the PSTN.
+func (r *Router) applyWidget(call *Call, log *slog.Logger) bool {
+	w := call.Widget
+	log = log.With("widget_key", w.KeyID, "owner", w.Owner)
+	if !w.Allows(call.Dialed, call.Route.Normalized) {
+		log.Warn("widget destination mismatch", "allowed", w.Destination)
+		return false
+	}
+	if w.route() == "trunk" {
+		target := w.Destination
+		if w.Allows(call.Route.Normalized) && call.Route.Type == dialplan.External {
+			target = call.Route.Normalized
+		}
+		call.Route = dialplan.Route{Type: dialplan.External, Target: target, Original: call.Dialed, Normalized: target}
+		return true
+	}
+	if call.Route.Type == dialplan.External {
+		log.Warn("widget key may not reach the PSTN", "route_type", w.RouteType)
+		return false
+	}
+	return true
+}
+
 func direction(c *Call) string {
 	switch c.Route.Type {
-	case dialplan.External, dialplan.SipURI, dialplan.Emergency:
+	case dialplan.External, dialplan.SipURI, dialplan.Emergency, dialplan.Teams:
 		if !c.FromTrunk {
 			return "outbound"
 		}

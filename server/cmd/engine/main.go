@@ -22,6 +22,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
 	"github.com/enjoys-in/enjoys-voice/api/internal/config"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dispatch"
 )
 
 func main() {
@@ -56,6 +57,7 @@ func main() {
 		if err != nil {
 			fatal(log, "sip security", err)
 		}
+		sec.widgets = dispatch.NewWidgetVerifier(cfg.JWTSecret, cfg.JWTIssuer)
 		rdb := newValkeyClient(cfg, log)
 		agents := newQueueAgents(ecfg, rdb, valkey, log)
 		if ecfg.Registrar {

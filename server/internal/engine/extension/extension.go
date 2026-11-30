@@ -137,7 +137,7 @@ func (s *Service) Handle(ctx context.Context, call *dispatch.Call, req *drachtio
 		return
 	}
 
-	if ok, _ := s.Users.Exists(ctx, target); !ok {
+	if ok, _ := s.Users.Exists(ctx, target); !ok && (call.Widget == nil || call.Widget.RouteType != "extension") {
 		log.Info("unknown extension")
 		_ = res.Send(480, "", nil)
 		s.end(call.ID, "missed")

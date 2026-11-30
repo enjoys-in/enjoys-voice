@@ -19,6 +19,8 @@ const (
 	SipURI     Type = "sip_uri"
 	// Voicemail is never dialled; routing rules send calls to a mailbox.
 	Voicemail Type = "voicemail"
+	// Teams joins a Microsoft Teams meeting; the INVITE carries its id.
+	Teams Type = "teams"
 )
 
 type Route struct {

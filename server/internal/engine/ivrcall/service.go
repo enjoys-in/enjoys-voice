@@ -38,6 +38,7 @@ type Config struct {
 	Voicemail VoicemailConfig
 	AIStream  StreamConfig
 	Queue     QueueConfig
+	Teams     TeamsConfig
 }
 
 type Service struct {
@@ -52,6 +53,7 @@ type Service struct {
 	events     Notifier
 	sip        func() *drachtio.Client
 	agents     QueueAgents
+	trunk      Trunk
 	log        *slog.Logger
 }
 
@@ -70,6 +72,7 @@ type Deps struct {
 	Events     Notifier
 	SIP        func() *drachtio.Client
 	Agents     QueueAgents
+	Trunk      Trunk
 	Log        *slog.Logger
 }
 
@@ -88,6 +91,7 @@ func New(cfg Config, d Deps) *Service {
 		events:     d.Events,
 		sip:        d.SIP,
 		agents:     d.Agents,
+		trunk:      d.Trunk,
 		log:        d.Log.With("component", "ivr"),
 	}
 }

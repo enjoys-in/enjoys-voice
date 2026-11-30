@@ -7,6 +7,7 @@ import (
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
 	"github.com/enjoys-in/enjoys-voice/api/internal/config"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dispatch"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/queues"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/registrar"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/sipauth"
@@ -17,8 +18,9 @@ import (
 // sipSecurity is shared by REGISTER and INVITE so a source banned on one is
 // refused on both.
 type sipSecurity struct {
-	auth  *sipauth.Auth
-	guard *sipauth.Guard
+	auth    *sipauth.Auth
+	guard   *sipauth.Guard
+	widgets *dispatch.WidgetVerifier
 }
 
 func newSIPSecurity(cfg config.SIPConfig, jwtSecret string, db *gorm.DB, valkey cache.Cache, log *slog.Logger) (*sipSecurity, error) {

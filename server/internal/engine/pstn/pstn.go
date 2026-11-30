@@ -102,17 +102,13 @@ func (s *Service) Handle(ctx context.Context, call *dispatch.Call, req *drachtio
 		s.reject(call, res, 480, "missed")
 		return
 	}
-	// A routing rule's PSTN forward is its owner's own configuration.
-	if call.Rule == nil {
+	payer, sponsored := sponsor(call)
+	if !sponsored {
 		if ok, _ := s.Registrations.Active(ctx, call.Caller); !ok {
 			log.Warn("toll fraud blocked: caller not registered")
 			s.reject(call, res, 403, "failed")
 			return
 		}
-	}
-	payer := call.Caller
-	if call.Rule != nil {
-		payer = call.Rule.OwnerExtension
 	}
 	sub, err := s.Subscribers.Get(ctx, payer)
 	if err != nil {
@@ -133,7 +129,10 @@ func (s *Service) Handle(ctx context.Context, call *dispatch.Call, req *drachtio
 	}
 
 	from := sub.CallerID
-	if call.Rule != nil {
+	switch {
+	case call.Widget != nil:
+		from = call.Widget.CallerID
+	case call.Rule != nil:
 		from = ""
 	}
 	connected, err := s.dialTrunk(ctx, call, req, number, from, "failed", log)
@@ -142,6 +141,19 @@ func (s *Service) Handle(ctx context.Context, call *dispatch.Call, req *drachtio
 	}
 	talk := s.hold(ctx, call, connected, log)
 	s.bill(call.ID, payer, number, talk, sub.PlanID, book, log)
+}
+
+// sponsor is who pays for a call: the owner of the routing rule or widget
+// key that sent it out (their own configuration, so no registration is
+// needed), else the caller.
+func sponsor(call *dispatch.Call) (payer string, sponsored bool) {
+	switch {
+	case call.Widget != nil:
+		return call.Widget.Owner, true
+	case call.Rule != nil:
+		return call.Rule.OwnerExtension, true
+	}
+	return call.Caller, false
 }
 
 // HandleEmergency sends an emergency call to the trunk, without checks.
@@ -227,6 +239,27 @@ func (s *Service) HandlePeer(ctx context.Context, call *dispatch.Call, req *drac
 	if err == nil {
 		s.hold(ctx, call, connected, log)
 	}
+}
+
+// Originate places an outbound call to number through the trunk offering
+// localSDP (e.g. a FreeSWITCH endpoint's), returning the answered dialog.
+func (s *Service) Originate(ctx context.Context, number, localSDP, callerID string) (*drachtio.Dialog, error) {
+	srf := s.SIP()
+	if srf == nil || !s.Trunk.Enabled() {
+		return nil, errors.New("pstn: trunk not available")
+	}
+	from := sanitizeCallerID(callerID)
+	if from == "" {
+		from = s.Trunk.CallerNumber
+	}
+	opts := drachtio.UACOptions{
+		LocalSDP: localSDP,
+		Headers:  drachtio.Headers{"From": fmt.Sprintf("<sip:%s@%s>", from, s.Trunk.Host)},
+	}
+	if s.Trunk.Username != "" {
+		opts.Auth = &drachtio.Auth{Username: s.Trunk.Username, Password: s.Trunk.Password}
+	}
+	return srf.CreateUAC(ctx, s.Trunk.URI(dialplan.NormalizeE164(number)), opts)
 }
 
 type legs struct {

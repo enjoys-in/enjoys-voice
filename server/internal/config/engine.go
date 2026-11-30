@@ -33,9 +33,16 @@ type EngineConfig struct {
 	SIP     SIPConfig
 	Routing RoutingConfig
 	Queues  QueuesConfig
+	Teams   TeamsConfig
 	Trunk   EngineTrunkConfig
 	Billing EngineBillingConfig
 	IVR     IVRConfig
+}
+
+type TeamsConfig struct {
+	DefaultDialIn string
+	DTMFDelay     time.Duration
+	JoinFail      time.Duration
 }
 
 // QueuesConfig mirrors the Node engine's queue settings.
@@ -167,6 +174,11 @@ func LoadEngine() EngineConfig {
 			TrunkSources:     append(getEnvList("TRUNK_HOST"), getEnvList("TRUNK_INBOUND_IPS")...),
 			RuleCacheTTL:     getEnvDuration("ENGINE_RULE_CACHE_TTL", 15*time.Second),
 			RingTimeout:      getEnvDuration("ENGINE_RING_TIMEOUT", 15*time.Second),
+		},
+		Teams: TeamsConfig{
+			DefaultDialIn: strings.TrimSpace(getEnv("TEAMS_DEFAULT_DIALIN", "")),
+			DTMFDelay:     time.Duration(getEnvInt("TEAMS_DTMF_DELAY_MS", 4000)) * time.Millisecond,
+			JoinFail:      time.Duration(getEnvInt("TEAMS_JOIN_FAIL_MS", 8000)) * time.Millisecond,
 		},
 		Queues: QueuesConfig{
 			Enabled:     getEnv("QUEUE_ENABLED", "true") != "false",

@@ -21,7 +21,7 @@ import (
 )
 
 func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, hours *schedule.Hours, pub *events.Publisher, agents *queues.Agents,
-	log *slog.Logger, sip func() *drachtio.Client, media func() *mrf.MediaServer) *ivrcall.Service {
+	trunk ivrcall.Trunk, log *slog.Logger, sip func() *drachtio.Client, media func() *mrf.MediaServer) *ivrcall.Service {
 	c := cfg.IVR
 	policy := connector.Policy{AllowPrivate: c.HTTPAllowPrivate, AllowedHosts: c.HTTPAllowedHosts, Timeout: c.HTTPTimeout}
 	connectors := repository.NewConnectorRepository(db)
@@ -42,6 +42,7 @@ func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, hours *sch
 			MaxWait:     cfg.Queues.MaxWait,
 			Domain:      cfg.SIP.Realm,
 		},
+		Teams: ivrcall.TeamsConfig{DTMFDelay: cfg.Teams.DTMFDelay, JoinFail: cfg.Teams.JoinFail},
 	}, ivrcall.Deps{
 		Media:      media,
 		Flows:      store.NewFlows(db, valkey),
@@ -64,6 +65,7 @@ func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, hours *sch
 		Events: pub,
 		SIP:    sip,
 		Agents: agents,
+		Trunk:  trunk,
 		Log:    log,
 	})
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/queues"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/schedule"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/teams"
 	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
 	"github.com/enjoys-in/enjoys-voice/api/internal/service"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
@@ -48,13 +49,9 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 		Flows:         store.NewFlows(db, valkey),
 		Rules:         store.NewRoutingRules(db, cfg.Routing.RuleCacheTTL),
 		Inbound:       subscribers,
+		Widgets:       sec.widgets,
 		Calls:         calls,
 		Log:           log,
-	})
-
-	ivrSvc := newIVR(cfg, db, valkey, hours, pub, agents, log, sip, media)
-	r.Handle(dialplan.IVR, func(ctx context.Context, c *dispatch.Call, req *drachtio.Request, res *drachtio.Response) {
-		ivrSvc.Answer(ctx, ivr.Call{ID: c.ID, Caller: c.Caller, CallerName: c.CallerName, Dialed: c.Dialed}, c.Route.Target, req, res)
 	})
 
 	t := cfg.Trunk
@@ -75,6 +72,13 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 	r.Handle(dialplan.External, out.Handle)
 	r.Handle(dialplan.Emergency, out.HandleEmergency)
 	r.Handle(dialplan.SipURI, out.HandlePeer)
+
+	ivrSvc := newIVR(cfg, db, valkey, hours, pub, agents, out, log, sip, media)
+	r.Handle(dialplan.IVR, func(ctx context.Context, c *dispatch.Call, req *drachtio.Request, res *drachtio.Response) {
+		ivrSvc.Answer(ctx, ivr.Call{ID: c.ID, Caller: c.Caller, CallerName: c.CallerName, Dialed: c.Dialed}, c.Route.Target, req, res)
+	})
+	tm := &teams.Route{Media: ivrSvc, TrunkEnabled: t.Host != "", DefaultDialIn: cfg.Teams.DefaultDialIn, Calls: calls, Log: log}
+	r.Handle(dialplan.Teams, tm.Handle)
 
 	ext := extension.New(extension.Deps{
 		SIP:           sip,
