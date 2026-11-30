@@ -17,6 +17,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/pstn"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/queues"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/rooms"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/schedule"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/teams"
@@ -73,10 +74,19 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 	r.Handle(dialplan.Emergency, out.HandleEmergency)
 	r.Handle(dialplan.SipURI, out.HandlePeer)
 
-	ivrSvc := newIVR(cfg, db, valkey, hours, pub, agents, out, log, sip, media)
+	conferences := rooms.NewStore(rdb, rooms.Config{
+		MaxMembers:     cfg.Conferences.MaxMembers,
+		PINMaxFailures: cfg.Conferences.PINMaxFailures,
+		PINLockout:     cfg.Conferences.PINLockout,
+	})
+	ivrSvc := newIVR(cfg, db, valkey, hours, pub, agents, out, conferences, log, sip, media)
 	r.Handle(dialplan.IVR, func(ctx context.Context, c *dispatch.Call, req *drachtio.Request, res *drachtio.Response) {
 		ivrSvc.Answer(ctx, ivr.Call{ID: c.ID, Caller: c.Caller, CallerName: c.CallerName, Dialed: c.Dialed}, c.Route.Target, req, res)
 	})
+	if cfg.Conferences.Enabled {
+		cr := &rooms.Route{Store: conferences, Media: ivrSvc, Calls: calls, Log: log}
+		r.Handle(dialplan.Conference, cr.Handle)
+	}
 	tm := &teams.Route{Media: ivrSvc, TrunkEnabled: t.Host != "", DefaultDialIn: cfg.Teams.DefaultDialIn, Calls: calls, Log: log}
 	r.Handle(dialplan.Teams, tm.Handle)
 

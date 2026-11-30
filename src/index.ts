@@ -376,6 +376,10 @@ class Application {
     this.callEvents.start().catch((err: any) =>
       console.warn(`   Events: ⚠️  Go call-event relay unavailable (${err?.message})`),
     );
+    // Room changes from any engine instance (Node or Go) → rosters and invites.
+    this.conference.start().catch((err: any) =>
+      console.warn(`   Conf:   ⚠️  shared conference updates unavailable (${err?.message})`),
+    );
     // Queue changes from any engine instance (Node or Go) → dashboard snapshots.
     this.queue.start().catch((err: any) =>
       console.warn(`   Queues: ⚠️  shared queue updates unavailable (${err?.message})`),
@@ -423,6 +427,7 @@ class Application {
     this.metrics.stop();
     await this.callEvents?.stop();
     await this.queue.stop();
+    await this.conference.stop();
     await this.audit.stop();
   }
 }

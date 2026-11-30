@@ -42,6 +42,7 @@ func NewRunner() *Runner {
 	r.Register("transfer", transferNode)
 	r.Register("voicemail", voicemailNode)
 	r.Register("meeting_join", meetingJoinNode)
+	r.Register("conference_join", conferenceJoinNode)
 	r.Register("ai_agent", aiAgentNode)
 	r.Register("email", emailNode)
 	r.Register("webhook", webhookNode)

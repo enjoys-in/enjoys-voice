@@ -50,7 +50,7 @@ export class ConferenceHandler implements RouteHandler {
     const roomId = route.target;
     const callerName = ctx.req.get('X-Display-Name') || caller;
 
-    const admission = services.conference.admit(roomId, caller, config.conference.maxMembers);
+    const admission = await services.conference.admit(roomId, caller, config.conference.maxMembers);
     if (admission !== 'ok') {
       const [status, reason] = REFUSALS[admission];
       console.warn(`🚫 Conference ${roomId}: ${caller} refused (${admission})`);
@@ -64,16 +64,21 @@ export class ConferenceHandler implements RouteHandler {
       return true;
     }
 
-    services.conference.markRinging(roomId, caller);
+    await services.conference.markRinging(roomId, caller);
     services.db.updateCall(ctx.callId, { to: `conf:${roomId}`, direction: 'outbound' });
     console.log(`📞 Conference: ${caller} (${callerName}) joining room ${roomId}`);
 
     const ok = await services.ivr.joinConference(ctx.req, ctx.res, conferenceRoomName(roomId), {
-      onJoined: (memberId) => services.conference.markJoined(roomId, caller, callerName, memberId),
-      onLeft: () => services.conference.markLeft(roomId, caller),
+      onJoined: (memberId) => track(services.conference.markJoined(roomId, caller, callerName, memberId)),
+      onLeft: () => track(services.conference.markLeft(roomId, caller)),
     });
 
     services.db.updateCall(ctx.callId, { status: ok ? 'answered' : 'failed' });
     return true;
   }
+}
+
+/** Room updates from media callbacks run in the background; log failures. */
+function track(p: Promise<unknown>): void {
+  p.catch((err: any) => console.warn(`⚠️  conference state update failed: ${err?.message}`));
 }

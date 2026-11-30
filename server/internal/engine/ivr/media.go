@@ -65,6 +65,9 @@ type Media interface {
 	Voicemail(ctx context.Context, mailbox string, o VoicemailOptions)
 	Transfer(ctx context.Context, t TransferTarget) bool
 	AIAgent(ctx context.Context, agentID string) bool
+	// JoinConference keeps the caller in a conference room until they hang
+	// up, reporting whether they got in.
+	JoinConference(ctx context.Context, room string) bool
 	HungUp() bool
 }
 
@@ -108,11 +111,19 @@ type MeetingLookup interface {
 }
 
 // Services are the non-media integrations; nil fields disable the nodes that need them.
+// Conferences admits phone callers to rooms by id and PIN. Admission is
+// ok, invalid, locked, full or blocked (too many wrong entries).
+type Conferences interface {
+	AdmitGuest(ctx context.Context, room, pin, caller string) (string, error)
+	GuestBlocked(ctx context.Context, caller string) (bool, error)
+}
+
 type Services struct {
-	Connectors Connectors
-	Flows      FlowLoader
-	Schedule   Schedule
-	Meetings   MeetingLookup
-	SoundsPath string
-	Log        *slog.Logger
+	Connectors  Connectors
+	Conferences Conferences
+	Flows       FlowLoader
+	Schedule    Schedule
+	Meetings    MeetingLookup
+	SoundsPath  string
+	Log         *slog.Logger
 }

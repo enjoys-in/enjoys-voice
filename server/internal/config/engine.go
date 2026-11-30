@@ -30,13 +30,23 @@ type EngineConfig struct {
 	Registrar bool
 	Invite    bool
 
-	SIP     SIPConfig
-	Routing RoutingConfig
-	Queues  QueuesConfig
-	Teams   TeamsConfig
-	Trunk   EngineTrunkConfig
-	Billing EngineBillingConfig
-	IVR     IVRConfig
+	SIP         SIPConfig
+	Routing     RoutingConfig
+	Queues      QueuesConfig
+	Teams       TeamsConfig
+	Conferences ConferencesConfig
+	Trunk       EngineTrunkConfig
+	Billing     EngineBillingConfig
+	IVR         IVRConfig
+}
+
+// ConferencesConfig mirrors the Node engine's conference settings.
+type ConferencesConfig struct {
+	Enabled        bool
+	Profile        string
+	MaxMembers     int
+	PINMaxFailures int
+	PINLockout     time.Duration
 }
 
 type TeamsConfig struct {
@@ -177,6 +187,13 @@ func LoadEngine() EngineConfig {
 			RuleCacheTTL:     getEnvDuration("ENGINE_RULE_CACHE_TTL", 15*time.Second),
 			RingTimeout:      getEnvDuration("ENGINE_RING_TIMEOUT", 15*time.Second),
 			BlockedRing:      getEnvDuration("ENGINE_BLOCKED_RING", 6*time.Second),
+		},
+		Conferences: ConferencesConfig{
+			Enabled:        getEnv("CONFERENCE_ENABLED", "true") != "false",
+			Profile:        strings.TrimSpace(getEnv("CONFERENCE_PROFILE", "default")),
+			MaxMembers:     getEnvInt("CONFERENCE_MAX_MEMBERS", 16),
+			PINMaxFailures: max(1, getEnvInt("CONFERENCE_PIN_MAX_FAILURES", 5)),
+			PINLockout:     time.Duration(max(1, getEnvInt("CONFERENCE_PIN_LOCKOUT_MIN", 15))) * time.Minute,
 		},
 		Teams: TeamsConfig{
 			DefaultDialIn: strings.TrimSpace(getEnv("TEAMS_DEFAULT_DIALIN", "")),

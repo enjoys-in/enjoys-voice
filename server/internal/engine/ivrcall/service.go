@@ -33,12 +33,13 @@ type StreamConfig struct {
 }
 
 type Config struct {
-	TTSEngine string
-	TTSVoice  string
-	Voicemail VoicemailConfig
-	AIStream  StreamConfig
-	Queue     QueueConfig
-	Teams     TeamsConfig
+	TTSEngine  string
+	TTSVoice   string
+	Voicemail  VoicemailConfig
+	AIStream   StreamConfig
+	Queue      QueueConfig
+	Teams      TeamsConfig
+	Conference ConferenceConfig
 }
 
 type Service struct {
@@ -54,6 +55,7 @@ type Service struct {
 	sip        func() *drachtio.Client
 	agents     QueueAgents
 	trunk      Trunk
+	rooms      ConferenceRooms
 	log        *slog.Logger
 }
 
@@ -73,6 +75,7 @@ type Deps struct {
 	SIP        func() *drachtio.Client
 	Agents     QueueAgents
 	Trunk      Trunk
+	Rooms      ConferenceRooms
 	Log        *slog.Logger
 }
 
@@ -92,6 +95,7 @@ func New(cfg Config, d Deps) *Service {
 		sip:        d.SIP,
 		agents:     d.Agents,
 		trunk:      d.Trunk,
+		rooms:      d.Rooms,
 		log:        d.Log.With("component", "ivr"),
 	}
 }

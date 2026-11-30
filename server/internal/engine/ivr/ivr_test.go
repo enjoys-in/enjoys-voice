@@ -18,6 +18,8 @@ type fakeMedia struct {
 	voicemail []string
 	hungUp    bool
 	transfer  bool
+	joined    string
+	joinOK    bool
 }
 
 func (m *fakeMedia) Play(_ context.Context, p string) { m.played = append(m.played, p) }
@@ -37,7 +39,11 @@ func (m *fakeMedia) Transfer(_ context.Context, t TransferTarget) bool {
 	return m.transfer
 }
 func (m *fakeMedia) AIAgent(context.Context, string) bool { return false }
-func (m *fakeMedia) HungUp() bool                         { return m.hungUp }
+func (m *fakeMedia) JoinConference(_ context.Context, room string) bool {
+	m.joined = room
+	return m.joinOK
+}
+func (m *fakeMedia) HungUp() bool { return m.hungUp }
 
 func (m *fakeMedia) pop() string {
 	if len(m.digits) == 0 {

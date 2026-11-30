@@ -210,9 +210,10 @@ export class SignalingServer {
     this.clients.set(client.extension, client);
     this.sendRegistered(client);
     this.broadcastPresence();
-    for (const invite of this.conference?.pendingInvites(client.extension) ?? []) {
-      this.sendConferenceInvite(invite, client.extension);
-    }
+    this.conference?.pendingInvites(client.extension).then(
+      (invites) => { for (const invite of invites) this.sendConferenceInvite(invite, client.extension); },
+      (err) => console.warn(`⚠️  conference invites for ${client.extension} unavailable: ${err?.message}`),
+    );
   }
 
   private sendRegistered(client: WsClient): void {
@@ -519,19 +520,25 @@ export class SignalingServer {
       this.send(client.ws, { type: 'conference_event', event: 'error', message: 'Conferencing unavailable' });
       return;
     }
+    this.conferenceAction(this.conference, client, msg).catch((err: any) => {
+      console.warn(`⚠️  conference ${msg.action} failed: ${err?.message}`);
+      this.send(client.ws, { type: 'conference_event', event: 'error', message: 'Conferencing unavailable' });
+    });
+  }
 
+  private async conferenceAction(conference: ConferenceService, client: WsClient, msg: any): Promise<void> {
     switch (msg.action) {
       case 'start': {
         const invitees: string[] = Array.isArray(msg.invite)
           ? msg.invite.map((x: any) => String(x).trim()).filter(Boolean)
           : [];
         const hostName = this.db.getUser(client.extension)?.name || client.extension;
-        const room = this.conference.createRoom(client.extension, hostName, msg.name);
+        const room = await conference.createRoom(client.extension, hostName, msg.name);
 
         // Tell the host to dial into the room (their browser places the SIP call).
         this.send(client.ws, {
           type: 'conference_event', event: 'created',
-          roomId: room.id, room: this.conference.snapshot(room.id),
+          roomId: room.id, room: await conference.snapshot(room.id),
         });
 
         // Invite everyone else who is a real, distinct user. A warm transfer
@@ -542,7 +549,7 @@ export class SignalingServer {
           if (!this.db.getUser(ext)) continue;
           const inviteeName = this.db.getUser(ext)?.name || ext;
           const note = ext === transferTarget ? `${hostName} wants to hand a call over to you` : undefined;
-          this.conference.addInvite(room.id, ext, inviteeName, { extension: client.extension, name: hostName }, { note });
+          await conference.addInvite(room.id, ext, inviteeName, { extension: client.extension, name: hostName }, { note });
         }
         break;
       }
@@ -557,7 +564,7 @@ export class SignalingServer {
           this.send(client.ws, { type: 'conference_event', event: 'error', message: 'Transfer needs another user on the call and a different target' });
           return;
         }
-        const room = this.transfers.start(
+        const room = await this.transfers.start(
           { extension: self, name: this.db.getUser(self)?.name || self },
           { extension: peer, name: peerUser.name || peer },
           { extension: target, name: targetUser.name || target },
@@ -569,7 +576,7 @@ export class SignalingServer {
       case 'invite': {
         const roomId = String(msg.roomId ?? '').trim();
         const target = String(msg.target ?? '').trim();
-        const room = roomId ? this.conference.getRoom(roomId) : undefined;
+        const room = roomId ? await conference.getRoom(roomId) : undefined;
         if (!room || !target) {
           this.send(client.ws, { type: 'conference_event', event: 'error', message: 'Unknown room or target' });
           return;
@@ -582,26 +589,26 @@ export class SignalingServer {
         if (target === client.extension || !this.db.getUser(target)) return;
         const fromName = this.db.getUser(client.extension)?.name || client.extension;
         const targetName = this.db.getUser(target)?.name || target;
-        this.conference.addInvite(roomId, target, targetName, { extension: client.extension, name: fromName });
+        await conference.addInvite(roomId, target, targetName, { extension: client.extension, name: fromName });
         break;
       }
 
       case 'decline': {
         const roomId = String(msg.roomId ?? '').trim();
-        if (roomId) this.conference.markLeft(roomId, client.extension);
+        if (roomId) await conference.markLeft(roomId, client.extension);
         break;
       }
 
       case 'leave': {
         const roomId = String(msg.roomId ?? '').trim();
-        if (roomId) this.conference.markLeft(roomId, client.extension);
+        if (roomId) await conference.markLeft(roomId, client.extension);
         break;
       }
 
       case 'roster': {
         const roomId = String(msg.roomId ?? '').trim();
-        const isMember = !!this.conference.getRoom(roomId)?.participants.has(client.extension);
-        const snapshot = isMember ? this.conference.snapshot(roomId) : undefined;
+        const room = await conference.getRoom(roomId);
+        const snapshot = room?.participants.has(client.extension) ? await conference.snapshot(roomId) : undefined;
         this.send(client.ws, snapshot
           ? { type: 'conference_event', event: 'roster', roomId, room: snapshot }
           : { type: 'conference_event', event: 'closed', roomId });
@@ -619,9 +626,8 @@ export class SignalingServer {
           this.send(client.ws, { type: 'conference_event', event: 'error', message: 'Invalid conference control' });
           return;
         }
-        void this.conference.control(roomId, client.extension, control).then((error) => {
-          if (error) this.send(client.ws, { type: 'conference_event', event: 'error', message: error });
-        });
+        const error = await conference.control(roomId, client.extension, control);
+        if (error) this.send(client.ws, { type: 'conference_event', event: 'error', message: error });
         break;
       }
 
@@ -632,8 +638,11 @@ export class SignalingServer {
 
   /** Deliver a pending invitation to the invitee, if they're connected (called on ConferenceService 'invited'). */
   deliverConferenceInvite(roomId: string, ext: string): void {
-    const invite = this.conference?.inviteFor(roomId, ext);
-    if (invite) this.sendConferenceInvite(invite, ext);
+    if (!this.clients.has(ext)) return;
+    this.conference?.inviteFor(roomId, ext).then(
+      (invite) => { if (invite) this.sendConferenceInvite(invite, ext); },
+      (err) => console.warn(`⚠️  conference ${roomId}: invite for ${ext} unavailable: ${err?.message}`),
+    );
   }
 
   private sendConferenceInvite(invite: PendingInvite, targetExt: string): void {
@@ -649,15 +658,18 @@ export class SignalingServer {
    */
   broadcastConferenceRoster(roomId: string): void {
     if (!this.conference) return;
-    const room = this.conference.getRoom(roomId);
-    const snapshot = this.conference.snapshot(roomId);
-    if (!room || !snapshot) return;
-    for (const ext of room.participants.keys()) {
-      const client = this.clients.get(ext);
-      if (client?.authenticated && client.ws.readyState === WebSocket.OPEN) {
-        this.send(client.ws, { type: 'conference_event', event: 'roster', roomId, room: snapshot });
-      }
-    }
+    this.conference.snapshot(roomId).then(
+      (snapshot) => {
+        if (!snapshot) return;
+        for (const p of snapshot.participants) {
+          const client = this.clients.get(p.extension);
+          if (client?.authenticated && client.ws.readyState === WebSocket.OPEN) {
+            this.send(client.ws, { type: 'conference_event', event: 'roster', roomId, room: snapshot });
+          }
+        }
+      },
+      (err) => console.warn(`⚠️  conference ${roomId}: roster unavailable: ${err?.message}`),
+    );
   }
 
   /** Dismiss an invitee's prompt once their invitation expired or was cancelled. */

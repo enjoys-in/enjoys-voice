@@ -23,10 +23,10 @@ export class ConferenceTransfers {
     conference.on('closed', (roomId: string) => this.transfers.delete(roomId));
   }
 
-  start(from: Inviter, peer: Inviter, target: Inviter): ConferenceRoom {
-    const room = this.conference.createRoom(peer.extension, peer.name, `Call from ${from.name}`, from);
+  async start(from: Inviter, peer: Inviter, target: Inviter): Promise<ConferenceRoom> {
+    const room = await this.conference.createRoom(peer.extension, peer.name, `Call from ${from.name}`, from);
     this.transfers.set(room.id, { from, peer, target, stage: 'ringing' });
-    this.conference.addInvite(room.id, target.extension, target.name, from, {
+    await this.conference.addInvite(room.id, target.extension, target.name, from, {
       note: `${from.name} is transferring ${peer.name} to you`,
     });
     return room;
@@ -51,7 +51,7 @@ export class ConferenceTransfers {
       this.conference.addInvite(roomId, t.from.extension, t.from.name, t.peer, {
         note: `Transfer to ${t.target.name} failed. ${t.peer.name} is waiting`,
         asHost: true,
-      });
+      }).catch((err: any) => console.warn(`⚠️  transfer ${roomId}: call-back invite failed (${err?.message})`));
     } else if (t.stage === 'returning' && ext === t.from.extension) {
       this.transfers.delete(roomId);
       void this.conference.endRoom(roomId);

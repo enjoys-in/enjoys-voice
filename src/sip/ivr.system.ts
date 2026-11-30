@@ -1309,10 +1309,10 @@ export class IVRSystem implements ConferenceMedia {
     const rooms = this.conferences;
     if (!rooms) return false;
     const guest = state.callerNumber || `guest-${endpoint.uuid}`;
-    rooms.addGuest(roomId, guest, name);
+    await rooms.addGuest(roomId, guest, name);
     try {
       const { memberId } = await endpoint.join(conferenceRoomName(roomId), { profile: config.conference.profile });
-      rooms.markJoined(roomId, guest, name, String(memberId));
+      await rooms.markJoined(roomId, guest, name, String(memberId));
       console.log(`✅ IVR conference: ${guest} joined room ${roomId} [${state.callId}]`);
       if (!isHungUp()) await new Promise<void>((resolve) => endpoint.once('destroy', () => resolve()));
       return true;
@@ -1320,7 +1320,8 @@ export class IVRSystem implements ConferenceMedia {
       console.warn(`⚠️ IVR conference join failed: ${err?.message} [${state.callId}]`);
       return false;
     } finally {
-      rooms.markLeft(roomId, guest);
+      await rooms.markLeft(roomId, guest).catch((err: any) =>
+        console.warn(`⚠️ IVR conference leave not recorded: ${err?.message} [${state.callId}]`));
     }
   }
 
