@@ -2,15 +2,11 @@ package ivrcall
 
 import (
 	"context"
-	"fmt"
-	"strings"
 	"time"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/acd"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
-	callmedia "github.com/enjoys-in/enjoys-voice/api/internal/engine/media"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
-	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
 )
 
 const (
@@ -112,73 +108,12 @@ func (m *media) holdForAgent(ctx context.Context, q acd.Queue) (QueueOutcome, st
 // holds the call until either side hangs up.
 func (m *media) offer(ctx context.Context, q acd.Queue, ext, contact string) bool {
 	log := m.log.With("queue", q.ID, "agent", ext)
-	srf := m.svc.sip()
-	if srf == nil {
-		return false
-	}
-	agentLeg, err := m.ms.CreateEndpoint(ctx, mrf.EndpointOptions{})
-	if err != nil {
-		log.Warn("queue agent endpoint failed", "err", err)
-		return false
-	}
-	release := func() {
-		tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), teardownTimeout)
-		defer cancel()
-		_ = agentLeg.Destroy(tctx)
-	}
-
 	log.Info("ringing queue agent", "contact", contact)
-	ringCtx, stopRing := context.WithTimeout(ctx, m.svc.cfg.Queue.RingTimeout)
-	name := strings.ReplaceAll(m.call.CallerName, `"`, "")
-	if name == "" {
-		name = m.call.Caller
-	}
-	uac, err := srf.CreateUAC(ringCtx, contact, drachtio.UACOptions{
-		LocalSDP: agentLeg.Local().SDP,
-		Headers: drachtio.Headers{
-			"From":    fmt.Sprintf(`"%s" <sip:%s@%s>`, name, m.call.Caller, m.svc.cfg.Queue.Domain),
-			"X-Queue": q.Name,
-		},
-	})
-	stopRing()
-	if err != nil {
-		log.Info("queue agent did not answer", "err", err)
-		release()
+	a := m.ring(ctx, contact, m.svc.cfg.Queue.RingTimeout, drachtio.Headers{"X-Queue": q.Name}, log)
+	if a == nil {
 		return false
 	}
-
-	teardown := func() {
-		tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), teardownTimeout)
-		defer cancel()
-		_ = uac.Destroy(tctx, nil)
-		_ = agentLeg.Destroy(tctx)
-	}
-	if ctx.Err() != nil {
-		teardown()
-		return false
-	}
-	if _, err := agentLeg.Modify(ctx, uac.Remote().SDP); err != nil {
-		log.Warn("queue agent media failed", "err", err)
-		teardown()
-		return false
-	}
-	callmedia.RelayReinvites(uac, callmedia.EndpointOffer(agentLeg), log)
-	m.stopMOH(ctx)
-	if err := m.ep.Bridge(ctx, agentLeg); err != nil {
-		log.Warn("queue bridge failed", "err", err)
-		teardown()
-		return false
-	}
-	m.svc.agents.Connected(ctx, q, m.call.ID, ext)
-	log.Info("queue caller connected to agent")
-	select {
-	case <-ctx.Done():
-	case <-uac.Done():
-	case <-agentLeg.Done():
-	}
-	teardown()
-	log.Info("queue call ended")
-	return true
+	return m.connectCaller(ctx, a, log, func() { m.svc.agents.Connected(ctx, q, m.call.ID, ext) })
 }
 
 func (m *media) startMOH(ctx context.Context) {

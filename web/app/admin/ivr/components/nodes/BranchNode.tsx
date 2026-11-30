@@ -36,6 +36,20 @@ export function BranchNode({ id, data, selected }: NodeProps<IvrNode>) {
 
 function BranchSummary({ data }: { data: IvrNodeData }) {
   switch (data.kind) {
+    case "transfer":
+      return (
+        <>
+          <p className="truncate">
+            Route to{" "}
+            <span className="font-mono font-medium text-foreground">
+              {data.department || data.extension || "unset"}
+            </span>
+          </p>
+          <p className="text-[10px] uppercase tracking-wider text-muted-foreground/70">
+            {data.attended ? "attended" : "blind"} · {data.ringSeconds}s ring
+          </p>
+        </>
+      );
     case "webhook":
       return (
         <>

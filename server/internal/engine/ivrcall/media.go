@@ -50,6 +50,19 @@ func (m *media) Play(ctx context.Context, prompt string) {
 	}
 }
 
+func (m *media) PlayMessage(ctx context.Context, prompt string, bargeIn bool) string {
+	if !bargeIn {
+		if m.setTerminators(ctx, "none") {
+			m.Play(ctx, prompt)
+		}
+		return ""
+	}
+	if !m.setTerminators(ctx, bargeInKeys) {
+		return ""
+	}
+	return m.readDigit(ctx, m.ep, m.svc.prompts.Resolve(ctx, prompt), 0)
+}
+
 func (m *media) Collect(ctx context.Context, prompt string, o ivr.CollectOptions) string {
 	file := m.svc.prompts.Resolve(ctx, prompt)
 	if !m.setTerminators(ctx, bargeInKeys) {
@@ -60,7 +73,7 @@ func (m *media) Collect(ctx context.Context, prompt string, o ivr.CollectOptions
 		wait = 7 * time.Second
 	}
 	for range max(1, o.Tries) {
-		digit := m.readDigit(ctx, file, wait)
+		digit := m.readDigit(ctx, m.ep, file, wait)
 		if m.HungUp() || ctx.Err() != nil {
 			return ""
 		}
@@ -71,16 +84,18 @@ func (m *media) Collect(ctx context.Context, prompt string, o ivr.CollectOptions
 	return ""
 }
 
-func (m *media) readDigit(ctx context.Context, file string, wait time.Duration) string {
+// readDigit plays file on ep and returns the first key pressed, waiting up to
+// wait after the prompt ends.
+func (m *media) readDigit(ctx context.Context, ep *mrf.Endpoint, file string, wait time.Duration) string {
 	keys := make(chan string, 1)
-	remove := m.ep.OnDTMF(func(d mrf.DTMF) {
+	remove := ep.OnDTMF(func(d mrf.DTMF) {
 		select {
 		case keys <- d.Digit:
 		default:
 		}
 	})
 	defer remove()
-	played := m.playAsync(ctx, file)
+	played := m.playAsync(ctx, ep, file)
 
 	var timeout <-chan time.Time
 	for {
@@ -91,7 +106,7 @@ func (m *media) readDigit(ctx context.Context, file string, wait time.Duration) 
 			played, timeout = nil, time.After(wait)
 		case <-timeout:
 			return ""
-		case <-m.ep.Done():
+		case <-ep.Done():
 			return ""
 		case <-ctx.Done():
 			return ""
@@ -112,7 +127,7 @@ func (m *media) CollectDigits(ctx context.Context, prompt string, o ivr.DigitsOp
 		}
 	})
 	defer remove()
-	played := m.playAsync(ctx, file)
+	played := m.playAsync(ctx, m.ep, file)
 
 	var digits string
 	var timer *time.Timer
@@ -155,11 +170,11 @@ func (m *media) CollectDigits(ctx context.Context, prompt string, o ivr.DigitsOp
 	}
 }
 
-func (m *media) playAsync(ctx context.Context, file string) <-chan struct{} {
+func (m *media) playAsync(ctx context.Context, ep *mrf.Endpoint, file string) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if _, err := m.ep.PlayFile(ctx, file); err != nil && !m.HungUp() {
+		if _, err := ep.PlayFile(ctx, file); err != nil && !m.HungUp() {
 			m.log.Warn("ivr prompt failed", "file", file, "err", err)
 		}
 	}()
@@ -255,7 +270,10 @@ func (m *media) Transfer(ctx context.Context, t ivr.TransferTarget) bool {
 		m.log.Info("ivr department transfer finished", "department", t.Department, "outcome", outcome, "agent", agent)
 		return outcome == QueueConnected
 	}
-	m.log.Warn("ivr transfer target has no queue", "department", t.Department, "extension", t.Extension)
+	if t.Extension != "" {
+		return m.transferToExtension(ctx, t)
+	}
+	m.log.Warn("ivr transfer target has no queue", "department", t.Department)
 	m.Play(ctx, ivr.SayPrefix+transferFailed)
 	return false
 }

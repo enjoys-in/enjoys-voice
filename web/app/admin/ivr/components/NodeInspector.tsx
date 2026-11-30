@@ -213,7 +213,7 @@ function NodeFields({
       return (
         <>
           <PromptEditor label="Message" value={data.prompt} onChange={(prompt) => patch({ prompt })} />
-          <ToggleRow label="Allow barge-in" hint="Let callers interrupt with a key" checked={data.bargeIn} onChange={(bargeIn) => patch({ bargeIn })} />
+          <ToggleRow label="Allow barge-in" hint="A key press stops the message and is saved as the last digit" checked={data.bargeIn} onChange={(bargeIn) => patch({ bargeIn })} />
         </>
       );
 
@@ -267,7 +267,7 @@ function NodeFields({
             <Input value={data.extension ?? ""} placeholder="e.g. 1001" className="font-mono" onChange={(e) => patch({ extension: e.target.value })} />
           </FormField>
           <NumberField label="Ring timeout (s)" value={data.ringSeconds} min={5} max={120} onChange={(ringSeconds) => patch({ ringSeconds })} />
-          <ToggleRow label="Attended transfer" checked={data.attended} onChange={(attended) => patch({ attended })} />
+          <ToggleRow label="Attended transfer" hint="Tell the person who answers who is calling; they press 1 to accept" checked={data.attended} onChange={(attended) => patch({ attended })} />
         </>
       );
 

@@ -13,7 +13,7 @@ export const ivrNodeTypes = {
   menu: MenuNode,
   play: StandardNode,
   condition: ConditionNode,
-  transfer: StandardNode,
+  transfer: BranchNode,
   voicemail: StandardNode,
   email: StandardNode,
   ai_agent: BranchNode,

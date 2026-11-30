@@ -23,6 +23,13 @@ type fakeMedia struct {
 }
 
 func (m *fakeMedia) Play(_ context.Context, p string) { m.played = append(m.played, p) }
+func (m *fakeMedia) PlayMessage(_ context.Context, p string, bargeIn bool) string {
+	m.played = append(m.played, p)
+	if !bargeIn {
+		return ""
+	}
+	return m.pop()
+}
 func (m *fakeMedia) Collect(_ context.Context, p string, _ CollectOptions) string {
 	m.played = append(m.played, p)
 	return m.pop()
@@ -280,5 +287,53 @@ func TestConditionOperators(t *testing.T) {
 		if got := evaluate(tc.c, s, time.Now()); got != tc.want {
 			t.Errorf("case %d: got %v", i, got)
 		}
+	}
+}
+
+func TestPlayBargeInKeepsTheKey(t *testing.T) {
+	f := &Flow{Nodes: []Node{
+		node("s", "start", nil),
+		node("p", "play", map[string]any{"prompt": say("Long message"), "bargeIn": true}),
+		node("c", "condition", map[string]any{"variable": "last_digit", "operator": "eq", "value": "5"}),
+		node("yes", "hangup", nil),
+	}, Edges: []Edge{edge("s", "p", ""), edge("p", "c", ""), edge("c", "yes", "true")}}
+	m := &fakeMedia{digits: []string{"5"}}
+	if r := run(t, f, m, Services{}); r != Hangup {
+		t.Fatalf("result %s", r)
+	}
+}
+
+func TestPlayWithoutBargeInIgnoresKeys(t *testing.T) {
+	f := &Flow{Nodes: []Node{
+		node("s", "start", nil),
+		node("p", "play", map[string]any{"prompt": say("Message")}),
+	}, Edges: []Edge{edge("s", "p", "")}}
+	m := &fakeMedia{digits: []string{"5"}}
+	if r := run(t, f, m, Services{}); r != Completed || len(m.collected) != 0 {
+		t.Fatalf("result %s collected %v", r, m.collected)
+	}
+}
+
+func TestTransferPassesAttendedAndFallsBackWhenUnanswered(t *testing.T) {
+	f := &Flow{Nodes: []Node{
+		node("s", "start", nil),
+		node("t", "transfer", map[string]any{"extension": " 1001 ", "attended": true, "ringSeconds": 20}),
+		node("vm", "voicemail", map[string]any{"mailbox": "1001"}),
+	}, Edges: []Edge{edge("s", "t", ""), edge("t", "vm", "unavailable")}}
+	m := &fakeMedia{}
+	if r := run(t, f, m, Services{}); r != Voicemail {
+		t.Fatalf("result %s", r)
+	}
+	want := TransferTarget{Extension: "1001", RingSeconds: 20, Attended: true}
+	if len(m.transfers) != 1 || m.transfers[0] != want || len(m.voicemail) != 1 {
+		t.Fatalf("transfers %v voicemail %v", m.transfers, m.voicemail)
+	}
+}
+
+func TestTransferWithoutFallbackEnds(t *testing.T) {
+	f := &Flow{Nodes: []Node{node("s", "start", nil), node("t", "transfer", map[string]any{"extension": "1001"})},
+		Edges: []Edge{edge("s", "t", "")}}
+	if r := run(t, f, &fakeMedia{}, Services{}); r != Announced {
+		t.Fatalf("result %s", r)
 	}
 }

@@ -20,10 +20,11 @@ func startNode(ctx context.Context, n *Node, s *State) Outcome {
 
 func playNode(ctx context.Context, n *Node, s *State) Outcome {
 	d := decode[struct {
-		Prompt *Prompt `json:"prompt"`
+		Prompt  *Prompt `json:"prompt"`
+		BargeIn bool    `json:"bargeIn"`
 	}](n)
 	if p := s.Prompt(d.Prompt); p != "" {
-		s.Media.Play(ctx, p)
+		s.RecordInput(s.Media.PlayMessage(ctx, p, d.BargeIn))
 	}
 	return next(s.Next(n.ID, ""))
 }

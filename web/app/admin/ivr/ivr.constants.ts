@@ -94,11 +94,11 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
   transfer: {
     kind: "transfer",
     title: "Transfer",
-    description: "Ring a department or extension.",
+    description: "Ring a department or extension; attended announces the caller first.",
     icon: PhoneForwarded,
     accent: "text-amber-500 border-amber-500/40",
     addable: true,
-    output: "terminal",
+    output: "branches",
   },
   voicemail: {
     kind: "voicemail",
@@ -228,7 +228,7 @@ export type NodeBranch = { id: string; label: string; color: string };
 
 /**
  * Nodes with named outputs. The id is the edge sourceHandle the runtime follows,
- * so it must match the Node executor. Kinds listed here render with BranchNode
+ * so it must match the Go IVR runner (server/internal/engine/ivr). Kinds listed here render with BranchNode
  * and get one simulator button per branch.
  */
 export const NODE_BRANCHES: Partial<Record<IvrNodeKind, NodeBranch[]>> = {
@@ -245,6 +245,7 @@ export const NODE_BRANCHES: Partial<Record<IvrNodeKind, NodeBranch[]>> = {
     { id: "closed", label: "closed", color: "#f43f5e" },
     { id: "holiday", label: "holiday", color: "#f59e0b" },
   ],
+  transfer: [{ id: "unavailable", label: "if no answer", color: "#f59e0b" }],
   goto_flow: [{ id: "unavailable", label: "if unavailable", color: "#f59e0b" }],
   ai_agent: [{ id: "unavailable", label: "if unavailable", color: "#f59e0b" }],
   conference_join: [{ id: "failed", label: "if not admitted", color: "#f43f5e" }],

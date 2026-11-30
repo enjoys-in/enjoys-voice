@@ -49,10 +49,14 @@ type VoicemailOptions struct {
 	MaxSeconds int
 }
 
+// TransferTarget is a department (call queue) or an extension. Attended
+// transfers tell the person answering who is calling and connect only once
+// they accept.
 type TransferTarget struct {
 	Department  string
 	Extension   string
 	RingSeconds int
+	Attended    bool
 	ExternalSIP bool
 }
 
@@ -60,6 +64,9 @@ type TransferTarget struct {
 // "say:" text or "say-once:" (per-call) text.
 type Media interface {
 	Play(ctx context.Context, prompt string)
+	// PlayMessage plays a flow message. With bargeIn a key press stops it and
+	// is returned; without it keys are ignored until the message ends.
+	PlayMessage(ctx context.Context, prompt string, bargeIn bool) string
 	Collect(ctx context.Context, prompt string, o CollectOptions) string
 	CollectDigits(ctx context.Context, prompt string, o DigitsOptions) string
 	Voicemail(ctx context.Context, mailbox string, o VoicemailOptions)

@@ -46,9 +46,17 @@ func transferNode(ctx context.Context, n *Node, s *State) Outcome {
 		Department  string `json:"department"`
 		Extension   string `json:"extension"`
 		RingSeconds int    `json:"ringSeconds"`
+		Attended    bool   `json:"attended"`
 	}](n)
-	if s.Media.Transfer(ctx, TransferTarget{Department: d.Department, Extension: d.Extension, RingSeconds: d.RingSeconds}) {
+	t := TransferTarget{Department: d.Department, Extension: strings.TrimSpace(d.Extension), RingSeconds: d.RingSeconds, Attended: d.Attended}
+	if s.Media.Transfer(ctx, t) {
 		return end(Transferred)
+	}
+	if s.Media.HungUp() {
+		return end(Hangup)
+	}
+	if fallback := s.Next(n.ID, "unavailable"); fallback != "" {
+		return next(fallback)
 	}
 	return end(Announced)
 }

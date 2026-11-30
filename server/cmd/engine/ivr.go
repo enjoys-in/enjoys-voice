@@ -66,12 +66,13 @@ func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, calls ivrc
 			Conferences: guestRooms{conferences},
 			SoundsPath:  cfg.SoundsPath,
 		},
-		Events: pub,
-		SIP:    sip,
-		Agents: agents,
-		Trunk:  trunk,
-		Rooms:  conferences,
-		Log:    log,
+		Events:        pub,
+		SIP:           sip,
+		Agents:        agents,
+		Registrations: store.NewRegistrations(valkey),
+		Trunk:         trunk,
+		Rooms:         conferences,
+		Log:           log,
 	})
 }
 

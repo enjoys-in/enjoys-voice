@@ -44,20 +44,21 @@ type Config struct {
 }
 
 type Service struct {
-	cfg        Config
-	media      func() *mrf.MediaServer
-	flows      *store.Flows
-	calls      Calls
-	voicemails *store.Voicemails
-	prompts    *prompt.Cache
-	runner     *ivr.Runner
-	services   ivr.Services
-	events     Notifier
-	sip        func() *drachtio.Client
-	agents     QueueAgents
-	trunk      Trunk
-	rooms      ConferenceRooms
-	log        *slog.Logger
+	cfg           Config
+	media         func() *mrf.MediaServer
+	flows         *store.Flows
+	calls         Calls
+	voicemails    *store.Voicemails
+	prompts       *prompt.Cache
+	runner        *ivr.Runner
+	services      ivr.Services
+	events        Notifier
+	sip           func() *drachtio.Client
+	agents        QueueAgents
+	registrations Registrations
+	trunk         Trunk
+	rooms         ConferenceRooms
+	log           *slog.Logger
 }
 
 // Notifier tells a user's apps about a new voicemail.
@@ -72,38 +73,40 @@ type Calls interface {
 }
 
 type Deps struct {
-	Media      func() *mrf.MediaServer
-	Flows      *store.Flows
-	Calls      Calls
-	Voicemails *store.Voicemails
-	Prompts    *prompt.Cache
-	Services   ivr.Services
-	Events     Notifier
-	SIP        func() *drachtio.Client
-	Agents     QueueAgents
-	Trunk      Trunk
-	Rooms      ConferenceRooms
-	Log        *slog.Logger
+	Media         func() *mrf.MediaServer
+	Flows         *store.Flows
+	Calls         Calls
+	Voicemails    *store.Voicemails
+	Prompts       *prompt.Cache
+	Services      ivr.Services
+	Events        Notifier
+	SIP           func() *drachtio.Client
+	Agents        QueueAgents
+	Registrations Registrations
+	Trunk         Trunk
+	Rooms         ConferenceRooms
+	Log           *slog.Logger
 }
 
 func New(cfg Config, d Deps) *Service {
 	d.Services.Flows = d.Flows
 	d.Services.Log = d.Log
 	return &Service{
-		cfg:        cfg,
-		media:      d.Media,
-		flows:      d.Flows,
-		calls:      d.Calls,
-		voicemails: d.Voicemails,
-		prompts:    d.Prompts,
-		runner:     ivr.NewRunner(),
-		services:   d.Services,
-		events:     d.Events,
-		sip:        d.SIP,
-		agents:     d.Agents,
-		trunk:      d.Trunk,
-		rooms:      d.Rooms,
-		log:        d.Log.With("component", "ivr"),
+		cfg:           cfg,
+		media:         d.Media,
+		flows:         d.Flows,
+		calls:         d.Calls,
+		voicemails:    d.Voicemails,
+		prompts:       d.Prompts,
+		runner:        ivr.NewRunner(),
+		services:      d.Services,
+		events:        d.Events,
+		sip:           d.SIP,
+		agents:        d.Agents,
+		registrations: d.Registrations,
+		trunk:         d.Trunk,
+		rooms:         d.Rooms,
+		log:           d.Log.With("component", "ivr"),
 	}
 }
 
