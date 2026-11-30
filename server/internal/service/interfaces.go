@@ -196,6 +196,17 @@ type APIKeyService interface {
 	Delete(ctx context.Context, owner string, id uint) error
 }
 
+// PushTokenService registers the devices that ring for a user's calls. The
+// extension comes from the JWT, so a device can only be bound to its owner.
+type PushTokenService interface {
+	Register(ctx context.Context, ext, token, platform string) error
+	Unregister(ctx context.Context, ext, token string) error
+}
+
+// ErrPushTokenInvalid is returned for a missing or oversized token or an
+// unknown platform (400).
+var ErrPushTokenInvalid = errors.New("a token and platform (android, ios or ios_voip) are required")
+
 // ErrAPIKeyNotFound is returned when a key id doesn't exist or isn't owned by
 // the caller (404).
 var ErrAPIKeyNotFound = errors.New("api key not found")

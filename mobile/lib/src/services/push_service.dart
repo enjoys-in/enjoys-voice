@@ -104,7 +104,7 @@ class PushService {
       _send(token: token, platform: Platform.isIOS ? 'ios' : 'android');
 
   Future<void> _send({required String token, required String platform}) async {
-    await _api.postNode('/push/register', {
+    await _api.post('/push/register', {
       'token': token,
       'platform': platform,
     });
@@ -116,7 +116,7 @@ class PushService {
     try {
       final fcmToken = await _fm.getToken();
       if (fcmToken != null) {
-        await _api.postNode('/push/unregister', {'token': fcmToken});
+        await _api.post('/push/unregister', {'token': fcmToken});
       }
     } catch (_) {}
   }

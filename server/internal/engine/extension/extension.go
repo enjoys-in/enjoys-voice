@@ -107,7 +107,12 @@ type Deps struct {
 	// Anchor puts internal calls' media on FreeSWITCH; nil rings the callee
 	// directly (media flows between the two devices).
 	Anchor Anchor
-	Log    *slog.Logger
+	// Push wakes the callee's mobile app; nil disables push. WakeWait is how
+	// long an offline callee's woken app has to register.
+	Push       Pusher
+	PushAlways bool
+	WakeWait   time.Duration
+	Log        *slog.Logger
 }
 
 type Service struct {
@@ -134,6 +139,12 @@ func (s *Service) Handle(ctx context.Context, call *dispatch.Call, req *drachtio
 	reg, err := s.Registrations.Get(ctx, target)
 	if err != nil {
 		log.Warn("registration lookup failed", "err", err)
+	}
+	reg, left := s.wake(ctx, call, req, res, target, reg, log)
+	if left {
+		log.Info("caller cancelled while the callee's app was waking")
+		s.end(call.ID, "missed")
+		return
 	}
 	if reg != nil {
 		if dnd, _ := s.Profiles.DND(ctx, target); dnd {

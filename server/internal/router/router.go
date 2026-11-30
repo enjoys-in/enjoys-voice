@@ -38,6 +38,7 @@ type Handlers struct {
 	Tts            *handler.TtsHandler
 	Transcript     *handler.TranscriptHandler
 	SMSRelay       *handler.SMSRelayHandler
+	Push           *handler.PushHandler
 }
 
 func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool, internalKey string) {
@@ -104,6 +105,9 @@ func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool
 			protected.GET("/auth/me", h.Auth.Me)
 			protected.PATCH("/auth/me", h.Auth.UpdateMe)
 			protected.POST("/auth/me/sip-password", h.Auth.RotateSipPassword)
+			// Devices to wake for the signed-in user's incoming calls.
+			protected.POST("/push/register", h.Push.Register)
+			protected.POST("/push/unregister", h.Push.Unregister)
 
 			protected.GET("/lookup/:phone", h.User.Lookup)
 

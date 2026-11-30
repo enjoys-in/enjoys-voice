@@ -186,6 +186,7 @@ func main() {
 		Tts:            handler.NewTtsHandler(ttsSvc),
 		Transcript:     handler.NewTranscriptHandler(transcriptSvc),
 		SMSRelay:       handler.NewSMSRelayHandler(smsRelay),
+		Push:           handler.NewPushHandler(service.NewPushTokenService(repository.NewPushTokenRepository(db))),
 	}
 
 	sipBox, err := sipsecret.New(sipsecret.Key(os.Getenv("SIP_SECRET_KEY"), cfg.JWTSecret))

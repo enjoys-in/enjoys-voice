@@ -37,9 +37,22 @@ type EngineConfig struct {
 	Queues      QueuesConfig
 	Teams       TeamsConfig
 	Conferences ConferencesConfig
+	Push        PushConfig
 	Trunk       EngineTrunkConfig
 	Billing     EngineBillingConfig
 	IVR         IVRConfig
+}
+
+// PushConfig wakes the mobile app for incoming calls through FCM.
+type PushConfig struct {
+	Enabled bool
+	// CredentialsFile is the Firebase service-account JSON key.
+	CredentialsFile string
+	// Always pushes even to a registered callee (a backgrounded app).
+	Always bool
+	// WakeWait is how long a call to an offline callee waits for the woken
+	// app to register before falling back to voicemail.
+	WakeWait time.Duration
 }
 
 // ConferencesConfig mirrors the Node engine's conference settings.
@@ -196,6 +209,12 @@ func LoadEngine() EngineConfig {
 			RingTimeout:      getEnvDuration("ENGINE_RING_TIMEOUT", 15*time.Second),
 			BlockedRing:      getEnvDuration("ENGINE_BLOCKED_RING", 6*time.Second),
 			AnchorInternal:   getEnvBool("ANCHOR_INTERNAL_CALLS", false),
+		},
+		Push: PushConfig{
+			Enabled:         getEnvBool("PUSH_ENABLED", false),
+			CredentialsFile: getEnv("FCM_SERVICE_ACCOUNT_FILE", getEnv("GOOGLE_APPLICATION_CREDENTIALS", "")),
+			Always:          getEnvBool("PUSH_ALWAYS", false),
+			WakeWait:        time.Duration(getEnvInt("PUSH_WAKE_WAIT_MS", 10000)) * time.Millisecond,
 		},
 		Conferences: ConferencesConfig{
 			Enabled:        getEnv("CONFERENCE_ENABLED", "true") != "false",
