@@ -90,6 +90,9 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 	r.Handle(dialplan.IVR, func(ctx context.Context, c *dispatch.Call, req *drachtio.Request, res *drachtio.Response) {
 		ivrSvc.Answer(ctx, ivr.Call{ID: c.ID, Caller: c.Caller, CallerName: c.CallerName, Dialed: c.Dialed}, c.Route.Target, req, res)
 	})
+	if cfg.IVR.AIStreamEnabled {
+		e.Listen(cfg.MediaStream.ListenAddr, newMediaStream(cfg, db, rdb, log))
+	}
 	if cfg.Conferences.Enabled {
 		cr := &rooms.Route{Store: conferences, Media: ivrSvc, Calls: calls, Log: log}
 		r.Handle(dialplan.Conference, cr.Handle)

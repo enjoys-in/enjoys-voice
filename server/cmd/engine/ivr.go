@@ -39,7 +39,8 @@ func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, calls ivrc
 			HostDir:    c.VoicemailHostDir,
 			MaxSeconds: c.VoicemailMaxSeconds,
 		},
-		AIStream: ivrcall.StreamConfig{Enabled: c.AIStreamEnabled, Address: c.AIStreamAddress, Token: c.AIStreamToken},
+		AIStream: ivrcall.StreamConfig{Enabled: c.AIStreamEnabled, Address: c.AIStreamAddress, Token: c.AIStreamToken,
+			Fork: c.AudioFork, ForkMode: c.AudioForkMode},
 		Queue: ivrcall.QueueConfig{
 			MOH:         cfg.Queues.MOH,
 			RingTimeout: cfg.Queues.RingTimeout,

@@ -31,6 +31,9 @@ type StreamConfig struct {
 	Enabled bool
 	Address string
 	Token   string
+	// Fork streams every IVR call in ForkMode (transcribe or log).
+	Fork     bool
+	ForkMode string
 }
 
 type Config struct {
@@ -141,6 +144,11 @@ func (s *Service) Answer(ctx context.Context, call ivr.Call, extension string, r
 
 	if err := s.calls.SetStatus(ctx, call.ID, "answered"); err != nil {
 		log.Warn("call log failed", "err", err)
+	}
+	if st := s.cfg.AIStream; st.Enabled && st.Fork {
+		if err := m.stream(callCtx, st.ForkMode, nil); err != nil {
+			log.Warn("ivr audio stream failed", "mode", st.ForkMode, "err", err)
+		}
 	}
 	log.Info("ivr flow started", "flow", flow.Name, "nodes", len(flow.Nodes))
 	result := s.runner.Run(callCtx, flow, call, m, s.services)

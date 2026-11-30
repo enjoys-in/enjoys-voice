@@ -300,17 +300,10 @@ func (m *media) queueFor(department string) (acd.Queue, bool) {
 }
 
 func (m *media) AIAgent(ctx context.Context, agentID string) bool {
-	cfg := m.svc.cfg.AIStream
-	if !cfg.Enabled {
+	if !m.svc.cfg.AIStream.Enabled {
 		return false
 	}
-	q := url.Values{"provider": {"freeswitch"}, "mode": {"ai"}, "agentId": {agentID}, "callId": {m.call.ID}}
-	if cfg.Token != "" {
-		q.Set("token", cfg.Token)
-	}
-	wsURL := fmt.Sprintf("ws://%s/%s?%s", cfg.Address, m.ep.UUID, q.Encode())
-	_, _ = m.ms.API(ctx, "uuid_audio_stream "+m.ep.UUID+" stop")
-	if _, err := m.ms.API(ctx, "uuid_audio_stream "+m.ep.UUID+" start "+wsURL+" mono 8k"); err != nil {
+	if err := m.stream(ctx, "ai", url.Values{"agentId": {agentID}}); err != nil {
 		m.log.Warn("ivr ai agent stream failed", "agent", agentID, "err", err)
 		return false
 	}
@@ -319,4 +312,21 @@ func (m *media) AIAgent(ctx context.Context, agentID string) bool {
 	case <-ctx.Done():
 	}
 	return true
+}
+
+// stream forks the caller's audio to the engine's media server in mode,
+// replacing any stream already on the channel.
+func (m *media) stream(ctx context.Context, mode string, params url.Values) error {
+	cfg := m.svc.cfg.AIStream
+	q := url.Values{"provider": {"freeswitch"}, "mode": {mode}, "callId": {m.call.ID}}
+	for k, v := range params {
+		q[k] = v
+	}
+	if cfg.Token != "" {
+		q.Set("token", cfg.Token)
+	}
+	wsURL := fmt.Sprintf("ws://%s/%s?%s", cfg.Address, m.ep.UUID, q.Encode())
+	_, _ = m.ms.API(ctx, "uuid_audio_stream "+m.ep.UUID+" stop")
+	_, err := m.ms.API(ctx, "uuid_audio_stream "+m.ep.UUID+" start "+wsURL+" mono 8k")
+	return err
 }

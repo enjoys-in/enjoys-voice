@@ -39,10 +39,11 @@ type Engine struct {
 	deps Deps
 	log  *slog.Logger
 
-	routes map[string]Handler
-	http   map[string]http.HandlerFunc
-	srf    *drachtio.Client
-	media  atomic.Pointer[mrf.MediaServer]
+	routes    map[string]Handler
+	http      map[string]http.HandlerFunc
+	listeners []*http.Server
+	srf       *drachtio.Client
+	media     atomic.Pointer[mrf.MediaServer]
 
 	draining atomic.Bool
 	active   atomic.Int64
@@ -78,6 +79,12 @@ func (e *Engine) Route(method string, h Handler) { e.routes[method] = h }
 // HandleHTTP adds an endpoint (a net/http pattern such as "POST /internal/x")
 // to the engine's HTTP server. Register before Run.
 func (e *Engine) HandleHTTP(pattern string, h http.HandlerFunc) { e.http[pattern] = h }
+
+// Listen serves h on its own address while the engine runs, such as the
+// media stream server FreeSWITCH connects to. Register before Run.
+func (e *Engine) Listen(addr string, h http.Handler) {
+	e.listeners = append(e.listeners, &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second})
+}
 
 // Start runs fn in the background as a live call: draining waits for it and
 // fn's context is cancelled when draining gives up. It reports false, without
@@ -140,6 +147,13 @@ func (e *Engine) Run(ctx context.Context) error {
 			httpErr <- err
 		}
 	}()
+	for _, l := range e.listeners {
+		go func() {
+			if err := l.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				e.log.Error("listener failed", "addr", l.Addr, "err", err)
+			}
+		}()
+	}
 	e.log.Info("engine running", "http", e.cfg.HTTPAddr, "routes", len(e.routes),
 		"freeswitch_sip", ms.SIP().IPv4UDP, "esl_advertised", e.cfg.ESLAdvertisedAddress)
 
@@ -153,6 +167,9 @@ func (e *Engine) Run(ctx context.Context) error {
 	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(sctx)
+	for _, l := range e.listeners {
+		_ = l.Shutdown(sctx)
+	}
 	e.log.Info("engine stopped")
 	return nil
 }

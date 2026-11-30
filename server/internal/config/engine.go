@@ -41,6 +41,7 @@ type EngineConfig struct {
 	Webhooks    WebhooksConfig
 	// Transcription turns voicemails into text; off without WHISPER_URL.
 	Transcription TranscriptionConfig
+	MediaStream   MediaStreamConfig
 	Trunk         EngineTrunkConfig
 	Billing       EngineBillingConfig
 	IVR           IVRConfig
@@ -51,6 +52,21 @@ type WebhooksConfig struct {
 	// AllowPrivate lets webhooks reach loopback and private addresses (local
 	// testing); otherwise only public hosts are delivered to.
 	AllowPrivate bool
+}
+
+// MediaStreamConfig is the server FreeSWITCH forks call audio to (on when
+// IVR.AIStreamEnabled) and the speech-to-text it feeds.
+type MediaStreamConfig struct {
+	ListenAddr string
+	// LiveSTT is the provider for live call transcription.
+	LiveSTT      string
+	LiveLanguage string
+
+	VoskURL         string
+	DeepgramKey     string
+	DeepgramModel   string
+	SpeechmaticsKey string
+	SpeechmaticsURL string
 }
 
 // TranscriptionConfig points at an OpenAI-compatible faster-whisper server.
@@ -173,6 +189,10 @@ type IVRConfig struct {
 	AIStreamEnabled bool
 	AIStreamAddress string
 	AIStreamToken   string
+	// AudioFork streams every IVR call to the media server in AudioForkMode
+	// (transcribe or log).
+	AudioFork     bool
+	AudioForkMode string
 }
 
 func LoadEngine() EngineConfig {
@@ -240,6 +260,16 @@ func LoadEngine() EngineConfig {
 			Language: getEnv("WHISPER_LANGUAGE", ""),
 			Timeout:  time.Duration(getEnvInt("WHISPER_TIMEOUT_MS", 600000)) * time.Millisecond,
 		},
+		MediaStream: MediaStreamConfig{
+			ListenAddr:      ":" + getEnv("MEDIA_STREAM_WS_PORT", "3004"),
+			LiveSTT:         getEnv("LIVE_STT_PROVIDER", "vosk"),
+			LiveLanguage:    getEnv("LIVE_STT_LANGUAGE", getEnv("MEDIA_STREAM_AI_LANGUAGE", "en")),
+			VoskURL:         getEnv("VOSK_URL", "ws://localhost:2700"),
+			DeepgramKey:     getEnv("DEEPGRAM_API_KEY", ""),
+			DeepgramModel:   getEnv("DEEPGRAM_MODEL", ""),
+			SpeechmaticsKey: getEnv("SPEECHMATICS_API_KEY", ""),
+			SpeechmaticsURL: getEnv("SPEECHMATICS_RT_URL", ""),
+		},
 		Webhooks: WebhooksConfig{
 			AllowPrivate: getEnvBool("WEBHOOK_ALLOW_PRIVATE", false),
 		},
@@ -297,6 +327,8 @@ func LoadEngine() EngineConfig {
 			AIStreamEnabled:     getEnvBool("MEDIA_STREAM_ENABLED", false),
 			AIStreamAddress:     net.JoinHostPort(listenHost, getEnv("MEDIA_STREAM_WS_PORT", "3004")),
 			AIStreamToken:       getEnv("MEDIA_STREAM_AUTH_TOKEN", ""),
+			AudioFork:           getEnvBool("FS_AUDIO_STREAM_ENABLED", false),
+			AudioForkMode:       getEnv("FS_AUDIO_STREAM_MODE", "log"),
 		},
 	}
 }

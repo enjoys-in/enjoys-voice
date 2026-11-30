@@ -107,7 +107,7 @@ func TestSendFailsOnErrorStatus(t *testing.T) {
 }
 
 func TestForStatus(t *testing.T) {
-	if ForStatus("ended") != Completed || ForStatus("ringing") != Ringing || ForStatus("voicemail") != Voicemail || ForStatus("held") != "" {
+	if ForStatus("ended") != Completed || ForStatus("ringing") != Ringing || ForStatus("voicemail") != Voicemail || ForStatus("declined") != Missed || ForStatus("held") != "" {
 		t.Fatal("status mapping")
 	}
 }

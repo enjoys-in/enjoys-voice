@@ -34,6 +34,7 @@ var statusEvents = map[string]string{
 	"answered":    Answered,
 	"ended":       Completed,
 	"missed":      Missed,
+	"declined":    Missed,
 	"failed":      Failed,
 	"unreachable": Unreachable,
 	"voicemail":   Voicemail,
