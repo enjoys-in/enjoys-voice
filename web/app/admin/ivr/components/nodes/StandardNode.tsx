@@ -78,21 +78,6 @@ export function StandardNode({ id, data, selected }: NodeProps<IvrNode>) {
         </>
       )}
 
-      {data.kind === "ai_agent" && (
-        <>
-          <p className="truncate">
-            {data.agentId ? (
-              <span className="font-mono text-foreground">Agent #{data.agentId}</span>
-            ) : (
-              <span className="italic text-warning">No agent selected</span>
-            )}
-          </p>
-          <p className="text-[10px] uppercase tracking-wider text-muted-foreground/70">
-            AI handles call
-          </p>
-        </>
-      )}
-
       {data.kind === "meeting_join" && (
         <>
           <p className="capitalize text-foreground/85">{data.joinType} bridge</p>

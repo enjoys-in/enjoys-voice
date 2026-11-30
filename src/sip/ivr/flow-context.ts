@@ -34,6 +34,8 @@ export interface FlowRunnerHandlers {
   voicemail(mailbox: string, opts: { greeting?: string; maxSeconds?: number }): Promise<void>;
   /** Resolves false when routing gated the transfer and announced instead (terminal). */
   transfer(opts: { department?: string; extension?: string; ringSeconds?: number; isExternalSip?: boolean }): Promise<boolean>;
+  /** Hand the call to an AI agent until hangup; false if the AI runtime is unavailable. */
+  aiAgent?(agentId: string): Promise<boolean>;
   isHungUp(): boolean;
 }
 

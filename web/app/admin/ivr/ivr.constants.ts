@@ -125,7 +125,7 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
     icon: Bot,
     accent: "text-cyan-500 border-cyan-500/40",
     addable: true,
-    output: "terminal",
+    output: "branches",
   },
   meeting_join: {
     kind: "meeting_join",
@@ -235,6 +235,7 @@ export const NODE_BRANCHES: Partial<Record<IvrNodeKind, NodeBranch[]>> = {
     { id: "holiday", label: "holiday", color: "#f59e0b" },
   ],
   goto_flow: [{ id: "unavailable", label: "if unavailable", color: "#f59e0b" }],
+  ai_agent: [{ id: "unavailable", label: "if unavailable", color: "#f59e0b" }],
 };
 
 // ─── Condition labels (display) ─────────────────────

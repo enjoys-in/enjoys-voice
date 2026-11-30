@@ -3,7 +3,8 @@ import Mrf from 'drachtio-fsmrf';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { config, IVRCallState, Department, type Voicemail } from '@/core';
+import { config, IVRCallState, Department, SAY_ONCE_PREFIX, type Voicemail } from '@/core';
+import { streamingConfig } from '@/trunk/streaming/config';
 import { DatabaseService, PromptCache, VoicemailTranscriber } from '@/services';
 import { runFlow, type FlowRunnerContext, type FlowRunnerHandlers, type FlowResult } from './ivr/flow-runner';
 import { collectDigits } from './ivr/dtmf';
@@ -23,6 +24,8 @@ export class IVRSystem {
   private ms: Mrf.MediaServer | null = null;
   private departments: Department[];
   private activeCalls = new Map<string, IVRCallState>();
+  /** Live IVR media channels by FreeSWITCH uuid; removed when either leg ends. */
+  private channels = new Map<string, Mrf.Endpoint>();
   private recordings: { path: string; callId: string; time: string }[] = [];
   private reconnecting = false;
   /** Optional callback to notify a user of events (e.g. new voicemail) via WS. */
@@ -958,6 +961,7 @@ export class IVRSystem {
         await this.captureVoicemail(endpoint, mailbox, state.callerNumber, fromName, opts);
       },
       transfer: (opts) => this.flowTransfer(endpoint, state, opts),
+      aiAgent: (agentId) => this.flowAiAgent(endpoint, state, agentId, () => hungUp),
       isHungUp: () => hungUp,
     };
     try {
@@ -1086,23 +1090,10 @@ export class IVRSystem {
 
       console.log(`✅ IVR: media connected, channel=${endpoint.uuid} [${callId}]`);
 
-      // Start live audio streaming to the transcription server if enabled.
-      // Uses the inbound ESL conn (not the channel) so a WS failure doesn't kill the call.
+      // Live audio streaming (transcription/log) when enabled. Non-blocking and
+      // non-fatal: a WS failure never affects the call.
       if (process.env.FS_AUDIO_STREAM_ENABLED === 'true') {
-        const port = process.env.MEDIA_STREAM_WS_PORT || '3004';
-        const addr = config.freeswitch.listenAddress;
-        const mode = process.env.FS_AUDIO_STREAM_MODE || 'log';
-        const streamUrl = `ws://${addr}:${port}/${endpoint.uuid}?provider=freeswitch&mode=${mode}`;
-        try {
-          // 8k matches the 8 kHz mu-law every Transcriber expects (no resampling on our side).
-          this.ms!.api(`uuid_audio_stream ${endpoint.uuid} start ${streamUrl} mono 8k`, (res: any) => {
-            const body = res?.body || res?.getBody?.() || '';
-            if (body.startsWith('-ERR')) console.warn(`⚠️ IVR: audio stream: ${body.trim()} [${callId}]`);
-            else console.log(`🎤 IVR: audio stream started [${callId}]`);
-          });
-        } catch (err: any) {
-          console.warn(`⚠️ IVR: audio stream start failed: ${err.message} [${callId}]`);
-        }
+        void this.startAudioStream(endpoint.uuid, { mode: process.env.FS_AUDIO_STREAM_MODE || 'log', callId });
       }
 
       // Calmer, clearer TTS voice + brief lead-in silence (see prepareVoice).
@@ -1196,12 +1187,80 @@ export class IVRSystem {
    * channel when the caller hangs up.
    */
   private releaseOnHangup(callId: string, endpoint: Mrf.Endpoint, dialog: Srf.Dialog): void {
-    const release = () => this.activeCalls.delete(callId);
+    const uuid = endpoint.uuid;
+    this.channels.set(uuid, endpoint);
+    const release = () => {
+      this.activeCalls.delete(callId);
+      this.channels.delete(uuid);
+    };
     endpoint.once('destroy', release);
     dialog.once('destroy', () => {
       release();
       endpoint.destroy().catch(() => { /* already gone */ });
     });
+  }
+
+  /** Speak text on a live IVR channel (AI agent replies over one-way mod_audio_stream). */
+  async speakOnChannel(uuid: string, text: string): Promise<void> {
+    const endpoint = this.channels.get(uuid);
+    if (endpoint && text.trim()) await this.playSafe(endpoint, SAY_ONCE_PREFIX + text);
+  }
+
+  /** Stop whatever is playing on a live IVR channel (barge-in). */
+  interruptChannel(uuid: string): void {
+    if (this.channels.has(uuid)) void this.fsApi(`uuid_break ${uuid} all`);
+  }
+
+  /**
+   * Fork the caller's audio to our media-stream server (mod_audio_stream) at
+   * 8 kHz, matching the mu-law every Transcriber expects. Replaces any stream
+   * already running on the channel. Resolves false on failure (never throws).
+   */
+  private async startAudioStream(uuid: string, params: Record<string, string>): Promise<boolean> {
+    const query = new URLSearchParams({ provider: 'freeswitch', ...params });
+    if (streamingConfig.authToken) query.set('token', streamingConfig.authToken);
+    const url = `ws://${config.freeswitch.listenAddress}:${streamingConfig.wsPort}/${uuid}?${query}`;
+
+    await this.fsApi(`uuid_audio_stream ${uuid} stop`);
+    const reply = await this.fsApi(`uuid_audio_stream ${uuid} start ${url} mono 8k`);
+    if (reply.startsWith('-ERR')) {
+      console.warn(`⚠️ IVR: audio stream (${params.mode}) failed: ${reply.trim()} [${params.callId ?? uuid}]`);
+      return false;
+    }
+    console.log(`🎤 IVR: audio stream started (${params.mode}) [${params.callId ?? uuid}]`);
+    return true;
+  }
+
+  /** Run a FreeSWITCH API command over the inbound ESL connection; '-ERR …' on failure or timeout. */
+  private fsApi(command: string, timeoutMs = 5000): Promise<string> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve('-ERR timeout'), timeoutMs);
+      const done = (body: string) => {
+        clearTimeout(timer);
+        resolve(body);
+      };
+      try {
+        if (!this.ms) return done('-ERR media server not connected');
+        this.ms.api(command, (res: any) => done(String(res?.body ?? res?.getBody?.() ?? '')));
+      } catch (err: any) {
+        done(`-ERR ${err?.message}`);
+      }
+    });
+  }
+
+  /**
+   * IVR flow `ai_agent` node: switch the caller's audio stream to AI mode for
+   * the agent and hold the flow until the caller hangs up. Resolves false when
+   * the AI runtime is unavailable so the flow can fall back.
+   */
+  private async flowAiAgent(endpoint: Mrf.Endpoint, state: IVRCallState, agentId: string, isHungUp: () => boolean): Promise<boolean> {
+    if (!streamingConfig.enabled) {
+      console.warn(`⚠️ IVR AI agent: media streaming is disabled (MEDIA_STREAM_ENABLED) [${state.callId}]`);
+      return false;
+    }
+    if (!(await this.startAudioStream(endpoint.uuid, { mode: 'ai', agentId, callId: state.callId }))) return false;
+    if (!isHungUp()) await new Promise<void>((resolve) => endpoint.once('destroy', () => resolve()));
+    return true;
   }
 
   async transferCall(callId: string, targetExtension: string, attended: boolean): Promise<boolean> {

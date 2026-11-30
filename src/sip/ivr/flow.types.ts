@@ -28,6 +28,7 @@ export type IvrNodeKind =
   | 'set_variable'
   | 'business_hours'
   | 'goto_flow'
+  | 'ai_agent'
   | 'hangup';
 
 /** What the caller hears: synthesized speech or a pre-uploaded audio file. */
@@ -212,6 +213,13 @@ export interface GotoFlowNodeData {
   extension?: string;
 }
 
+/** Hands the call to an AI voice agent until hangup; `unavailable` if it can't start. */
+export interface AiAgentNodeData {
+  kind: 'ai_agent';
+  label?: string;
+  agentId?: string;
+}
+
 export type IvrNodeData =
   | StartNodeData
   | MenuNodeData
@@ -226,6 +234,7 @@ export type IvrNodeData =
   | SetVariableNodeData
   | BusinessHoursNodeData
   | GotoFlowNodeData
+  | AiAgentNodeData
   | HangupNodeData;
 
 /** A graph node as persisted (React Flow shape — only the fields we need). */

@@ -553,7 +553,10 @@ function AiAgentSelectFields({
 
   return (
     <>
-      <InfoBanner tone="info">Terminal block — hands live audio to your configured AI voice agent.</InfoBanner>
+      <InfoBanner tone="info">
+        Hands the call to your AI voice agent until the caller hangs up. Replies use the IVR voice (Kokoro/Piper).
+        Takes <b>if unavailable</b> when media streaming is off or the agent can&apos;t start.
+      </InfoBanner>
       <SelectField
         label="AI agent"
         value={agentId}

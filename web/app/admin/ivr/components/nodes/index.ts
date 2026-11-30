@@ -16,7 +16,7 @@ export const ivrNodeTypes = {
   transfer: StandardNode,
   voicemail: StandardNode,
   email: StandardNode,
-  ai_agent: StandardNode,
+  ai_agent: BranchNode,
   meeting_join: StandardNode,
   webhook: BranchNode,
   collect: BranchNode,

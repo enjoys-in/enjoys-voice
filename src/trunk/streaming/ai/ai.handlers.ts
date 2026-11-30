@@ -39,6 +39,7 @@ function aiHandlers(resolveBrain: BrainResolver): MediaStreamHandlers {
   const calls = new Map<string, CallState>();
 
   async function speak(session: MediaSession, brain: AiBrain, text: string): Promise<void> {
+    if (session.speak) return session.speak(text);
     const audio = await brain.synthesizer.synthesize(text);
     if (audio.length) session.sendAudio(audio);
   }
@@ -60,6 +61,8 @@ function aiHandlers(resolveBrain: BrainResolver): MediaStreamHandlers {
         await state.transcriber.start(async (text) => {
           if (state.closed) return;
           console.log(`🗣️  caller: ${text}`);
+          // Server-side playback (FreeSWITCH) keeps playing over the caller; stop it (barge-in).
+          if (session.speak) session.clearAudio();
           try {
             const reply = await brain.responder.respond(text);
             console.log(`🤖 ai: ${reply}`);

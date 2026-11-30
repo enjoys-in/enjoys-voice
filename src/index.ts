@@ -160,6 +160,11 @@ class Application {
     if (streamingConfig.enabled) {
       this.media = createMediaStreamRuntime({
         resolveAgent: (agentId) => this.resolveAgentConfig(agentId),
+        // IVR AI-agent calls stream one-way; replies are played on the channel.
+        playback: {
+          speak: async (uuid, text) => this.sip.ivrSystem?.speakOnChannel(uuid, text),
+          interrupt: (uuid) => this.sip.ivrSystem?.interruptChannel(uuid),
+        },
       });
     }
     // Keep the in-memory user store in sync with Postgres in near real time:

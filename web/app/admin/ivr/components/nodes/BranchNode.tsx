@@ -65,6 +65,19 @@ function BranchSummary({ data }: { data: IvrNodeData }) {
       );
     case "business_hours":
       return <p className="text-[11px] text-muted-foreground">Uses the Working Hours schedule. Holiday falls back to closed if unwired.</p>;
+    case "ai_agent":
+      return (
+        <>
+          <p className="truncate">
+            {data.agentId ? (
+              <span className="font-mono text-foreground">Agent #{data.agentId}</span>
+            ) : (
+              <span className="italic text-warning">No agent selected</span>
+            )}
+          </p>
+          <p className="text-[10px] uppercase tracking-wider text-muted-foreground/70">AI handles the call until hangup</p>
+        </>
+      );
     case "goto_flow":
       return (
         <p className="truncate">

@@ -16,7 +16,7 @@ import {
 import { buildBrainFromAgent } from "./ai/agent.brain";
 import { createTranscribeHandlers } from "./transcribe.handlers";
 import type { AgentRuntimeConfig } from "./ai/providers/types";
-import type { MediaStreamHandlers } from "./types";
+import type { ChannelPlayback, MediaStreamHandlers } from "./types";
 
 export type MediaStreamMode = "log" | "bridge" | "ai" | "transcribe" | "auto";
 
@@ -30,6 +30,8 @@ export interface MediaStreamRuntimeOptions {
    * the default stub brain when absent/unknown). Omit for a single global brain.
    */
   resolveAgent?: AgentResolver;
+  /** Speaks on FreeSWITCH channels (their mod_audio_stream sockets are one-way). */
+  playback?: ChannelPlayback;
 }
 
 export interface MediaStreamRuntime {
@@ -171,7 +173,7 @@ export function createMediaStreamRuntime(
     handlers = createLogHandlers();
   }
 
-  const media = new MediaStreamServer(handlers);
+  const media = new MediaStreamServer(handlers, opts.playback);
   return {
     mode,
     bridge,

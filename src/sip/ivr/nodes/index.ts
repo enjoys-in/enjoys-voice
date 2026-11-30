@@ -13,6 +13,7 @@ import { collectNode } from './collect.node';
 import { setVariableNode } from './set-variable.node';
 import { businessHoursNode } from './business-hours.node';
 import { gotoFlowNode } from './goto-flow.node';
+import { aiAgentNode } from './ai-agent.node';
 import { hangupNode } from './hangup.node';
 
 /** Every node kind the runtime can execute. Add a new node here. */
@@ -30,6 +31,7 @@ export const builtinNodes: NodeExecutor<any>[] = [
   setVariableNode,
   businessHoursNode,
   gotoFlowNode,
+  aiAgentNode,
   hangupNode,
 ];
 

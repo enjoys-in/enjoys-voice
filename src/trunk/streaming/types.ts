@@ -60,12 +60,24 @@ export interface MediaSession {
   readonly callId?: string;
   /** Play audio back to the caller. Requires a bidirectional stream. No-op if the socket closed. */
   sendAudio(audio: Buffer): void;
+  /**
+   * Speak text on the call server-side. Present on streams that can't carry
+   * audio back (FreeSWITCH mod_audio_stream); callers should prefer it over sendAudio.
+   */
+  speak?(text: string): Promise<void>;
   /** Ask the provider to flush any buffered outbound audio (barge-in). */
   clearAudio(): void;
   /** Send a named mark; the provider acks when playback reaches it. */
   mark(name: string): void;
   /** Close the underlying socket. */
   close(): void;
+}
+
+/** Plays on a FreeSWITCH channel by uuid (implemented by the IVR system). */
+export interface ChannelPlayback {
+  speak(channelId: string, text: string): Promise<void>;
+  /** Stop whatever is playing (barge-in). */
+  interrupt(channelId: string): void;
 }
 
 /**
