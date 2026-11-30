@@ -122,7 +122,7 @@ func main() {
 	callSvc := service.NewCallService(callRepo)
 	blockSvc := service.NewBlockService(blockRepo, userRepo, valkey)
 	fwdSvc := service.NewForwardingService(fwdRepo, userRepo, valkey)
-	soundSvc := service.NewSoundService(soundRepo, userRepo, valkey)
+	soundSvc := service.NewSoundService(soundRepo, userRepo, valkey, cfg.IvrDir)
 	ivrSvc := service.NewIvrService(ivrRepo, valkey, ttsSvc)
 	auditSvc := service.NewAuditService(auditRepo)
 	vmSvc := service.NewVoicemailService(vmRepo)

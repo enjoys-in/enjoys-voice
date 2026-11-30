@@ -125,6 +125,8 @@ type SoundRepository interface {
 	GetByID(ctx context.Context, id uint) (*models.Sound, error)
 	Delete(ctx context.Context, id uint) error
 	DeleteAll(ctx context.Context, ext string) error
+	// CountByPath counts rows referencing a stored file (shared IVR library files).
+	CountByPath(ctx context.Context, path string) (int64, error)
 }
 
 type RecordingRepository interface {

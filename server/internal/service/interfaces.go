@@ -225,6 +225,8 @@ type ForwardingService interface {
 
 type SoundService interface {
 	Upload(ctx context.Context, ext string, soundType string, filename string, originalName string, path string) (*models.Sound, error)
+	// UploadIvr stores a normalized IVR prompt once per unique audio (lib/<sha256>.wav).
+	UploadIvr(ctx context.Context, ext, originalName, normalizedPath string) (*models.Sound, error)
 	GetByExtension(ctx context.Context, ext string) ([]models.Sound, error)
 	Delete(ctx context.Context, id uint, ext string) error
 }
