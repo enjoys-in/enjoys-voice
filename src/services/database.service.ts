@@ -20,6 +20,7 @@ import {
   countUnreadVoicemails,
   updateVoicemailTranscript,
   selectPendingTranscripts,
+  insertTranscriptLine,
   loadIvrFlowByExtension,
   loadEnabledIvrFlowExtensions,
   loadConnectorById,
@@ -580,6 +581,15 @@ export class DatabaseService extends EventEmitter {
 
   pendingTranscripts(): Promise<Voicemail[]> {
     return selectPendingTranscripts();
+  }
+
+  /** Persist one live-call utterance; best-effort (logged, never thrown). */
+  async addTranscriptLine(callId: string, speaker: string, text: string): Promise<void> {
+    try {
+      await insertTranscriptLine(callId, speaker, text);
+    } catch (err: any) {
+      console.warn(`⚠️ Transcript insert failed [${callId}]: ${err?.message}`);
+    }
   }
 
   /** A mailbox's voicemails (newest first) plus its unread count, in one query. */

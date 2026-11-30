@@ -155,6 +155,8 @@ export interface AppConfig {
     // Origins permitted to open the signaling WebSocket (CSWSH defense). When
     // empty, localhost/127.0.0.1 on any port is allowed for local dev.
     allowedOrigins: string[];
+    // Same ADMIN_EXTENSIONS allow-list the Go API uses (e.g. who may watch any call's live transcript).
+    adminExtensions: string[];
   };
   widget: {
     // Embeddable click-to-call widget (developer API). When false, the
@@ -535,6 +537,10 @@ export const config: AppConfig = {
     allowedOrigins: (process.env.ALLOWED_ORIGINS || '')
       .split(',')
       .map((o) => o.trim())
+      .filter(Boolean),
+    adminExtensions: (process.env.ADMIN_EXTENSIONS || '')
+      .split(',')
+      .map((e) => e.trim())
       .filter(Boolean),
   },
   widget: {

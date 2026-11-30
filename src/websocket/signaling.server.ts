@@ -25,6 +25,8 @@ export class SignalingServer {
   // Clients watching the live audit feed (admin activity stream). Like the
   // metrics set, kept separate so only opted-in admin dashboards receive pushes.
   private auditSubscribers = new Set<WsClient>();
+  /** Live transcript viewers per SIP Call-ID; emptied sets are removed. */
+  private transcriptSubscribers = new Map<string, Set<WsClient>>();
   private auditProvider?: () => AuditEntry[];
   // Shared conference registry (same instance the SIP path writes joins to).
   // Used to create rooms, send invites and broadcast live rosters.
@@ -103,6 +105,7 @@ export class SignalingServer {
         this.metricsSubscribers.delete(client);
         this.auditSubscribers.delete(client);
         this.queueSubscribers.delete(client);
+        this.dropTranscriptSubscriber(client);
         this.broadcastPresence();
       });
 
@@ -111,6 +114,7 @@ export class SignalingServer {
         this.metricsSubscribers.delete(client);
         this.auditSubscribers.delete(client);
         this.queueSubscribers.delete(client);
+        this.dropTranscriptSubscriber(client);
       });
     });
   }
@@ -165,6 +169,12 @@ export class SignalingServer {
         break;
       case 'unsubscribe_audit':
         this.auditSubscribers.delete(client);
+        break;
+      case 'subscribe_transcript':
+        this.handleSubscribeTranscript(client, msg);
+        break;
+      case 'unsubscribe_transcript':
+        this.dropTranscriptSubscriber(client, typeof msg.callId === 'string' ? msg.callId : undefined);
         break;
       case 'conference':
         this.handleConference(client, msg);
@@ -412,6 +422,55 @@ export class SignalingServer {
     this.auditSubscribers.add(client);
     if (this.auditProvider) {
       this.send(client.ws, { type: 'audit_history', entries: this.auditProvider() });
+    }
+  }
+
+  /** Watch a call's live transcript; only admins and the call's participants may. */
+  private handleSubscribeTranscript(client: WsClient, msg: any): void {
+    const callId = typeof msg.callId === 'string' ? msg.callId : '';
+    if (!client.authenticated || !callId) {
+      this.send(client.ws, { type: 'error', message: 'Not authenticated' });
+      return;
+    }
+    if (!this.canWatchCall(client, callId)) {
+      this.send(client.ws, { type: 'error', message: 'Not allowed to watch this call' });
+      return;
+    }
+    let viewers = this.transcriptSubscribers.get(callId);
+    if (!viewers) {
+      viewers = new Set();
+      this.transcriptSubscribers.set(callId, viewers);
+    }
+    viewers.add(client);
+  }
+
+  private canWatchCall(client: WsClient, callId: string): boolean {
+    if (config.auth.adminExtensions.includes(client.extension)) return true;
+    const call = this.db.getCall(callId);
+    return !!call && [call.fromExt, call.toExt, call.from, call.to].includes(client.extension);
+  }
+
+  /** Remove a viewer from one call (or every call when callId is omitted). */
+  private dropTranscriptSubscriber(client: WsClient, callId?: string): void {
+    const ids = callId ? [callId] : [...this.transcriptSubscribers.keys()];
+    for (const id of ids) {
+      const viewers = this.transcriptSubscribers.get(id);
+      if (!viewers) continue;
+      viewers.delete(client);
+      if (viewers.size === 0) this.transcriptSubscribers.delete(id);
+    }
+  }
+
+  /** Push one transcript line to the viewers of its call. */
+  broadcastTranscript(line: { callId: string; speaker: string; text: string }): void {
+    const viewers = this.transcriptSubscribers.get(line.callId);
+    if (!viewers) return;
+    for (const client of viewers) {
+      if (client.ws.readyState === WebSocket.OPEN) {
+        client.ws.send(JSON.stringify({ type: 'transcript_line', line: { ...line, createdAt: new Date().toISOString() } }));
+      } else {
+        this.dropTranscriptSubscriber(client, line.callId);
+      }
     }
   }
 

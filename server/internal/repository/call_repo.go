@@ -26,6 +26,14 @@ func (r *callRepo) GetAll(ctx context.Context) ([]models.CallRecord, error) {
 	return calls, err
 }
 
+func (r *callRepo) GetByCallID(ctx context.Context, callID string) (*models.CallRecord, error) {
+	var call models.CallRecord
+	if err := r.db.WithContext(ctx).Where("call_id = ?", callID).First(&call).Error; err != nil {
+		return nil, err
+	}
+	return &call, nil
+}
+
 func (r *callRepo) GetByExtension(ctx context.Context, ext string) ([]models.CallRecord, error) {
 	var calls []models.CallRecord
 	// Match the resolved owner extensions first (covers PSTN legs, where from/to

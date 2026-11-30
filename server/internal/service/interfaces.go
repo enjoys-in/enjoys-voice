@@ -239,6 +239,11 @@ type IvrService interface {
 	Delete(ctx context.Context, id string) error
 }
 
+type TranscriptService interface {
+	// ForCall returns a call's transcript for one of its participants or an admin.
+	ForCall(ctx context.Context, callID, ext string, isAdmin bool) ([]models.CallTranscript, error)
+}
+
 type TtsService interface {
 	// Render returns the IVR-sound-dir relative path of the cached prompt.
 	// Ephemeral renders (per-call ${var} text) expire after an hour.

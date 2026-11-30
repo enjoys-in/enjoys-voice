@@ -16,7 +16,7 @@ import {
 import { buildBrainFromAgent } from "./ai/agent.brain";
 import { createTranscribeHandlers } from "./transcribe.handlers";
 import type { AgentRuntimeConfig } from "./ai/providers/types";
-import type { ChannelPlayback, MediaStreamHandlers } from "./types";
+import type { ChannelPlayback, MediaStreamHandlers, TranscriptListener } from "./types";
 
 export type MediaStreamMode = "log" | "bridge" | "ai" | "transcribe" | "auto";
 
@@ -32,6 +32,8 @@ export interface MediaStreamRuntimeOptions {
   resolveAgent?: AgentResolver;
   /** Speaks on FreeSWITCH channels (their mod_audio_stream sockets are one-way). */
   playback?: ChannelPlayback;
+  /** Receives every finalized utterance (caller and AI agent) for storage / live views. */
+  onTranscript?: TranscriptListener;
 }
 
 export interface MediaStreamRuntime {
@@ -118,8 +120,8 @@ export function createRoutingHandlers(
  * brain from the `agentId` parameter, default brain as fallback); without one it
  * runs a single global default brain.
  */
-function buildAiHandlers(resolveAgent?: AgentResolver): MediaStreamHandlers {
-  if (!resolveAgent) return createAiHandlers(createDefaultBrain());
+function buildAiHandlers(resolveAgent?: AgentResolver, onTranscript?: TranscriptListener): MediaStreamHandlers {
+  if (!resolveAgent) return createAiHandlers(createDefaultBrain(), onTranscript);
   const fallback = createDefaultBrain();
   return createAgentAwareHandlers(async (meta) => {
     const agentId = meta.parameters?.agentId;
@@ -131,7 +133,7 @@ function buildAiHandlers(resolveAgent?: AgentResolver): MediaStreamHandlers {
       console.error(`❌ AI: agent ${agentId} resolve failed — ${(err as Error).message}`);
       return fallback;
     }
-  });
+  }, onTranscript);
 }
 
 /**
@@ -156,8 +158,8 @@ export function createMediaStreamRuntime(
     handlers = createRoutingHandlers(
       {
         bridge: bridge.handlers(),
-        ai: buildAiHandlers(opts.resolveAgent),
-        transcribe: createTranscribeHandlers(),
+        ai: buildAiHandlers(opts.resolveAgent, opts.onTranscript),
+        transcribe: createTranscribeHandlers(opts.onTranscript),
         log: createLogHandlers(),
       },
       "bridge",
@@ -166,9 +168,9 @@ export function createMediaStreamRuntime(
     bridge = new BrowserBridge();
     handlers = bridge.handlers();
   } else if (mode === "ai") {
-    handlers = buildAiHandlers(opts.resolveAgent);
+    handlers = buildAiHandlers(opts.resolveAgent, opts.onTranscript);
   } else if (mode === "transcribe") {
-    handlers = createTranscribeHandlers();
+    handlers = createTranscribeHandlers(opts.onTranscript);
   } else {
     handlers = createLogHandlers();
   }

@@ -65,6 +65,7 @@ func main() {
 		&models.AiAgent{},
 		&models.EdgeDevice{},
 		&models.EdgeCDR{},
+		&models.CallTranscript{},
 	); err != nil {
 		log.Fatalf("Failed to migrate: %v", err)
 	}
@@ -103,6 +104,7 @@ func main() {
 	webhookRepo := repository.NewWebhookRepository(db)
 	aiAgentRepo := repository.NewAiAgentRepository(db)
 	edgeRepo := repository.NewEdgeRepository(db)
+	transcriptRepo := repository.NewTranscriptRepository(db)
 
 	// ─── Audio ───────────────────────────────────────────
 	// ffmpeg-backed transcoder for normalizing IVR sound uploads to the
@@ -138,6 +140,7 @@ func main() {
 	webhookSvc := service.NewWebhookService(webhookRepo)
 	aiAgentSvc := service.NewAiAgentService(aiAgentRepo)
 	edgeSvc := service.NewEdgeService(edgeRepo)
+	transcriptSvc := service.NewTranscriptService(transcriptRepo, callRepo)
 	// Twilio client powers provider-native (BYON) caller-ID verification and OTP
 	// SMS delivery. With no credentials configured it stays disabled and the
 	// dependent endpoints return 503.
@@ -176,6 +179,7 @@ func main() {
 		AiAgent:        handler.NewAiAgentHandler(aiAgentSvc),
 		Edge:           handler.NewEdgeHandler(edgeSvc, cfg.VoicemailDir),
 		Tts:            handler.NewTtsHandler(ttsSvc),
+		Transcript:     handler.NewTranscriptHandler(transcriptSvc),
 	}
 
 	// ─── Ensure upload dir ───────────────────────────────

@@ -165,6 +165,11 @@ class Application {
           speak: async (uuid, text) => this.sip.ivrSystem?.speakOnChannel(uuid, text),
           interrupt: (uuid) => this.sip.ivrSystem?.interruptChannel(uuid),
         },
+        // Persist every utterance and stream it to anyone watching the call.
+        onTranscript: (line) => {
+          void this.db.addTranscriptLine(line.callId, line.speaker, line.text);
+          this.ws.broadcastTranscript(line);
+        },
       });
     }
     // Keep the in-memory user store in sync with Postgres in near real time:

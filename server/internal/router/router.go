@@ -36,6 +36,7 @@ type Handlers struct {
 	AiAgent        *handler.AiAgentHandler
 	Edge           *handler.EdgeHandler
 	Tts            *handler.TtsHandler
+	Transcript     *handler.TranscriptHandler
 }
 
 func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool, internalKey string) {
@@ -255,6 +256,9 @@ func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool
 			// extension still requires self (or admin).
 			protected.GET("/calls", h.Call.GetAll)
 			protected.GET("/calls/:ext", selfOrAdmin, h.Call.GetByExtension)
+			// Live-call transcripts (written by the Node media runtime). Readable by
+			// the call's participants or an admin; enforced in the service.
+			protected.GET("/transcripts/:callId", h.Transcript.ForCall)
 			protected.DELETE("/calls/:ext", selfOrAdmin, h.Call.DeleteByExtension)
 
 			// Dashboard stats — admin sees aggregate metrics across all users; a

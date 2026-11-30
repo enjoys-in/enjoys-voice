@@ -528,6 +528,15 @@ export type GoConnectorConfig = GoEmailConnectorConfig & GoWebhookConnectorConfi
  * config fields are stripped from reads — `has_secret` reports only whether one
  * is stored.
  */
+/** One utterance of a live call's transcript (caller or AI agent). */
+export interface GoTranscriptLine {
+  id: number;
+  call_id: string;
+  speaker: "caller" | "agent";
+  text: string;
+  created_at: string;
+}
+
 export interface GoConnector {
   id: number;
   name: string;
@@ -1189,6 +1198,10 @@ export const goApi = {
   // call_records table; the Go API reads it and returns the CallRecord shape.
   getCalls(): Promise<CallRecord[]> {
     return goRequest<CallRecord[]>(`/calls`);
+  },
+  // Live-call transcript (participants of the call, or admins).
+  getTranscript(callId: string): Promise<GoTranscriptLine[]> {
+    return goRequest<GoTranscriptLine[]>(`/transcripts/${encodeURIComponent(callId)}`);
   },
   getCallsByUser(ext: string): Promise<CallRecord[]> {
     return goRequest<CallRecord[]>(`/calls/${encodeURIComponent(ext)}`);

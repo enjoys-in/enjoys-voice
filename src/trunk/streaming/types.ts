@@ -73,6 +73,20 @@ export interface MediaSession {
   close(): void;
 }
 
+/** One finalized utterance of a live call. `callId` is the SIP Call-ID when the stream carries it. */
+export interface TranscriptLine {
+  callId: string;
+  speaker: 'caller' | 'agent';
+  text: string;
+}
+
+export type TranscriptListener = (line: TranscriptLine) => void;
+
+/** The SIP Call-ID a stream belongs to: the `callId` stream parameter, else the provider id. */
+export function streamCallId(session: MediaSession, meta: StreamStartMeta): string {
+  return meta.parameters?.callId || session.callId || session.id;
+}
+
 /** Plays on a FreeSWITCH channel by uuid (implemented by the IVR system). */
 export interface ChannelPlayback {
   speak(channelId: string, text: string): Promise<void>;
