@@ -23,8 +23,10 @@ type EngineConfig struct {
 
 	SoundsPath   string
 	DrainTimeout time.Duration
-	LogLevel     string
-	LogFormat    string
+	// InternalKey (INTERNAL_API_KEY) guards the engine's /internal endpoints.
+	InternalKey string
+	LogLevel    string
+	LogFormat   string
 
 	// Registrar routes REGISTER to the engine; Invite routes new calls.
 	Registrar bool
@@ -166,6 +168,7 @@ func LoadEngine() EngineConfig {
 		ESLListenAddress:     ":" + eslPort,
 		ESLAdvertisedAddress: net.JoinHostPort(getEnv("ENGINE_ESL_ADVERTISED_HOST", listenHost), eslPort),
 		SoundsPath:           getEnv("SOUNDS_PATH", "/usr/share/freeswitch/sounds"),
+		InternalKey:          internalKey,
 		DrainTimeout:         getEnvDuration("ENGINE_DRAIN_TIMEOUT", 60*time.Second),
 		LogLevel:             getEnv("ENGINE_LOG_LEVEL", "info"),
 		LogFormat:            getEnv("ENGINE_LOG_FORMAT", "text"),

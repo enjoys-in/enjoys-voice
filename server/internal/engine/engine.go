@@ -40,6 +40,7 @@ type Engine struct {
 	log  *slog.Logger
 
 	routes map[string]Handler
+	http   map[string]http.HandlerFunc
 	srf    *drachtio.Client
 	media  atomic.Pointer[mrf.MediaServer]
 
@@ -64,6 +65,7 @@ func New(cfg config.EngineConfig, deps Deps) *Engine {
 		deps:       deps,
 		log:        deps.Log.With("component", "engine"),
 		routes:     make(map[string]Handler),
+		http:       make(map[string]http.HandlerFunc),
 		callCtx:    callCtx,
 		cancelCall: cancel,
 	}
@@ -72,6 +74,29 @@ func New(cfg config.EngineConfig, deps Deps) *Engine {
 // Route registers the handler for a SIP method. Only routed methods are sent
 // to this engine by drachtio, so an engine with no routes takes no traffic.
 func (e *Engine) Route(method string, h Handler) { e.routes[method] = h }
+
+// HandleHTTP adds an endpoint (a net/http pattern such as "POST /internal/x")
+// to the engine's HTTP server. Register before Run.
+func (e *Engine) HandleHTTP(pattern string, h http.HandlerFunc) { e.http[pattern] = h }
+
+// Start runs fn in the background as a live call: draining waits for it and
+// fn's context is cancelled when draining gives up. It reports false, without
+// running fn, once the engine is draining.
+func (e *Engine) Start(fn func(ctx context.Context)) bool {
+	if e.draining.Load() {
+		return false
+	}
+	e.calls.Add(1)
+	e.active.Add(1)
+	go func() {
+		defer func() {
+			e.active.Add(-1)
+			e.calls.Done()
+		}()
+		fn(e.callCtx)
+	}()
+	return true
+}
 
 // Media returns the FreeSWITCH media server (nil before Run connects).
 func (e *Engine) Media() *mrf.MediaServer { return e.media.Load() }

@@ -92,3 +92,27 @@ func TestHealth(t *testing.T) {
 		t.Fatalf("metrics: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestStartRunsAsALiveCall(t *testing.T) {
+	e := newTestEngine(5 * time.Second)
+	end := make(chan struct{})
+	if !e.Start(func(ctx context.Context) {
+		select {
+		case <-end:
+		case <-ctx.Done():
+		}
+	}) {
+		t.Fatal("start refused")
+	}
+	if e.active.Load() != 1 {
+		t.Fatalf("active %d", e.active.Load())
+	}
+	time.AfterFunc(100*time.Millisecond, func() { close(end) })
+	e.drain()
+	if e.active.Load() != 0 || e.callCtx.Err() != nil {
+		t.Fatal("drain did not wait for the background call")
+	}
+	if e.Start(func(context.Context) {}) {
+		t.Fatal("start accepted while draining")
+	}
+}

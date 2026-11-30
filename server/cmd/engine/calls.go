@@ -10,6 +10,8 @@ import (
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
 	"github.com/enjoys-in/enjoys-voice/api/internal/config"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/callback"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dialplan"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dispatch"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/events"
@@ -24,13 +26,13 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
 	"github.com/enjoys-in/enjoys-voice/api/internal/service"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
-	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
 )
 
 const scheduleCacheTTL = 30 * time.Second
 
 func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valkey cache.Cache, rdb *redis.Client, agents *queues.Agents,
-	log *slog.Logger, sip func() *drachtio.Client, media func() *mrf.MediaServer) *dispatch.Router {
+	log *slog.Logger, e *engine.Engine) *dispatch.Router {
+	sip, media := e.SIP, e.Media
 	pub := events.NewPublisher(rdb, log)
 	calls := store.NewCalls(db)
 	users := store.NewUserDirectory(db)
@@ -87,6 +89,9 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 		cr := &rooms.Route{Store: conferences, Media: ivrSvc, Calls: calls, Log: log}
 		r.Handle(dialplan.Conference, cr.Handle)
 	}
+	e.HandleHTTP(callback.Pattern, (&callback.Handler{
+		Key: cfg.InternalKey, TrunkEnabled: t.Host != "", Media: ivrSvc, Calls: calls, Start: e.Start, Log: log,
+	}).ServeHTTP)
 	tm := &teams.Route{Media: ivrSvc, TrunkEnabled: t.Host != "", DefaultDialIn: cfg.Teams.DefaultDialIn, Calls: calls, Log: log}
 	r.Handle(dialplan.Teams, tm.Handle)
 

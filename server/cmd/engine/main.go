@@ -64,7 +64,7 @@ func main() {
 			e.Route("REGISTER", newRegistrar(sec, db, valkey, agents, log).Handle)
 		}
 		if ecfg.Invite {
-			e.Route("INVITE", newCallRouter(ecfg, sec, db, valkey, rdb, agents, log, e.SIP, e.Media).HandleInvite)
+			e.Route("INVITE", newCallRouter(ecfg, sec, db, valkey, rdb, agents, log, e).HandleInvite)
 		}
 	}
 

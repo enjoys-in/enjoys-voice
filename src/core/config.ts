@@ -181,6 +181,9 @@ export interface AppConfig {
     // Lifetime (seconds) of a minted TURN credential. Must comfortably exceed
     // the longest expected call so a relay allocation isn't dropped mid-call.
     turnTtlSec: number;
+    // Go call engine base URL (GO_ENGINE_URL, e.g. http://localhost:3006).
+    // When set, /widget/callback hands the dialling to the engine.
+    engineUrl: string;
   };
   push: {
     // Mobile push wake-up for the Flutter softphone. When false, no device
@@ -564,6 +567,7 @@ export const config: AppConfig = {
     // Set to coturn's `static-auth-secret` to switch on ephemeral TURN creds.
     turnSecret: process.env.TURN_STATIC_AUTH_SECRET || '',
     turnTtlSec: parseInt(process.env.TURN_CRED_TTL || '3600'),
+    engineUrl: (process.env.GO_ENGINE_URL || '').trim().replace(/\/+$/, ''),
   },
   push: {
     enabled: process.env.PUSH_ENABLED === 'true',

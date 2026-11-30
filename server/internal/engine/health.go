@@ -28,6 +28,9 @@ func (e *Engine) httpHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", e.serveHealth)
 	mux.HandleFunc("GET /metrics", e.serveMetrics)
+	for pattern, h := range e.http {
+		mux.HandleFunc(pattern, h)
+	}
 	return mux
 }
 
