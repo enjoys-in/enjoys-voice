@@ -615,7 +615,7 @@ forwarding rules → **voicemail** (FreeSWITCH records) → spoken "unavailable"
 - **TTS** — *Text-To-Speech* (FreeSWITCH `mod_flite`) to speak dynamic prompts.
 - **Voicemail** — FreeSWITCH records a `.wav`; Node stores metadata; the WAV is streamed
   back to the browser on demand.
-- There's also a **visual IVR builder** (`web/app/admin/ivr`) using React Flow, persisting
+- There's also a **visual IVR builder** (`web/app/control-plane/ivr`) using React Flow, persisting
   flow graphs (nodes: menu/play/condition/transfer/voicemail/hangup) as JSONB in Postgres.
 
 ### 13.1 Time-based routing: business hours & availability
@@ -669,7 +669,7 @@ in try/catch so a routing bug can never drop a call):
 
 **Storage & API:** the Go API owns persistence (SQL migration `005`), and **all
 schedule writes are admin-only** (`ADMIN_EXTENSIONS`); reads stay open. The admin
-"Working Hours" tab (`web/app/admin/components/HoursTab.tsx`) drives both editors.
+"Working Hours" tab (`web/app/control-plane/components/HoursTab.tsx`) drives both editors.
 
 > 🔑 Interview soundbite: *"Put the policy in a pure decision engine, not the
 > handlers."* A side-effect-free `decide(context, policy)` is trivially unit-tested

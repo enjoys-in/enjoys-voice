@@ -283,7 +283,7 @@ so a routing fault can never break a call.
 The Go API owns schedule persistence (SQL migration `005_routing_hours_and_availability.sql`).
 All schedule **writes are admin-only** (the `ADMIN_EXTENSIONS` allow-list); reads
 stay open to authenticated users. The Next.js admin **Working Hours** tab
-(`web/app/admin/components/HoursTab.tsx`) drives both editors.
+(`web/app/control-plane/components/HoursTab.tsx`) drives both editors.
 
 | Method · Route | Auth | Purpose |
 |----------------|------|---------|

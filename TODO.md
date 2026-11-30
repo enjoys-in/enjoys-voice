@@ -405,7 +405,7 @@
       and **balance** + recent ledger for the user (if prepaid).
       (Admin Call Logs Cost column + user recents cost done; balance/ledger is
       prepaid-only, deferred.)
-- [x] Dashboard (`web/app/admin/page.tsx` OverviewTab): add **Total Cost** /
+- [x] Dashboard (`web/app/control-plane/page.tsx` OverviewTab): add **Total Cost** /
       **Avg Cost per Call** / **Cost over time** cards+chart from the extended
       `/stats` (reuse the recharts setup just added).
       (Total Spend + Avg Cost / Call cards + Spend Over Time area chart done.)
@@ -678,7 +678,7 @@
       1440`); empty/disabled ⇒ always open/available; timezone defaults to UTC
 
 ### Web dashboard
-- [x] Admin **Working Hours** tab (`web/app/admin/components/HoursTab.tsx`): a global
+- [x] Admin **Working Hours** tab (`web/app/control-plane/components/HoursTab.tsx`): a global
       business-hours editor (enable + timezone + weekly windows) and a per-user
       availability editor (pick extension + timezone + windows), with inline bounds
       validation; wired into the admin nav and `goApi.schedule` (`go-api.ts`)
@@ -703,9 +703,9 @@
 - [ ] **Codec Configuration:** Ensure FreeSWITCH external SIP profiles are configured with valid SSL certificates and support G.711 / G.722 / Opus to negotiate successfully with Zoom.
 
 ## IVR Flow Builder — Expansion (templates + new nodes)
-> **Goal:** grow the IVR builder (`web/app/admin/ivr/`, runtime `src/sip/ivr/flow-runner.ts`)
+> **Goal:** grow the IVR builder (`web/app/control-plane/ivr/`, runtime `src/sip/ivr/flow-runner.ts`)
 > with ready-made flow templates and the nodes they need. Templates live in
-> `web/app/admin/ivr/ivr.templates.ts`; node metadata in `ivr.constants.ts`; runtime
+> `web/app/control-plane/ivr/ivr.templates.ts`; node metadata in `ivr.constants.ts`; runtime
 > kinds in `src/sip/ivr/flow.types.ts`.
 
 ### Fix builder ↔ runtime drift (do first)
