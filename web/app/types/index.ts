@@ -89,6 +89,8 @@ export interface ConferenceInvite {
   name: string;
   from: string;
   fromName: string;
+  /** Replaces "X is inviting you", e.g. for a transferred call. */
+  note?: string;
 }
 
 /** Agent availability within a call queue (mirrors the server ACD states). */

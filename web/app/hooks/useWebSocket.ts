@@ -18,7 +18,8 @@ export type WSMessage =
   | { type: "call_ended"; callId: string }
   | { type: "call_event"; event: string; from?: string; fromName?: string; target?: string; callId?: string; reason?: string; [key: string]: any }
   | { type: "conference_event"; event: "created"; roomId: string; room: ConferenceRoom }
-  | { type: "conference_event"; event: "invited"; roomId: string; name: string; from: string; fromName: string }
+  | { type: "conference_event"; event: "invited"; roomId: string; name: string; from: string; fromName: string; note?: string }
+  | { type: "conference_event"; event: "transfer_started"; roomId: string; target: string }
   | { type: "conference_event"; event: "roster"; roomId: string; room: ConferenceRoom }
   | { type: "conference_event"; event: "closed"; roomId: string }
   | { type: "conference_event"; event: "invite_cancelled"; roomId: string }

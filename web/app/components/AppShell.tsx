@@ -139,11 +139,31 @@ export function AppShell({ initialExtension }: AppShellProps) {
   );
 
   const onStartConference = useCallback(
-    (targets: string[], name?: string) => {
+    (targets: string[], name?: string, transferTarget?: string) => {
       const invite = Array.from(new Set(targets.map((t) => t.trim()).filter(Boolean)));
-      wsSend({ type: "conference", action: "start", invite, name });
+      wsSend({ type: "conference", action: "start", invite, name, transferTarget });
     },
     [wsSend],
+  );
+
+  /**
+   * Hand the current 1:1 call to `target`. Warm: everyone meets in a room so
+   * you can brief them, then you complete the transfer by leaving. Blind: the
+   * server moves the other party into a room ringing `target`, and you drop.
+   */
+  const onTransfer = useCallback(
+    (target: string, mode: "warm" | "blind") => {
+      const call = useCallStore.getState().activeCall;
+      if (!call || call.source === "conference") return;
+      useConferenceStore.getState().setError(null);
+      if (mode === "warm") {
+        useConferenceStore.getState().setTransferTarget(target);
+        onStartConference([call.peerExtension, target], undefined, target);
+      } else {
+        wsSend({ type: "conference", action: "transfer", peer: call.peerExtension, target });
+      }
+    },
+    [onStartConference, wsSend],
   );
 
   const onAddParticipant = useCallback(
@@ -305,7 +325,9 @@ export function AppShell({ initialExtension }: AppShellProps) {
         enterConference(msg.roomId, msg.room?.name);
       } else if (msg.event === "invited") {
         if (isMergeInvite(msg.from)) enterConference(msg.roomId, msg.name);
-        else store.setInvite({ roomId: msg.roomId, name: msg.name, from: msg.from, fromName: msg.fromName });
+        else store.setInvite({ roomId: msg.roomId, name: msg.name, from: msg.from, fromName: msg.fromName, note: msg.note });
+      } else if (msg.event === "transfer_started") {
+        hangUp();
       } else if (msg.event === "invite_cancelled") {
         if (store.invite?.roomId === msg.roomId) store.setInvite(null);
       } else if (msg.event === "roster") {
@@ -317,7 +339,7 @@ export function AppShell({ initialExtension }: AppShellProps) {
         store.setError(msg.message);
       }
     });
-  }, [onMessage, enterConference, isMergeInvite]);
+  }, [onMessage, enterConference, isMergeInvite, hangUp]);
 
   const wasConferenceRef = useRef(false);
   useEffect(() => {
@@ -421,6 +443,7 @@ export function AppShell({ initialExtension }: AppShellProps) {
           isRecording={callIsBridge ? false : isRecording}
           onAddParticipant={callIsBridge ? undefined : onAddParticipant}
           onConferenceControl={onConferenceControl}
+          onTransfer={callIsBridge ? undefined : onTransfer}
           selfExtension={user?.extension}
         />
       )}

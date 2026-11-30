@@ -21,6 +21,7 @@ import {
   upsertCall,
   debitForCall,
   ConferenceService,
+  ConferenceTransfers,
   QueueService,
   ApiKeyService,
 } from '@/services';
@@ -130,13 +131,14 @@ class Application {
     this.routing = new RoutingOrchestrator(policyService, decisionEngine, userProfileRepo, promptRepo);
     this.sip = new SipServer(this.db, this.trunk, registrationStore, this.audit, this.conference, this.queue, this.routing);
     this.ws = new SignalingServer(this.db);
-    this.ws.setConferenceService(this.conference);
+    this.ws.setConferenceService(this.conference, new ConferenceTransfers(this.conference));
     this.ws.setQueueService(this.queue);
     // Re-broadcast the live roster to a room's participants whenever it changes,
     // and tell everyone when a room closes (host left / emptied).
     this.conference.on('updated', (roomId: string) => this.ws.broadcastConferenceRoster(roomId));
     this.conference.on('closed', (roomId: string) => this.ws.broadcastConferenceClosed(roomId));
     this.conference.on('invite_ended', (roomId: string, ext: string) => this.ws.sendConferenceInviteEnded(roomId, ext));
+    this.conference.on('invited', (roomId: string, ext: string) => this.ws.deliverConferenceInvite(roomId, ext));
     // Push a fresh queue snapshot to subscribed dashboards/agents on any change.
     this.queue.on('updated', (queueId: string) => this.ws.broadcastQueueSnapshot(queueId));
     // Stream live metric snapshots to subscribed dashboard clients, and let the

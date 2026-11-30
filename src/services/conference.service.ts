@@ -26,6 +26,8 @@ export interface ConferenceParticipant {
   memberId?: string;
   /** Who sent the pending invitation. */
   invitedBy?: Inviter;
+  /** Line shown on the invitee's prompt instead of "X is inviting you". */
+  note?: string;
 }
 
 export interface Inviter {
@@ -39,6 +41,7 @@ export interface PendingInvite {
   name: string;
   from: string;
   fromName: string;
+  note?: string;
 }
 
 /** How long an invitation rings before it's withdrawn. */
@@ -129,7 +132,10 @@ export const conferenceRoomName = (roomId: string) => `conf-${roomId}`;
  * Emits:
  *  - 'updated' (roomId): the roster changed — re-broadcast to participants.
  *  - 'closed'  (roomId): the room emptied and was destroyed.
+ *  - 'invited' (roomId, ext): someone was invited — deliver the prompt to them.
  *  - 'invite_ended' (roomId, ext): an unanswered invite expired or was cancelled.
+ *  - 'member_joined' (roomId, ext) / 'member_left' (roomId, ext): membership
+ *    changes, emitted before the room is closed or re-hosted.
  */
 export class ConferenceService extends EventEmitter {
   private rooms = new Map<string, ConferenceRoom>();
@@ -156,8 +162,11 @@ export class ConferenceService extends EventEmitter {
     return id;
   }
 
-  /** Create a new room hosted by `hostExt`, returning it. */
-  createRoom(hostExt: string, hostName: string, name?: string): ConferenceRoom {
+  /**
+   * Create a new room hosted by `hostExt`, returning it. Pass `invitedBy` when
+   * someone else is pulling the host in (they get an invite instead of dialing).
+   */
+  createRoom(hostExt: string, hostName: string, name?: string, invitedBy?: Inviter): ConferenceRoom {
     const room: ConferenceRoom = {
       id: this.generateId(),
       name: (name || '').trim() || 'Conference',
@@ -168,10 +177,11 @@ export class ConferenceService extends EventEmitter {
       pin: String(crypto.randomInt(0, 1_000_000)).padStart(PIN_LENGTH, '0'),
     };
     room.participants.set(hostExt, {
-      extension: hostExt, name: hostName || hostExt, state: 'invited', muted: false, deaf: false, isHost: true,
+      extension: hostExt, name: hostName || hostExt, state: 'invited', muted: false, deaf: false, isHost: true, invitedBy,
     });
     this.rooms.set(room.id, room);
     this.armInviteTimer(room.id, hostExt);
+    if (invitedBy) this.emit('invited', room.id, hostExt);
     this.emit('updated', room.id);
     return room;
   }
@@ -213,8 +223,8 @@ export class ConferenceService extends EventEmitter {
     return Array.from(this.rooms.values());
   }
 
-  /** Add (or refresh) an invited participant. No-op if the room is gone. */
-  addInvite(roomId: string, ext: string, name: string, invitedBy?: Inviter): void {
+  /** Add (or refresh) an invited participant and emit 'invited'. No-op if the room is gone. */
+  addInvite(roomId: string, ext: string, name: string, invitedBy: Inviter, opts: { note?: string; asHost?: boolean } = {}): void {
     const room = this.rooms.get(roomId);
     if (!room) return;
     const existing = room.participants.get(ext);
@@ -225,21 +235,33 @@ export class ConferenceService extends EventEmitter {
       state: 'invited',
       muted: existing?.muted ?? false,
       deaf: existing?.deaf ?? false,
-      isHost: existing?.isHost ?? false,
+      isHost: opts.asHost ?? existing?.isHost ?? false,
       invitedBy,
+      note: opts.note,
     });
+    if (opts.asHost) {
+      for (const p of room.participants.values()) p.isHost = p.extension === ext;
+      room.hostExtension = ext;
+    }
     this.armInviteTimer(roomId, ext);
     this.emit('updated', roomId);
+    this.emit('invited', roomId, ext);
+  }
+
+  /** The invitation waiting for `ext` in a room, if any. */
+  inviteFor(roomId: string, ext: string): PendingInvite | undefined {
+    const room = this.rooms.get(roomId);
+    const p = room?.participants.get(ext);
+    if (!room || p?.state !== 'invited' || !p.invitedBy) return undefined;
+    return { roomId: room.id, name: room.name, from: p.invitedBy.extension, fromName: p.invitedBy.name, note: p.note };
   }
 
   /** Invitations still waiting for `ext` to answer (re-sent when they reconnect). */
   pendingInvites(ext: string): PendingInvite[] {
     const out: PendingInvite[] = [];
     for (const room of this.rooms.values()) {
-      const p = room.participants.get(ext);
-      if (p?.state === 'invited' && !p.isHost && p.invitedBy) {
-        out.push({ roomId: room.id, name: room.name, from: p.invitedBy.extension, fromName: p.invitedBy.name });
-      }
+      const invite = this.inviteFor(room.id, ext);
+      if (invite) out.push(invite);
     }
     return out;
   }
@@ -289,6 +311,7 @@ export class ConferenceService extends EventEmitter {
       isHost: existing?.isHost ?? room.participants.size === 0,
       memberId,
     });
+    this.emit('member_joined', roomId, ext);
     this.emit('updated', roomId);
   }
 
@@ -302,6 +325,8 @@ export class ConferenceService extends EventEmitter {
     if (!room) return;
     this.clearInviteTimer(roomId, ext);
     if (!room.participants.delete(ext)) return;
+    this.emit('member_left', roomId, ext);
+    if (!this.rooms.has(roomId)) return;
 
     const stillActive = Array.from(room.participants.values()).some(
       (p) => p.state === 'joined' || p.state === 'ringing' || p.isHost,
@@ -312,6 +337,13 @@ export class ConferenceService extends EventEmitter {
     }
     if (room.hostExtension === ext) this.promoteHost(room);
     this.emit('updated', roomId);
+  }
+
+  /** Hang up everyone still in the room on the media server, then close it. */
+  async endRoom(roomId: string): Promise<void> {
+    if (!this.rooms.has(roomId)) return;
+    await this.media?.conferenceCommand(conferenceRoomName(roomId), 'hup all');
+    this.closeRoom(roomId);
   }
 
   /** Explicitly destroy a room (e.g. host ends it for everyone). */

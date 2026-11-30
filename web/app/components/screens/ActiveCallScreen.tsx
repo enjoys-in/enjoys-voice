@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Phone, PhoneOff, Mic, MicOff, Volume2, Hash, Circle, UserPlus, Users, Crown, ChevronDown, Lock, LockOpen, Ear, EarOff, UserX, X } from "lucide-react";
+import { Phone, PhoneOff, PhoneForwarded, Mic, MicOff, Volume2, Hash, Circle, UserPlus, Users, Crown, ChevronDown, Lock, LockOpen, Ear, EarOff, UserX, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useCallStore, useSettingsStore, useConferenceStore } from "../../stores";
+import { useCallStore, useSettingsStore, useConferenceStore, useContactStore } from "../../stores";
 import { CallDirection, CallStatus, type ConferenceControl } from "../../types";
 import { playDtmfTone } from "../../lib/dtmf";
 import { AddParticipantSheet } from "../call/AddParticipantSheet";
@@ -24,17 +24,22 @@ interface ActiveCallScreenProps {
   onConferenceControl?: (control: ConferenceControl) => void;
   /** The signed-in user's extension, to tell host controls and self-mute apart. */
   selfExtension?: string;
+  /** Hand a 1:1 call to another user: warm (talk first) or blind (transfer now). */
+  onTransfer?: (extension: string, mode: "warm" | "blind") => void;
 }
 
 const DTMF_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"];
 
 export function ActiveCallScreen({
-  onHangUp, onAnswer, onSendDtmf, onToggleRecording, isRecording, onAddParticipant, onConferenceControl, selfExtension,
+  onHangUp, onAnswer, onSendDtmf, onToggleRecording, isRecording, onAddParticipant, onConferenceControl, selfExtension, onTransfer,
 }: ActiveCallScreenProps) {
   const { activeCall, muted, speakerOn, toggleMute, toggleSpeaker } = useCallStore();
   const { settings } = useSettingsStore();
   const conferenceRoom = useConferenceStore((s) => s.room);
   const conferenceError = useConferenceStore((s) => s.error);
+  const transferTarget = useConferenceStore((s) => s.transferTarget);
+  const peerIsUser = useContactStore((s) => s.contacts.some((c) => c.extension === activeCall?.peerExtension));
+  const [showTransferPicker, setShowTransferPicker] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [showKeypad, setShowKeypad] = useState(false);
   const [dtmfEntered, setDtmfEntered] = useState("");
@@ -106,6 +111,9 @@ export function ActiveCallScreen({
   const recordingOn = room ? room.recording : isRecording;
   const handleRecord = room ? () => onConferenceControl!({ action: "record", recording: !room.recording }) : onToggleRecording;
   const canRecord = room ? isHost : !!onToggleRecording;
+  const canTransfer = !!onTransfer && !isConference && peerIsUser;
+  const transferReady = !!room && !!transferTarget
+    && room.participants.some((p) => p.extension === transferTarget && p.state === "joined");
 
   // Members already in the call/room — excluded from the "add participant" picker.
   const memberExtensions = isConference && conferenceRoom
@@ -280,6 +288,19 @@ export function ActiveCallScreen({
             </div>
           )}
 
+          {!isConference && conferenceError && (
+            <p className="px-4 pb-1 text-center text-xs text-destructive">{conferenceError}</p>
+          )}
+
+          {/* Warm transfer: once the target is in, leave so the other two carry on. */}
+          {transferReady && (
+            <div className="px-4 pb-2">
+              <Button className="w-full gap-2 rounded-xl" onClick={onHangUp}>
+                <PhoneForwarded className="h-4 w-4" /> Complete transfer
+              </Button>
+            </div>
+          )}
+
           {/* Digits sent to the IVR during this call */}
           {!isConference && dtmfEntered && (
             <div className="px-4 pb-1">
@@ -352,6 +373,18 @@ export function ActiveCallScreen({
                     <UserPlus className="h-5 w-5" />
                   </Button>
                 )}
+                {canTransfer && (
+                  <Button
+                    size="icon"
+                    variant="secondary"
+                    className="h-11 w-11 rounded-full"
+                    onClick={() => setShowTransferPicker(true)}
+                    aria-label="Transfer call"
+                    title="Transfer"
+                  >
+                    <PhoneForwarded className="h-5 w-5" />
+                  </Button>
+                )}
                 {isHost && room && (
                   <Button
                     size="icon"
@@ -413,6 +446,19 @@ export function ActiveCallScreen({
           </div>
         </div>
       </div>
+
+      {canTransfer && (
+        <AddParticipantSheet
+          open={showTransferPicker}
+          onClose={() => setShowTransferPicker(false)}
+          exclude={[activeCall.peerExtension]}
+          title={`Transfer ${activeCall.peerName} to`}
+          actions={[
+            { label: "Talk first", onPick: (ext) => onTransfer!(ext, "warm") },
+            { label: "Transfer now", onPick: (ext) => onTransfer!(ext, "blind") },
+          ]}
+        />
+      )}
 
       {/* Add-participant picker (turns a 1:1 into a conference, or grows one). */}
       {onAddParticipant && (

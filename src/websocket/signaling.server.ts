@@ -5,7 +5,7 @@ import path from 'path';
 import { config, verifyAccessToken, parseCookies } from '@/core';
 import type { JwtClaims } from '@/core';
 import { DatabaseService, parseConferenceControl } from '@/services';
-import type { MetricsSnapshot, AuditEntry, ConferenceService, QueueService } from '@/services';
+import type { MetricsSnapshot, AuditEntry, ConferenceService, ConferenceTransfers, PendingInvite, QueueService } from '@/services';
 
 interface WsClient {
   ws: WebSocket;
@@ -31,6 +31,7 @@ export class SignalingServer {
   // Shared conference registry (same instance the SIP path writes joins to).
   // Used to create rooms, send invites and broadcast live rosters.
   private conference?: ConferenceService;
+  private transfers?: ConferenceTransfers;
   // Shared call-queue / ACD registry (same instance the SIP path writes to).
   // Used to serve live snapshots and let agents toggle their availability.
   private queue?: QueueService;
@@ -40,8 +41,9 @@ export class SignalingServer {
   constructor(private db: DatabaseService) {}
 
   /** Supply the shared ConferenceService so the socket can orchestrate rooms. */
-  setConferenceService(cs: ConferenceService): void {
+  setConferenceService(cs: ConferenceService, transfers?: ConferenceTransfers): void {
     this.conference = cs;
+    this.transfers = transfers;
   }
 
   /** Supply the shared QueueService so the socket can serve queue snapshots
@@ -209,7 +211,7 @@ export class SignalingServer {
     this.sendRegistered(client);
     this.broadcastPresence();
     for (const invite of this.conference?.pendingInvites(client.extension) ?? []) {
-      this.sendConferenceInvite(invite.roomId, invite.name, invite.from, invite.fromName, client.extension);
+      this.sendConferenceInvite(invite, client.extension);
     }
   }
 
@@ -505,6 +507,8 @@ export class SignalingServer {
    *  - roster  {roomId}                    → re-send the current roster.
    *  - mute / deaf / kick / lock / record  → room and member controls
    *            (permissions enforced by ConferenceService.control).
+   *  - transfer {peer, target}              → blind-transfer the caller's 1:1
+   *            peer to `target` (see ConferenceTransfers).
    */
   private handleConference(client: WsClient, msg: any): void {
     if (!client.authenticated) {
@@ -530,14 +534,35 @@ export class SignalingServer {
           roomId: room.id, room: this.conference.snapshot(room.id),
         });
 
-        // Invite everyone else who is a real, distinct user.
+        // Invite everyone else who is a real, distinct user. A warm transfer
+        // names its target so their prompt says a call is being handed over.
+        const transferTarget = String(msg.transferTarget ?? '').trim();
         for (const ext of invitees) {
           if (ext === client.extension) continue;
           if (!this.db.getUser(ext)) continue;
           const inviteeName = this.db.getUser(ext)?.name || ext;
-          this.conference.addInvite(room.id, ext, inviteeName, { extension: client.extension, name: hostName });
-          this.sendConferenceInvite(room.id, room.name, client.extension, hostName, ext);
+          const note = ext === transferTarget ? `${hostName} wants to hand a call over to you` : undefined;
+          this.conference.addInvite(room.id, ext, inviteeName, { extension: client.extension, name: hostName }, { note });
         }
+        break;
+      }
+
+      case 'transfer': {
+        const peer = String(msg.peer ?? '').trim();
+        const target = String(msg.target ?? '').trim();
+        const peerUser = this.db.getUser(peer);
+        const targetUser = this.db.getUser(target);
+        const self = client.extension;
+        if (!this.transfers || !peerUser || !targetUser || new Set([self, peer, target]).size !== 3) {
+          this.send(client.ws, { type: 'conference_event', event: 'error', message: 'Transfer needs another user on the call and a different target' });
+          return;
+        }
+        const room = this.transfers.start(
+          { extension: self, name: this.db.getUser(self)?.name || self },
+          { extension: peer, name: peerUser.name || peer },
+          { extension: target, name: targetUser.name || target },
+        );
+        this.send(client.ws, { type: 'conference_event', event: 'transfer_started', roomId: room.id, target });
         break;
       }
 
@@ -558,7 +583,6 @@ export class SignalingServer {
         const fromName = this.db.getUser(client.extension)?.name || client.extension;
         const targetName = this.db.getUser(target)?.name || target;
         this.conference.addInvite(roomId, target, targetName, { extension: client.extension, name: fromName });
-        this.sendConferenceInvite(roomId, room.name, client.extension, fromName, target);
         break;
       }
 
@@ -606,16 +630,16 @@ export class SignalingServer {
     }
   }
 
-  /** Send a single conference invitation to an online invitee (if connected). */
-  private sendConferenceInvite(
-    roomId: string, name: string, fromExt: string, fromName: string, targetExt: string,
-  ): void {
+  /** Deliver a pending invitation to the invitee, if they're connected (called on ConferenceService 'invited'). */
+  deliverConferenceInvite(roomId: string, ext: string): void {
+    const invite = this.conference?.inviteFor(roomId, ext);
+    if (invite) this.sendConferenceInvite(invite, ext);
+  }
+
+  private sendConferenceInvite(invite: PendingInvite, targetExt: string): void {
     const target = this.clients.get(targetExt);
     if (!target?.authenticated || target.ws.readyState !== WebSocket.OPEN) return;
-    this.send(target.ws, {
-      type: 'conference_event', event: 'invited',
-      roomId, name, from: fromExt, fromName,
-    });
+    this.send(target.ws, { type: 'conference_event', event: 'invited', ...invite });
   }
 
   /**
