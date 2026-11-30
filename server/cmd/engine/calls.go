@@ -18,6 +18,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/events"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/extension"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/metrics"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/pstn"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/queues"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/rooms"
@@ -35,7 +36,7 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 	log *slog.Logger, e *engine.Engine) *dispatch.Router {
 	sip, media := e.SIP, e.Media
 	pub := events.NewPublisher(rdb, log)
-	calls := store.NewCalls(db)
+	calls := trackedCalls{store.NewCalls(db), metrics.New(rdb, log)}
 	users := store.NewUserDirectory(db)
 	registrations := store.NewRegistrations(valkey)
 	hours := schedule.New(service.NewScheduleService(repository.NewScheduleRepository(db)), scheduleCacheTTL)
@@ -82,7 +83,7 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 		PINMaxFailures: cfg.Conferences.PINMaxFailures,
 		PINLockout:     cfg.Conferences.PINLockout,
 	})
-	ivrSvc := newIVR(cfg, db, valkey, hours, pub, agents, out, conferences, log, sip, media)
+	ivrSvc := newIVR(cfg, db, valkey, calls, hours, pub, agents, out, conferences, log, sip, media)
 	r.Handle(dialplan.IVR, func(ctx context.Context, c *dispatch.Call, req *drachtio.Request, res *drachtio.Response) {
 		ivrSvc.Answer(ctx, ivr.Call{ID: c.ID, Caller: c.Caller, CallerName: c.CallerName, Dialed: c.Dialed}, c.Route.Target, req, res)
 	})

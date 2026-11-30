@@ -22,7 +22,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
 )
 
-func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, hours *schedule.Hours, pub *events.Publisher, agents *queues.Agents,
+func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, calls ivrcall.Calls, hours *schedule.Hours, pub *events.Publisher, agents *queues.Agents,
 	trunk ivrcall.Trunk, conferences *rooms.Store, log *slog.Logger, sip func() *drachtio.Client, media func() *mrf.MediaServer) *ivrcall.Service {
 	c := cfg.IVR
 	policy := connector.Policy{AllowPrivate: c.HTTPAllowPrivate, AllowedHosts: c.HTTPAllowedHosts, Timeout: c.HTTPTimeout}
@@ -49,7 +49,7 @@ func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, hours *sch
 	}, ivrcall.Deps{
 		Media:      media,
 		Flows:      store.NewFlows(db, valkey),
-		Calls:      store.NewCalls(db),
+		Calls:      calls,
 		Voicemails: store.NewVoicemails(db, c.VoicemailFSDir),
 		Prompts: prompt.New(prompt.Config{
 			Enabled:     c.TTSCacheEnabled,

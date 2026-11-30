@@ -58,6 +58,11 @@ type Config struct {
 	// gate both read the same window (CALLER_ID_VERIFY_TTL_DAYS) so they agree on
 	// when a verification has gone stale. Zero disables expiry.
 	CallerIDVerifyTTL time.Duration
+	// EngineURL is the Go call engine's internal HTTP address (GO_ENGINE_URL),
+	// used for its health. IvrEnabled/IvrEntry describe the IVR for the admin.
+	EngineURL  string
+	IvrEnabled bool
+	IvrEntry   string
 	// InternalAPIKey authenticates Node → Go calls on /internal/*. Empty disables them.
 	InternalAPIKey string
 	Tts            TtsConfig
@@ -146,6 +151,9 @@ func Load() *Config {
 		ValkeyPass:    getEnv("VALKEY_PASSWORD", ""),
 		ValkeyDB:      getEnvInt("VALKEY_DB", 0),
 		JWTSecret:     getEnv("JWT_SECRET", "enjoys-voice-secret-change-me"),
+		EngineURL:     strings.TrimRight(getEnv("GO_ENGINE_URL", ""), "/"),
+		IvrEnabled:    getEnv("IVR_ENABLED", "true") != "false",
+		IvrEntry:      getEnv("IVR_ENTRY", "5000"),
 		JWTIssuer:     getEnv("JWT_ISSUER", "enjoys-voice"),
 		AccessTTL:     getEnvDuration("ACCESS_TOKEN_TTL", 24*time.Hour),
 		RefreshTTL:    getEnvDuration("REFRESH_TOKEN_TTL", 30*24*time.Hour),

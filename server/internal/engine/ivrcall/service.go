@@ -47,7 +47,7 @@ type Service struct {
 	cfg        Config
 	media      func() *mrf.MediaServer
 	flows      *store.Flows
-	calls      *store.Calls
+	calls      Calls
 	voicemails *store.Voicemails
 	prompts    *prompt.Cache
 	runner     *ivr.Runner
@@ -65,10 +65,16 @@ type Notifier interface {
 	Notify(ext, event string, data events.Data)
 }
 
+// Calls updates the call record of a call the IVR handles.
+type Calls interface {
+	SetStatus(ctx context.Context, callID, status string) error
+	End(ctx context.Context, callID, status string, endedAt time.Time) error
+}
+
 type Deps struct {
 	Media      func() *mrf.MediaServer
 	Flows      *store.Flows
-	Calls      *store.Calls
+	Calls      Calls
 	Voicemails *store.Voicemails
 	Prompts    *prompt.Cache
 	Services   ivr.Services

@@ -39,6 +39,7 @@ type Handlers struct {
 	Transcript     *handler.TranscriptHandler
 	SMSRelay       *handler.SMSRelayHandler
 	Push           *handler.PushHandler
+	System         *handler.SystemHandler
 }
 
 func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool, internalKey string) {
@@ -108,6 +109,13 @@ func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool
 			// Devices to wake for the signed-in user's incoming calls.
 			protected.POST("/push/register", h.Push.Register)
 			protected.POST("/push/unregister", h.Push.Unregister)
+
+			// Live system views: directory with presence, live call metrics,
+			// and (admin) call-engine health and configuration.
+			protected.GET("/directory", h.System.Directory)
+			protected.GET("/metrics", h.System.Metrics)
+			protected.GET("/system/health", admin, h.System.Health)
+			protected.GET("/system/config", admin, h.System.Config)
 
 			protected.GET("/lookup/:phone", h.User.Lookup)
 

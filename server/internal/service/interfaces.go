@@ -196,6 +196,32 @@ type APIKeyService interface {
 	Delete(ctx context.Context, owner string, id uint) error
 }
 
+// SystemService answers what the apps used to ask the Node engine: who is
+// online, how the call engine is doing, and live call figures.
+type SystemService interface {
+	Directory(ctx context.Context) ([]DirectoryEntry, error)
+	Health(ctx context.Context) SystemHealth
+	Metrics(ctx context.Context) (json.RawMessage, error)
+	Config() map[string]any
+}
+
+// DirectoryEntry is a user and whether a device of theirs is registered.
+type DirectoryEntry struct {
+	Extension  string `json:"extension"`
+	Name       string `json:"name"`
+	Username   string `json:"username"`
+	Registered bool   `json:"registered"`
+}
+
+// SystemHealth is the call engine's state for the admin overview.
+type SystemHealth struct {
+	Status       string  `json:"status"`
+	SipConnected bool    `json:"sipConnected"`
+	IvrActive    bool    `json:"ivrActive"`
+	TrunkEnabled bool    `json:"trunkEnabled"`
+	Uptime       float64 `json:"uptime"`
+}
+
 // PushTokenService registers the devices that ring for a user's calls. The
 // extension comes from the JWT, so a device can only be bound to its owner.
 type PushTokenService interface {
