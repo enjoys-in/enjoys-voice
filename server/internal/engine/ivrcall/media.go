@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/acd"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/agent"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/events"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
@@ -299,19 +300,39 @@ func (m *media) queueFor(department string) (acd.Queue, bool) {
 	return m.svc.agents.Queue(department)
 }
 
+// AIAgent lets an AI voice agent talk with the caller until they hang up,
+// reporting false when the agent cannot take the call.
 func (m *media) AIAgent(ctx context.Context, agentID string) bool {
-	if !m.svc.cfg.AIStream.Enabled {
+	if !m.svc.cfg.AIStream.Enabled || m.svc.ai == nil {
 		return false
 	}
-	if err := m.stream(ctx, "ai", url.Values{"agentId": {agentID}}); err != nil {
-		m.log.Warn("ivr ai agent stream failed", "agent", agentID, "err", err)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-m.ep.Done():
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	err := m.svc.ai.Run(ctx, agent.Call{
+		ID: m.call.ID, Channel: m.ep.UUID, AgentID: agentID, Voice: agentVoice{m},
+		Stream: func(ctx context.Context) error { return m.stream(ctx, "ai", url.Values{"agentId": {agentID}}) },
+	})
+	if err != nil {
+		m.log.Warn("ivr ai agent unavailable", "agent", agentID, "err", err)
 		return false
-	}
-	select {
-	case <-m.ep.Done():
-	case <-ctx.Done():
 	}
 	return true
+}
+
+// agentVoice speaks an AI agent's replies on the channel.
+type agentVoice struct{ m *media }
+
+func (v agentVoice) Say(ctx context.Context, text string) { v.m.Play(ctx, ivr.SayOncePrefix+text) }
+
+func (v agentVoice) Interrupt(ctx context.Context) {
+	_, _ = v.m.ms.API(ctx, "uuid_break "+v.m.ep.UUID+" all")
 }
 
 // stream forks the caller's audio to the engine's media server in mode,

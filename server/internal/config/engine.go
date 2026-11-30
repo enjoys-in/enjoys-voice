@@ -67,6 +67,9 @@ type MediaStreamConfig struct {
 	DeepgramModel   string
 	SpeechmaticsKey string
 	SpeechmaticsURL string
+	// OpenAIKey and GeminiKey answer for AI voice agents.
+	OpenAIKey string
+	GeminiKey string
 }
 
 // TranscriptionConfig points at an OpenAI-compatible faster-whisper server.
@@ -269,6 +272,8 @@ func LoadEngine() EngineConfig {
 			DeepgramModel:   getEnv("DEEPGRAM_MODEL", ""),
 			SpeechmaticsKey: getEnv("SPEECHMATICS_API_KEY", ""),
 			SpeechmaticsURL: getEnv("SPEECHMATICS_RT_URL", ""),
+			OpenAIKey:       getEnv("OPENAI_API_KEY", ""),
+			GeminiKey:       getEnv("GEMINI_API_KEY", ""),
 		},
 		Webhooks: WebhooksConfig{
 			AllowPrivate: getEnvBool("WEBHOOK_ALLOW_PRIVATE", false),

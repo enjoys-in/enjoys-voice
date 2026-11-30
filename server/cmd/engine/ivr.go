@@ -24,7 +24,7 @@ import (
 )
 
 func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, calls ivrcall.Calls, hours *schedule.Hours, pub *events.Publisher, agents *queues.Agents,
-	trunk ivrcall.Trunk, conferences *rooms.Store, log *slog.Logger, sip func() *drachtio.Client, media func() *mrf.MediaServer) *ivrcall.Service {
+	trunk ivrcall.Trunk, conferences *rooms.Store, ai ivrcall.AIAgents, log *slog.Logger, sip func() *drachtio.Client, media func() *mrf.MediaServer) *ivrcall.Service {
 	c := cfg.IVR
 	policy := connector.Policy{AllowPrivate: c.HTTPAllowPrivate, AllowedHosts: c.HTTPAllowedHosts, Timeout: c.HTTPTimeout}
 	connectors := repository.NewConnectorRepository(db)
@@ -55,6 +55,7 @@ func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, calls ivrc
 		Calls:       calls,
 		Voicemails:  voicemails,
 		Transcriber: newTranscriber(cfg, voicemails, valkey, pub, log),
+		AI:          ai,
 		Prompts: prompt.New(prompt.Config{
 			Enabled:     c.TTSCacheEnabled,
 			RenderURL:   c.TTSRenderURL,

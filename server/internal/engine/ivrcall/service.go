@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/agent"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/events"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	callmedia "github.com/enjoys-in/enjoys-voice/api/internal/engine/media"
@@ -53,6 +54,7 @@ type Service struct {
 	calls         Calls
 	voicemails    *store.Voicemails
 	transcriber   Transcriber
+	ai            AIAgents
 	prompts       *prompt.Cache
 	runner        *ivr.Runner
 	services      ivr.Services
@@ -63,6 +65,11 @@ type Service struct {
 	trunk         Trunk
 	rooms         ConferenceRooms
 	log           *slog.Logger
+}
+
+// AIAgents answers callers with AI voice agents.
+type AIAgents interface {
+	Run(ctx context.Context, c agent.Call) error
 }
 
 // Transcriber turns a saved voicemail into text in the background.
@@ -87,6 +94,7 @@ type Deps struct {
 	Calls         Calls
 	Voicemails    *store.Voicemails
 	Transcriber   Transcriber
+	AI            AIAgents
 	Prompts       *prompt.Cache
 	Services      ivr.Services
 	Events        Notifier
@@ -108,6 +116,7 @@ func New(cfg Config, d Deps) *Service {
 		calls:         d.Calls,
 		voicemails:    d.Voicemails,
 		transcriber:   d.Transcriber,
+		ai:            d.AI,
 		prompts:       d.Prompts,
 		runner:        ivr.NewRunner(),
 		services:      d.Services,
