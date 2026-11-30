@@ -158,19 +158,21 @@ func TestDeclinedGoesToVoicemailOnlyWhenTheCalleeTakesIt(t *testing.T) {
 		name      string
 		engineVM  bool
 		userVM    bool
+		sip       int
 		status    string
 		announced string
 		toMailbox bool
 	}{
-		{"voicemail on", true, true, "voicemail", "", true},
-		{"user turned voicemail off", true, false, "missed", ivr.SayPrefix + announcements[busy], false},
-		{"engine voicemail off", false, true, "missed", ivr.SayPrefix + announcements[busy], false},
+		{"voicemail on", true, true, 603, "voicemail", "", true},
+		{"user turned voicemail off", true, false, 603, "declined", ivr.SayPrefix + announcements[busy], false},
+		{"engine voicemail off", false, true, 603, "declined", ivr.SayPrefix + announcements[busy], false},
+		{"busy, not declined", true, false, 486, "missed", ivr.SayPrefix + announcements[busy], false},
 	}
 	for _, tc := range cases {
 		m := &fakeMedia{vmEnabled: tc.engineVM, vmSaved: true}
 		s, dir, c := setup(ivr.Open, m)
 		dir.voicemail["1002"] = tc.userVM
-		s.declined(context.Background(), call(), nil, nil, "1002", s.Log)
+		s.declined(context.Background(), call(), nil, nil, "1002", tc.sip, s.Log)
 		if c["c1"] != tc.status || m.announced != tc.announced || (m.mailbox == "1002") != tc.toMailbox {
 			t.Errorf("%s: status %q announced %q mailbox %q", tc.name, c["c1"], m.announced, m.mailbox)
 		}
@@ -220,7 +222,7 @@ func TestAnchoredCallIsHeldUntilHangup(t *testing.T) {
 func TestAnchoredDeclineTakesTheBusyPath(t *testing.T) {
 	m := &fakeMedia{}
 	c, _ := ringWith(&fakeAnchor{err: &drachtio.SipError{Status: 603}}, m)
-	if c["c1"] != "missed" || m.announced != ivr.SayPrefix+announcements[busy] {
+	if c["c1"] != "declined" || m.announced != ivr.SayPrefix+announcements[busy] {
 		t.Fatalf("status %q announced %q", c["c1"], m.announced)
 	}
 }

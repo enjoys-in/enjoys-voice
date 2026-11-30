@@ -35,7 +35,9 @@ export function CallsTab({ calls, loading }: { calls: CallRecord[]; loading: boo
         ) : (
           calls.map((c) => {
             const bad =
-              c.status === CallRecordStatus.Missed || c.status === CallRecordStatus.Unreachable;
+              c.status === CallRecordStatus.Missed ||
+              c.status === CallRecordStatus.Declined ||
+              c.status === CallRecordStatus.Unreachable;
             const tone =
               c.status === CallRecordStatus.Answered ? "success" : bad ? "danger" : "neutral";
             return (

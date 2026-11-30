@@ -1278,8 +1278,9 @@ export const goApi = {
   getTranscript(callId: string): Promise<GoTranscriptLine[]> {
     return goRequest<GoTranscriptLine[]>(`/transcripts/${encodeURIComponent(callId)}`);
   },
+  // Uncached: useCallHistory keeps its own copy and refreshes after calls.
   getCallsByUser(ext: string): Promise<CallRecord[]> {
-    return goRequest<CallRecord[]>(`/calls/${encodeURIComponent(ext)}`);
+    return rawGoRequest<CallRecord[]>(`/calls/${encodeURIComponent(ext)}`);
   },
 
   // Live reads below skip the GET cache.

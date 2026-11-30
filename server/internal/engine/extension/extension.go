@@ -234,7 +234,7 @@ func (s *Service) ringFailed(ctx context.Context, call *dispatch.Call, req *drac
 		s.forwardOr(ctx, call, req, res, target, noAnswer, log)
 	case status == 486 || status == 603:
 		log.Info("callee busy or declined", "status", status)
-		s.declined(ctx, call, req, res, target, log)
+		s.declined(ctx, call, req, res, target, status, log)
 	case status == 0 || status == 404 || status == 410 || status == 480 || status == 500 || status == 503:
 		log.Info("callee unreachable", "status", status, "err", err)
 		s.unreachable(ctx, call, req, res, target, offline, log)
@@ -265,8 +265,13 @@ func (s *Service) forwardOr(ctx context.Context, call *dispatch.Call, req *drach
 
 // declined handles a callee who turned the call down or is busy: their
 // busy-forward target, else voicemail when they take it, else the busy
-// announcement. Their mobile isn't rung, since they just declined.
-func (s *Service) declined(ctx context.Context, call *dispatch.Call, req *drachtio.Request, res *drachtio.Response, target string, log *slog.Logger) {
+// announcement. Their mobile isn't rung, since they just declined. A 603 is
+// logged as "declined" (busy stays "missed") so it shows in their history.
+func (s *Service) declined(ctx context.Context, call *dispatch.Call, req *drachtio.Request, res *drachtio.Response, target string, sipStatus int, log *slog.Logger) {
+	logged := "missed"
+	if sipStatus == 603 {
+		logged = "declined"
+	}
 	fwd, err := s.Profiles.Forwarding(ctx, target)
 	if err != nil {
 		log.Warn("forwarding lookup failed", "err", err)
@@ -278,12 +283,12 @@ func (s *Service) declined(ctx context.Context, call *dispatch.Call, req *dracht
 	if s.takesVoicemail(ctx, target, log) {
 		log.Info("callee declined: voicemail")
 		s.notify(call, events.Declined, events.Data{"reason": events.ReasonVoicemail})
-		s.end(call.ID, savedStatus(s.Media.Voicemail(ctx, ivrCall(call), target, req, res), "missed"))
+		s.end(call.ID, savedStatus(s.Media.Voicemail(ctx, ivrCall(call), target, req, res), logged))
 		return
 	}
 	s.notify(call, events.Declined, events.Data{"reason": events.ReasonBusy})
 	s.Media.Announce(ctx, ivrCall(call), ivr.SayPrefix+announcements[busy], req, res)
-	s.end(call.ID, "missed")
+	s.end(call.ID, logged)
 }
 
 // takesVoicemail is the engine's voicemail switch combined with the

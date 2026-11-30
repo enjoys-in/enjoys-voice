@@ -121,7 +121,7 @@ func (r *callRepo) statsFiltered(ctx context.Context, days int, ext string) (*mo
 		switch row.Status {
 		case "answered", "ended":
 			stats.Answered += row.Cnt
-		case "missed":
+		case "missed", "declined":
 			stats.Missed += row.Cnt
 		case "failed":
 			stats.Failed += row.Cnt
