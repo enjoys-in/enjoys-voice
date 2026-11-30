@@ -1,0 +1,253 @@
+package ivrcall
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
+	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
+)
+
+const (
+	bargeInKeys    = "0123456789*#"
+	voicemailKeys  = "0#"
+	voicemailBeep  = "tone_stream://%(500,0,800)"
+	defaultGreet   = "The person you are trying to reach is unavailable. Please leave a message after the tone. Press zero when you are finished."
+	transferFailed = "Sorry, we are unable to transfer your call right now."
+)
+
+// media implements ivr.Media on one FreeSWITCH endpoint. Prompts are played
+// with playback and digits read from DTMF events rather than
+// play_and_get_digits, which splits "say:" text on spaces.
+type media struct {
+	svc    *Service
+	ep     *mrf.Endpoint
+	ms     *mrf.MediaServer
+	call   ivr.Call
+	hungUp *atomic.Bool
+	log    *slog.Logger
+}
+
+func (m *media) HungUp() bool { return m.hungUp.Load() }
+
+func (m *media) Play(ctx context.Context, prompt string) {
+	file := m.svc.prompts.Resolve(ctx, prompt)
+	if _, err := m.ep.PlayFile(ctx, file); err != nil && !m.HungUp() {
+		m.log.Warn("ivr play failed", "file", file, "err", err)
+	}
+}
+
+func (m *media) Collect(ctx context.Context, prompt string, o ivr.CollectOptions) string {
+	file := m.svc.prompts.Resolve(ctx, prompt)
+	if !m.setTerminators(ctx, bargeInKeys) {
+		return ""
+	}
+	wait := o.Wait
+	if wait <= 0 {
+		wait = 7 * time.Second
+	}
+	for range max(1, o.Tries) {
+		digit := m.readDigit(ctx, file, wait)
+		if m.HungUp() || ctx.Err() != nil {
+			return ""
+		}
+		if digit != "" && (o.Valid == "" || strings.Contains(o.Valid, digit)) {
+			return digit
+		}
+	}
+	return ""
+}
+
+func (m *media) readDigit(ctx context.Context, file string, wait time.Duration) string {
+	keys := make(chan string, 1)
+	remove := m.ep.OnDTMF(func(d mrf.DTMF) {
+		select {
+		case keys <- d.Digit:
+		default:
+		}
+	})
+	defer remove()
+	played := m.playAsync(ctx, file)
+
+	var timeout <-chan time.Time
+	for {
+		select {
+		case d := <-keys:
+			return d
+		case <-played:
+			played, timeout = nil, time.After(wait)
+		case <-timeout:
+			return ""
+		case <-m.ep.Done():
+			return ""
+		case <-ctx.Done():
+			return ""
+		}
+	}
+}
+
+func (m *media) CollectDigits(ctx context.Context, prompt string, o ivr.DigitsOptions) string {
+	file := m.svc.prompts.Resolve(ctx, prompt)
+	if !m.setTerminators(ctx, bargeInKeys) {
+		return ""
+	}
+	keys := make(chan string, 32)
+	remove := m.ep.OnDTMF(func(d mrf.DTMF) {
+		select {
+		case keys <- d.Digit:
+		default:
+		}
+	})
+	defer remove()
+	played := m.playAsync(ctx, file)
+
+	var digits string
+	var timer *time.Timer
+	var timeout <-chan time.Time
+	arm := func(d time.Duration) {
+		if timer != nil {
+			timer.Stop()
+		}
+		timer = time.NewTimer(d)
+		timeout = timer.C
+	}
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+	for {
+		select {
+		case d := <-keys:
+			if o.Terminator != "" && d == o.Terminator {
+				return digits
+			}
+			digits += d
+			if len(digits) >= o.MaxDigits {
+				return digits
+			}
+			arm(o.InterDigit)
+		case <-played:
+			played = nil
+			if digits == "" {
+				arm(o.FirstDigit)
+			}
+		case <-timeout:
+			return digits
+		case <-m.ep.Done():
+			return digits
+		case <-ctx.Done():
+			return digits
+		}
+	}
+}
+
+func (m *media) playAsync(ctx context.Context, file string) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if _, err := m.ep.PlayFile(ctx, file); err != nil && !m.HungUp() {
+			m.log.Warn("ivr prompt failed", "file", file, "err", err)
+		}
+	}()
+	return done
+}
+
+func (m *media) setTerminators(ctx context.Context, keys string) bool {
+	if _, err := m.ep.Execute(ctx, "set", "playback_terminators="+keys); err != nil {
+		if !m.HungUp() {
+			m.log.Warn("ivr set terminators failed", "err", err)
+		}
+		return false
+	}
+	return true
+}
+
+func (m *media) Voicemail(ctx context.Context, mailbox string, o ivr.VoicemailOptions) {
+	cfg := m.svc.cfg.Voicemail
+	if !cfg.Enabled {
+		return
+	}
+	now := time.Now()
+	rel := path.Join(mailbox, now.Format("20060102"), fmt.Sprintf("vm_%d.wav", now.UnixMilli()))
+	if cfg.HostDir != "" {
+		_ = os.MkdirAll(filepath.Join(cfg.HostDir, filepath.Dir(rel)), 0o755)
+	}
+
+	greeting := o.Greeting
+	if greeting == "" {
+		greeting = ivr.SayPrefix + defaultGreet
+	}
+	m.Play(ctx, greeting)
+	m.Play(ctx, voicemailBeep)
+	if !m.setTerminators(ctx, voicemailKeys) {
+		return
+	}
+	limit := o.MaxSeconds
+	if limit <= 0 {
+		limit = cfg.MaxSeconds
+	}
+	rec, err := m.ep.Record(ctx, path.Join(cfg.FSDir, rel), mrf.RecordOptions{TimeLimitSecs: limit, SilenceThresh: 200, SilenceHits: 5})
+	if err != nil && ctx.Err() == nil && !m.HungUp() {
+		m.log.Warn("ivr voicemail record failed", "mailbox", mailbox, "err", err)
+		return
+	}
+	seconds := int(time.Since(now).Seconds())
+	if f, err := strconv.ParseFloat(rec.Seconds, 64); err == nil {
+		seconds = int(f + 0.5)
+	}
+	if err := m.svc.voicemails.Save(context.WithoutCancel(ctx), mailbox, m.call.Caller, rel, seconds); err != nil {
+		m.log.Error("ivr voicemail not saved", "mailbox", mailbox, "err", err)
+		return
+	}
+	m.log.Info("ivr voicemail saved", "mailbox", mailbox, "seconds", seconds)
+}
+
+func (m *media) Transfer(ctx context.Context, t ivr.TransferTarget) bool {
+	if t.ExternalSIP && t.Extension != "" {
+		target := t.Extension
+		if !strings.Contains(target, "sip:") {
+			target = "sip:" + target
+		}
+		if _, err := m.ep.Execute(ctx, "bridge", "sofia/external/"+target); err != nil {
+			m.log.Warn("ivr external bridge failed", "target", target, "err", err)
+			return false
+		}
+		return true
+	}
+	m.log.Warn("ivr queue transfer not available in the Go engine yet",
+		"department", t.Department, "extension", t.Extension)
+	m.Play(ctx, ivr.SayPrefix+transferFailed)
+	return false
+}
+
+func (m *media) AIAgent(ctx context.Context, agentID string) bool {
+	cfg := m.svc.cfg.AIStream
+	if !cfg.Enabled {
+		return false
+	}
+	q := url.Values{"provider": {"freeswitch"}, "mode": {"ai"}, "agentId": {agentID}, "callId": {m.call.ID}}
+	if cfg.Token != "" {
+		q.Set("token", cfg.Token)
+	}
+	wsURL := fmt.Sprintf("ws://%s/%s?%s", cfg.Address, m.ep.UUID, q.Encode())
+	_, _ = m.ms.API(ctx, "uuid_audio_stream "+m.ep.UUID+" stop")
+	if _, err := m.ms.API(ctx, "uuid_audio_stream "+m.ep.UUID+" start "+wsURL+" mono 8k"); err != nil {
+		m.log.Warn("ivr ai agent stream failed", "agent", agentID, "err", err)
+		return false
+	}
+	select {
+	case <-m.ep.Done():
+	case <-ctx.Done():
+	}
+	return true
+}

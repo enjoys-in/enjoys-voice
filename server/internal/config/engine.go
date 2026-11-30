@@ -2,51 +2,103 @@ package config
 
 import (
 	"net"
+	"strings"
 	"time"
 )
 
 // EngineConfig configures the call engine (cmd/engine). It reads the same
-// DRACHTIO_* / FREESWITCH_* variables as the Node engine, plus ENGINE_* ones
-// that let both engines run side by side during the migration.
+// variables as the Node engine, plus ENGINE_* ones that let both run side by
+// side during the migration.
 type EngineConfig struct {
-	// HTTPAddr serves /healthz and /metrics.
 	HTTPAddr string
-	// DrachtioAddress / DrachtioSecret reach drachtio-server's control port.
+
 	DrachtioAddress string
 	DrachtioSecret  string
-	// FreeSwitchAddress / FreeSwitchSecret reach FreeSWITCH's event socket.
+
 	FreeSwitchAddress string
 	FreeSwitchSecret  string
-	// ESLListenAddress is where FreeSWITCH's outbound event sockets connect;
-	// ESLAdvertisedAddress is the host:port FreeSWITCH is told to dial. The
-	// default port (8086) differs from the Node engine's 8085 so both can run.
+	// The default ESL port (8086) differs from the Node engine's 8085.
 	ESLListenAddress     string
 	ESLAdvertisedAddress string
-	// SoundsPath is the FreeSWITCH sounds root (absolute paths are played).
-	SoundsPath string
-	// DrainTimeout bounds how long shutdown waits for live calls to end.
+
+	SoundsPath   string
 	DrainTimeout time.Duration
-	// LogLevel is debug, info, warn or error; LogFormat is text or json.
-	LogLevel  string
-	LogFormat string
+	LogLevel     string
+	LogFormat    string
+
+	IVR IVRConfig
 }
 
-// LoadEngine reads the call engine configuration from the environment.
+type IVRConfig struct {
+	// Enabled routes incoming INVITEs to the engine's IVR.
+	Enabled bool
+
+	TTSEngine string
+	TTSVoice  string
+
+	TTSCacheEnabled bool
+	TTSRenderURL    string
+	TTSInternalKey  string
+	TTSCacheVoice   string
+	TTSTimeout      time.Duration
+
+	VoicemailEnabled    bool
+	VoicemailFSDir      string
+	VoicemailHostDir    string
+	VoicemailMaxSeconds int
+
+	HTTPAllowPrivate bool
+	HTTPAllowedHosts []string
+	HTTPTimeout      time.Duration
+
+	AIStreamEnabled bool
+	AIStreamAddress string
+	AIStreamToken   string
+}
+
 func LoadEngine() EngineConfig {
 	eslPort := getEnv("ENGINE_ESL_LISTEN_PORT", "8086")
+	listenHost := getEnv("FREESWITCH_LISTEN_ADDRESS", "host.docker.internal")
+	internalKey := getEnv("INTERNAL_API_KEY", "")
+	fsRecordings := getEnv("FS_RECORDINGS_DIR", "/usr/local/freeswitch/recordings")
+	hostRecordings := getEnv("RECORDINGS_DIR", "docker/recordings")
+
+	hosts := getEnvList("IVR_HTTP_ALLOWED_HOSTS")
+	for i, h := range hosts {
+		hosts[i] = strings.ToLower(h)
+	}
+
 	return EngineConfig{
-		HTTPAddr:          getEnv("ENGINE_HTTP_ADDR", ":3006"),
-		DrachtioAddress:   net.JoinHostPort(getEnv("DRACHTIO_HOST", "127.0.0.1"), getEnv("DRACHTIO_PORT", "9022")),
-		DrachtioSecret:    getEnv("DRACHTIO_SECRET", "siprocks"),
-		FreeSwitchAddress: net.JoinHostPort(getEnv("FREESWITCH_HOST", "127.0.0.1"), getEnv("FREESWITCH_PORT", "8021")),
-		FreeSwitchSecret:  getEnv("FREESWITCH_SECRET", "ClueCon"),
-		ESLListenAddress:  ":" + eslPort,
-		ESLAdvertisedAddress: net.JoinHostPort(
-			getEnv("ENGINE_ESL_ADVERTISED_HOST", getEnv("FREESWITCH_LISTEN_ADDRESS", "host.docker.internal")),
-			eslPort),
-		SoundsPath:   getEnv("SOUNDS_PATH", "/usr/share/freeswitch/sounds"),
-		DrainTimeout: getEnvDuration("ENGINE_DRAIN_TIMEOUT", 60*time.Second),
-		LogLevel:     getEnv("ENGINE_LOG_LEVEL", "info"),
-		LogFormat:    getEnv("ENGINE_LOG_FORMAT", "text"),
+		HTTPAddr:             getEnv("ENGINE_HTTP_ADDR", ":3006"),
+		DrachtioAddress:      net.JoinHostPort(getEnv("DRACHTIO_HOST", "127.0.0.1"), getEnv("DRACHTIO_PORT", "9022")),
+		DrachtioSecret:       getEnv("DRACHTIO_SECRET", "siprocks"),
+		FreeSwitchAddress:    net.JoinHostPort(getEnv("FREESWITCH_HOST", "127.0.0.1"), getEnv("FREESWITCH_PORT", "8021")),
+		FreeSwitchSecret:     getEnv("FREESWITCH_SECRET", "ClueCon"),
+		ESLListenAddress:     ":" + eslPort,
+		ESLAdvertisedAddress: net.JoinHostPort(getEnv("ENGINE_ESL_ADVERTISED_HOST", listenHost), eslPort),
+		SoundsPath:           getEnv("SOUNDS_PATH", "/usr/share/freeswitch/sounds"),
+		DrainTimeout:         getEnvDuration("ENGINE_DRAIN_TIMEOUT", 60*time.Second),
+		LogLevel:             getEnv("ENGINE_LOG_LEVEL", "info"),
+		LogFormat:            getEnv("ENGINE_LOG_FORMAT", "text"),
+		IVR: IVRConfig{
+			Enabled:             getEnvBool("ENGINE_IVR", false),
+			TTSEngine:           getEnv("TTS_ENGINE", "tts_commandline"),
+			TTSVoice:            getEnv("TTS_VOICE", "en_US-amy-medium"),
+			TTSCacheEnabled:     internalKey != "" && getEnvBool("TTS_CACHE_ENABLED", true),
+			TTSRenderURL:        getEnv("GO_INTERNAL_URL", "http://localhost:3003"),
+			TTSInternalKey:      internalKey,
+			TTSCacheVoice:       getEnv("KOKORO_VOICE", "af_heart"),
+			TTSTimeout:          time.Duration(getEnvInt("TTS_RENDER_TIMEOUT_MS", 5000)) * time.Millisecond,
+			VoicemailEnabled:    getEnvBool("VOICEMAIL_ENABLED", true),
+			VoicemailFSDir:      getEnv("VOICEMAIL_FS_DIR", fsRecordings+"/voicemail"),
+			VoicemailHostDir:    getEnv("VOICEMAIL_HOST_DIR", hostRecordings+"/voicemail"),
+			VoicemailMaxSeconds: getEnvInt("MAX_VOICEMAIL_SEC", 180),
+			HTTPAllowPrivate:    getEnvBool("IVR_HTTP_ALLOW_PRIVATE", false),
+			HTTPAllowedHosts:    hosts,
+			HTTPTimeout:         time.Duration(getEnvInt("IVR_HTTP_TIMEOUT_MS", 5000)) * time.Millisecond,
+			AIStreamEnabled:     getEnvBool("MEDIA_STREAM_ENABLED", false),
+			AIStreamAddress:     net.JoinHostPort(listenHost, getEnv("MEDIA_STREAM_WS_PORT", "3004")),
+			AIStreamToken:       getEnv("MEDIA_STREAM_AUTH_TOKEN", ""),
+		},
 	}
 }

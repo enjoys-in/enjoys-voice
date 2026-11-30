@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	stdlog "log"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -28,7 +29,11 @@ func main() {
 	ecfg := config.LoadEngine()
 	log := newLogger(ecfg)
 
-	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), &gorm.Config{Logger: logger.Default.LogMode(logger.Warn)})
+	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), &gorm.Config{Logger: logger.New(stdlog.New(os.Stderr, "", stdlog.LstdFlags), logger.Config{
+		SlowThreshold:             200 * time.Millisecond,
+		LogLevel:                  logger.Warn,
+		IgnoreRecordNotFoundError: true,
+	})})
 	if err != nil {
 		fatal(log, "connect database", err)
 	}
@@ -46,6 +51,9 @@ func main() {
 	}
 
 	e := engine.New(ecfg, engine.Deps{DB: db, Cache: valkey, Log: log})
+	if ecfg.IVR.Enabled {
+		e.Route("INVITE", newIVR(ecfg, db, valkey, log, e.Media).HandleInvite)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
