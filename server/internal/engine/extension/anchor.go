@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dispatch"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/media"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
 )
@@ -86,8 +87,8 @@ func (a *MediaAnchor) Connect(ctx context.Context, call *dispatch.Call, req *dra
 	if log == nil {
 		log = slog.Default()
 	}
-	relayReinvites(caller, endpointOffer(callerEP.Modify), log)
-	relayReinvites(callee, endpointOffer(calleeEP.Modify), log)
+	media.RelayReinvites(caller, media.EndpointOffer(callerEP), log)
+	media.RelayReinvites(callee, media.EndpointOffer(calleeEP), log)
 	return ac, false, nil
 }
 

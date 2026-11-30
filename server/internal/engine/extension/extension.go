@@ -14,6 +14,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dispatch"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/events"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/media"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
 )
@@ -417,8 +418,8 @@ func (s *Service) bridge(ctx context.Context, call *dispatch.Call, req *drachtio
 // connected holds a direct (B2BUA) call until either leg hangs up or the
 // engine stops.
 func (s *Service) connected(ctx context.Context, call *dispatch.Call, target string, uas, uac *drachtio.Dialog, log *slog.Logger) {
-	relayReinvites(uas, uac.Modify, log)
-	relayReinvites(uac, uas.Modify, log)
+	media.RelayReinvites(uas, media.DialogOffer(uac), log)
+	media.RelayReinvites(uac, media.DialogOffer(uas), log)
 	done := make(chan struct{})
 	go func() {
 		select {
