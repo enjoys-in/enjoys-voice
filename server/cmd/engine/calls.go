@@ -91,6 +91,7 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 		Events:        pub,
 		Calls:         calls,
 		RingTimeout:   cfg.Routing.RingTimeout,
+		BlockedRing:   cfg.Routing.BlockedRing,
 		Log:           log,
 	})
 	r.Handle(dialplan.Internal, ext.Handle)

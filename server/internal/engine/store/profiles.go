@@ -48,6 +48,17 @@ func (p *Profiles) Forwarding(ctx context.Context, ext string) (Forwarding, erro
 	return f, nil
 }
 
+// Voicemail reports whether ext takes voicemail: their own setting, or the
+// workspace default when they have no settings yet.
+func (p *Profiles) Voicemail(ctx context.Context, ext string) (bool, error) {
+	var on bool
+	err := p.db.WithContext(ctx).Raw(`SELECT COALESCE(
+		(SELECT voicemail_enabled FROM user_settings WHERE extension = ? LIMIT 1),
+		(SELECT default_voicemail FROM system_settings WHERE id = ?),
+		false)`, ext, models.SystemSettingsID).Scan(&on).Error
+	return on, err
+}
+
 // Blocked reports whether ext has blocked calls from number.
 func (p *Profiles) Blocked(ctx context.Context, ext, number string) (bool, error) {
 	var n int64

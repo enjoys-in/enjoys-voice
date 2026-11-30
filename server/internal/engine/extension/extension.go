@@ -62,6 +62,7 @@ type Registrations interface {
 
 type Profiles interface {
 	DND(ctx context.Context, ext string) (bool, error)
+	Voicemail(ctx context.Context, ext string) (bool, error)
 	Forwarding(ctx context.Context, ext string) (store.Forwarding, error)
 	Blocked(ctx context.Context, ext, number string) (bool, error)
 	WithinHours(ctx context.Context, ext string, now time.Time) (bool, error)
@@ -100,7 +101,9 @@ type Deps struct {
 	Events        Notifier
 	Calls         Calls
 	RingTimeout   time.Duration
-	Log           *slog.Logger
+	// BlockedRing is how long a blocked caller hears ringing before busy.
+	BlockedRing time.Duration
+	Log         *slog.Logger
 }
 
 type Service struct {
@@ -175,10 +178,7 @@ func (s *Service) scheduleGate(ctx context.Context, ext string, log *slog.Logger
 
 func (s *Service) ring(ctx context.Context, call *dispatch.Call, req *drachtio.Request, res *drachtio.Response, target string, reg *store.Registration, log *slog.Logger) {
 	if blocked, _ := s.Profiles.Blocked(ctx, target, call.Caller); blocked {
-		log.Info("caller blocked by callee")
-		s.notify(call, events.Declined, events.Data{"reason": events.ReasonBlocked})
-		_ = res.Send(603, "Decline", nil)
-		s.end(call.ID, "missed")
+		s.blockedRing(ctx, call, req, res, log)
 		return
 	}
 
@@ -200,7 +200,7 @@ func (s *Service) ring(ctx context.Context, call *dispatch.Call, req *drachtio.R
 		s.forwardOr(ctx, call, req, res, target, noAnswer, log)
 	case status == 486 || status == 603:
 		log.Info("callee busy or declined", "status", status)
-		s.forwardOr(ctx, call, req, res, target, busy, log)
+		s.declined(ctx, call, req, res, target, log)
 	case status == 0 || status == 404 || status == 410 || status == 480 || status == 500 || status == 503:
 		log.Info("callee unreachable", "status", status, "err", err)
 		s.unreachable(ctx, call, req, res, target, offline, log)
@@ -214,27 +214,81 @@ func (s *Service) ring(ctx context.Context, call *dispatch.Call, req *drachtio.R
 	}
 }
 
-// forwardOr forwards on busy / no answer when the callee set a target for
-// it, else runs the unreachable chain.
+// forwardOr forwards on no answer when the callee set a target for it, else
+// runs the unreachable chain.
 func (s *Service) forwardOr(ctx context.Context, call *dispatch.Call, req *drachtio.Request, res *drachtio.Response, target string, why reason, log *slog.Logger) {
 	fwd, err := s.Profiles.Forwarding(ctx, target)
 	if err != nil {
 		log.Warn("forwarding lookup failed", "err", err)
 	}
-	to := fwd.Busy
-	if why == noAnswer {
-		to = fwd.NoAnswer
-	}
-	if to != "" {
-		s.forward(ctx, call, req, res, to, log)
+	if fwd.NoAnswer != "" {
+		s.forward(ctx, call, req, res, fwd.NoAnswer, log)
 		return
 	}
-	if why == noAnswer {
-		s.notify(call, events.NoAnswer, nil)
-	} else {
+	s.notify(call, events.NoAnswer, nil)
+	s.unreachable(ctx, call, req, res, target, why, log)
+}
+
+// declined handles a callee who turned the call down or is busy: their
+// busy-forward target, else voicemail when they take it, else the busy
+// announcement. Their mobile isn't rung, since they just declined.
+func (s *Service) declined(ctx context.Context, call *dispatch.Call, req *drachtio.Request, res *drachtio.Response, target string, log *slog.Logger) {
+	fwd, err := s.Profiles.Forwarding(ctx, target)
+	if err != nil {
+		log.Warn("forwarding lookup failed", "err", err)
+	}
+	if fwd.Busy != "" {
+		s.forward(ctx, call, req, res, fwd.Busy, log)
+		return
+	}
+	if s.takesVoicemail(ctx, target, log) {
+		log.Info("callee declined: voicemail")
+		s.notify(call, events.Declined, events.Data{"reason": events.ReasonVoicemail})
+		s.end(call.ID, savedStatus(s.Media.Voicemail(ctx, ivrCall(call), target, req, res), "missed"))
+		return
+	}
+	s.notify(call, events.Declined, events.Data{"reason": events.ReasonBusy})
+	s.Media.Announce(ctx, ivrCall(call), ivr.SayPrefix+announcements[busy], req, res)
+	s.end(call.ID, "missed")
+}
+
+// takesVoicemail is the engine's voicemail switch combined with the
+// callee's own setting (or the workspace default).
+func (s *Service) takesVoicemail(ctx context.Context, ext string, log *slog.Logger) bool {
+	if !s.Media.VoicemailEnabled() {
+		return false
+	}
+	on, err := s.Profiles.Voicemail(ctx, ext)
+	if err != nil {
+		log.Warn("voicemail setting lookup failed", "err", err)
+	}
+	return on
+}
+
+// blockedRing lets a blocked caller hear ringing for a while, then busy, so
+// they can't tell they were blocked. The callee's device never rings.
+func (s *Service) blockedRing(ctx context.Context, call *dispatch.Call, req *drachtio.Request, res *drachtio.Response, log *slog.Logger) {
+	log.Info("caller blocked by callee: ringing, then busy", "for", s.BlockedRing)
+	_ = res.Send(180, "", nil)
+	if ringOut(ctx, s.BlockedRing, req.Canceled()) && !res.Finished() {
+		_ = res.Send(486, "Busy Here", nil)
 		s.notify(call, events.Declined, events.Data{"reason": events.ReasonBusy})
 	}
-	s.unreachable(ctx, call, req, res, target, why, log)
+	s.end(call.ID, "missed")
+}
+
+// ringOut waits d unless the caller hangs up first; true when it ran out.
+func ringOut(ctx context.Context, d time.Duration, canceled <-chan struct{}) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-canceled:
+		return false
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // unreachable is the fallback when the callee's device cannot take the

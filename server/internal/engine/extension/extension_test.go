@@ -31,11 +31,12 @@ func (m *fakeMedia) Announce(_ context.Context, _ ivr.Call, prompt string, _ *dr
 }
 
 type fakeDir struct {
-	users   map[string]bool
-	regs    map[string]*store.Registration
-	dnd     map[string]bool
-	inHours bool
-	prompts map[string]string
+	users     map[string]bool
+	regs      map[string]*store.Registration
+	dnd       map[string]bool
+	inHours   bool
+	prompts   map[string]string
+	voicemail map[string]bool
 }
 
 func (d *fakeDir) Exists(_ context.Context, ext string) (bool, error) { return d.users[ext], nil }
@@ -43,6 +44,7 @@ func (d *fakeDir) Get(_ context.Context, ext string) (*store.Registration, error
 	return d.regs[ext], nil
 }
 func (d *fakeDir) DND(_ context.Context, ext string) (bool, error) { return d.dnd[ext], nil }
+func (d *fakeDir) Voicemail(_ context.Context, ext string) (bool, error) { return d.voicemail[ext], nil }
 func (d *fakeDir) Forwarding(context.Context, string) (store.Forwarding, error) {
 	return store.Forwarding{}, nil
 }
@@ -68,11 +70,12 @@ func (c calls) End(_ context.Context, id, status string, _ time.Time) error {
 
 func setup(open ivr.BusinessHours, media *fakeMedia) (*Service, *fakeDir, calls) {
 	dir := &fakeDir{
-		users:   map[string]bool{"1002": true},
-		regs:    map[string]*store.Registration{},
-		dnd:     map[string]bool{},
-		inHours: true,
-		prompts: map[string]string{},
+		users:     map[string]bool{"1002": true},
+		regs:      map[string]*store.Registration{},
+		dnd:       map[string]bool{},
+		inHours:   true,
+		prompts:   map[string]string{},
+		voicemail: map[string]bool{},
 	}
 	c := calls{}
 	s := New(Deps{Media: media, Users: dir, Registrations: dir, Profiles: dir, Hours: hours(open), Calls: c,
@@ -141,6 +144,42 @@ func TestVoicemailRoute(t *testing.T) {
 	s.HandleVoicemail(context.Background(), cl, nil, nil)
 	if m.mailbox != "1005" || c["c1"] != "missed" {
 		t.Fatalf("mailbox %q status %q", m.mailbox, c["c1"])
+	}
+}
+
+func TestDeclinedGoesToVoicemailOnlyWhenTheCalleeTakesIt(t *testing.T) {
+	cases := []struct {
+		name      string
+		engineVM  bool
+		userVM    bool
+		status    string
+		announced string
+		toMailbox bool
+	}{
+		{"voicemail on", true, true, "voicemail", "", true},
+		{"user turned voicemail off", true, false, "missed", ivr.SayPrefix + announcements[busy], false},
+		{"engine voicemail off", false, true, "missed", ivr.SayPrefix + announcements[busy], false},
+	}
+	for _, tc := range cases {
+		m := &fakeMedia{vmEnabled: tc.engineVM, vmSaved: true}
+		s, dir, c := setup(ivr.Open, m)
+		dir.voicemail["1002"] = tc.userVM
+		s.declined(context.Background(), call(), nil, nil, "1002", s.Log)
+		if c["c1"] != tc.status || m.announced != tc.announced || (m.mailbox == "1002") != tc.toMailbox {
+			t.Errorf("%s: status %q announced %q mailbox %q", tc.name, c["c1"], m.announced, m.mailbox)
+		}
+	}
+}
+
+func TestRingOut(t *testing.T) {
+	if !ringOut(context.Background(), 10*time.Millisecond, make(chan struct{})) {
+		t.Fatal("should ring out when the caller stays on")
+	}
+	hungUp := make(chan struct{})
+	close(hungUp)
+	start := time.Now()
+	if ringOut(context.Background(), time.Hour, hungUp) || time.Since(start) > time.Second {
+		t.Fatal("caller hanging up should stop the ringing at once")
 	}
 }
 

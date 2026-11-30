@@ -99,6 +99,8 @@ type RoutingConfig struct {
 	RuleCacheTTL time.Duration
 	// RingTimeout is how long an extension rings before no-answer handling.
 	RingTimeout time.Duration
+	// BlockedRing is how long a blocked caller hears ringing before busy.
+	BlockedRing time.Duration
 }
 
 type IVRConfig struct {
@@ -174,6 +176,7 @@ func LoadEngine() EngineConfig {
 			TrunkSources:     append(getEnvList("TRUNK_HOST"), getEnvList("TRUNK_INBOUND_IPS")...),
 			RuleCacheTTL:     getEnvDuration("ENGINE_RULE_CACHE_TTL", 15*time.Second),
 			RingTimeout:      getEnvDuration("ENGINE_RING_TIMEOUT", 15*time.Second),
+			BlockedRing:      getEnvDuration("ENGINE_BLOCKED_RING", 6*time.Second),
 		},
 		Teams: TeamsConfig{
 			DefaultDialIn: strings.TrimSpace(getEnv("TEAMS_DEFAULT_DIALIN", "")),
