@@ -117,6 +117,11 @@ export class IVRSystem {
   }
 
   /** Ensure a live media-server connection, reconnecting on demand. */
+  /** The connected FreeSWITCH media server (connecting if needed), or null. */
+  async mediaServer(): Promise<Mrf.MediaServer | null> {
+    return (await this.ensureConnected()) ? this.ms : null;
+  }
+
   private async ensureConnected(): Promise<boolean> {
     if (this.ms) return true;
     return this.initialize();

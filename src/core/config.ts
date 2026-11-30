@@ -57,6 +57,9 @@ export interface AppConfig {
     // flood/scan defense, applied in SipServer.checkSipRate). Tunable per deploy.
     rateLimit: number;
     rateWindowMs: number;
+    // Route internal browser-to-browser call audio through FreeSWITCH (hold,
+    // transfer, recording, billing control). Off = direct media as before.
+    anchorInternalCalls: boolean;
     // Abuse guard (SipAbuseGuard): ban a source IP after `banThreshold` offenses
     // (flood, unknown-user REGISTER, unroutable/spoofed INVITE) within
     // `banWindowMs`, for `banDurationMs`. `firewallCmd` optionally pushes the ban
@@ -444,6 +447,7 @@ export const config: AppConfig = {
   },
   sip: {
     rateLimit: parseInt(process.env.SIP_RATE_LIMIT || '30'),
+    anchorInternalCalls: process.env.ANCHOR_INTERNAL_CALLS === 'true',
     rateWindowMs: parseInt(process.env.SIP_RATE_WINDOW_MS || '60000'),
     banThreshold: parseInt(process.env.SIP_BAN_THRESHOLD || '10'),
     banWindowMs: parseInt(process.env.SIP_BAN_WINDOW_MS || '600000'),

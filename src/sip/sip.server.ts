@@ -9,6 +9,7 @@ import { PushService } from '@/services';
 import type { RegistrationStore } from '@/services/registration';
 import type { RoutingOrchestrator } from '@/modules/routing';
 import { IVRSystem } from './ivr.system';
+import { AnchorUnavailableError, connectAnchored, destroyQuietly } from './media/anchored-call';
 import { SipAbuseGuard } from './abuse-guard';
 import {
   TrunkInboundHandler, TeamsMeetingHandler, ConferenceHandler, QueueHandler, EmergencyHandler, IvrHandler,
@@ -583,10 +584,10 @@ export class SipServer {
     console.log(`   Sending INVITE to: ${contactUri}`);
 
     try {
-      // Create B2BUA with a 15s no-answer timeout
-      const { uas, uac } = await this.srf.createB2BUA(req, res, contactUri, b2bOpts);
+      // Ring the callee (15s no-answer timeout) and connect both legs.
+      const { uas, uac } = await this.connectCallLegs(req, res, contactUri, b2bOpts, callingNumber, calledExt);
 
-      console.log(`✅ Call connected: ${callingNumber} → ${calledExt} via B2BUA`);
+      console.log(`✅ Call connected: ${callingNumber} → ${calledExt}`);
       this.notifyFn?.(callingNumber, CallNotifyEvent.Answered, { target: calledExt, callId });
       this.audit.log('call_answered', callingNumber, { to: calledExt, callId });
 
@@ -594,8 +595,8 @@ export class SipServer {
         this.db.updateCall(callId, { status: CallStatus.Ended, endTime: new Date().toISOString() });
         this.audit.log('call_ended', callingNumber, { to: calledExt, callId });
       };
-      uas.on('destroy', () => { uac.destroy(); onDestroy(); });
-      uac.on('destroy', () => { uas.destroy(); onDestroy(); });
+      uas.on('destroy', () => { destroyQuietly(uac); onDestroy(); });
+      uac.on('destroy', () => { destroyQuietly(uas); onDestroy(); });
 
       this.db.updateCall(callId, { status: CallStatus.Answered });
     } catch (err: any) {
@@ -660,6 +661,38 @@ export class SipServer {
         if (!res.finalResponseSent) res.send(SipStatus.ServiceUnavailable);
       }
     }
+  }
+
+  /**
+   * Ring the callee and connect both legs. With ANCHOR_INTERNAL_CALLS the audio
+   * flows through FreeSWITCH (falling back to direct media when the media
+   * server is unavailable); otherwise a plain B2BUA with direct media. Either
+   * way the caller's INVITE stays open until the callee answers, and failures
+   * carry the callee's SIP status for the fallback chain.
+   */
+  private async connectCallLegs(
+    req: any, res: any, contactUri: string, b2bOpts: any, callingNumber: string, calledExt: string,
+  ): Promise<{ uas: Srf.Dialog; uac: Srf.Dialog }> {
+    if (config.sip.anchorInternalCalls && this.ivr) {
+      const ms = await this.ivr.mediaServer();
+      if (ms) {
+        try {
+          const domain = config.server.domain;
+          const name = String(req.callingName || this.db.getUser(callingNumber)?.name || '').replace(/"/g, '');
+          const call = await connectAnchored(this.srf, ms, req, res, contactUri, {
+            from: `${name ? `"${name}" ` : ''}<sip:${callingNumber}@${domain}>`,
+            to: `<sip:${calledExt}@${domain}>`,
+            timeoutMs: b2bOpts.timeout,
+          });
+          console.log(`🎚️ Anchored through FreeSWITCH: ${callingNumber} → ${calledExt}`);
+          return call;
+        } catch (err) {
+          if (!(err instanceof AnchorUnavailableError)) throw err;
+          console.warn(`⚠️ Anchoring unavailable (${err.message}) — using direct media`);
+        }
+      }
+    }
+    return this.srf.createB2BUA(req, res, contactUri, b2bOpts);
   }
 
   /**
@@ -815,8 +848,8 @@ export class SipServer {
       const onDestroy = () => {
         this.db.updateCall(callId, { status: CallStatus.Ended, endTime: new Date().toISOString() });
       };
-      uas.on('destroy', () => { uac.destroy(); onDestroy(); });
-      uac.on('destroy', () => { uas.destroy(); onDestroy(); });
+      uas.on('destroy', () => { destroyQuietly(uac); onDestroy(); });
+      uac.on('destroy', () => { destroyQuietly(uas); onDestroy(); });
 
       this.db.updateCall(callId, { status: CallStatus.Answered });
     } catch (fwdErr: any) {
