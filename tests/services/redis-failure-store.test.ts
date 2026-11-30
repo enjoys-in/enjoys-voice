@@ -21,7 +21,12 @@ function fakeRedis() {
           data.set(k, { value, expiresAt: e?.expiresAt ?? Infinity });
           return Number(value);
         }); return chain; },
-        pExpire: (k: string, ms: number) => { ops.push(() => { const e = live(k); if (e) e.expiresAt = Date.now() + ms; return 1; }); return chain; },
+        pExpire: (k: string, ms: number, mode?: 'NX') => { ops.push(() => {
+          const e = live(k);
+          if (!e || (mode === 'NX' && e.expiresAt !== Infinity)) return 0;
+          e.expiresAt = Date.now() + ms;
+          return 1;
+        }); return chain; },
         set: (k: string, v: string, o: { PX: number }) => { ops.push(() => { data.set(k, { value: v, expiresAt: Date.now() + o.PX }); return 'OK'; }); return chain; },
         del: (k: string) => { ops.push(() => (data.delete(k) ? 1 : 0)); return chain; },
         exec: async () => ops.map((op) => op()),
@@ -57,6 +62,16 @@ describe('RedisFailureStore', () => {
     await b.fail('+15550001');
     expect(await a.fail('+15550001')).toBe(true);
     expect(await b.isLocked('+15550001')).toBe(true);
+  });
+
+  test('the window is fixed at the first failure, like the Go engine', async () => {
+    const redis = fakeRedis();
+    const store = new RedisFailureStore('sip:abuse', async () => redis as any);
+    await store.incr('203.0.113.9', 60_000);
+    const first = redis.data.get('sip:abuse:fail:203.0.113.9')!.expiresAt;
+    await new Promise((r) => setTimeout(r, 5));
+    await store.incr('203.0.113.9', 60_000);
+    expect(redis.data.get('sip:abuse:fail:203.0.113.9')!.expiresAt).toBe(first);
   });
 
   test('a success clears the count', async () => {

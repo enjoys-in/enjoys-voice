@@ -19,19 +19,23 @@ type GuardConfig struct {
 	BanDuration time.Duration
 	FirewallCmd string
 	TrustedIPs  []string
+	// Bans holds offense counts and bans; nil keeps them in this process.
+	// NewCacheBans shares them with other engines and the Node SIP server.
+	Bans BanStore
 }
 
 // Guard rate-limits SIP requests per source IP and bans IPs that keep
 // misbehaving (unknown users, failed authentication, floods), optionally
-// running a firewall command with {ip} substituted.
+// running a firewall command with {ip} substituted. Rate windows are per
+// process; offenses and bans live in the BanStore.
 type Guard struct {
-	cfg GuardConfig
-	log *slog.Logger
+	cfg  GuardConfig
+	bans BanStore
+	log  *slog.Logger
 
-	mu       sync.Mutex
-	rates    map[string]*window
-	offenses map[string]*offense
-	swept    time.Time
+	mu    sync.Mutex
+	rates map[string]*window
+	swept time.Time
 }
 
 type window struct {
@@ -39,24 +43,19 @@ type window struct {
 	resetAt time.Time
 }
 
-type offense struct {
-	count       int
-	windowStart time.Time
-	lastSeen    time.Time
-	bannedUntil time.Time
-}
-
 func NewGuard(cfg GuardConfig, log *slog.Logger) *Guard {
-	return &Guard{cfg: cfg, log: log, rates: map[string]*window{}, offenses: map[string]*offense{}}
+	bans := cfg.Bans
+	if bans == nil {
+		bans = NewMemoryBans()
+	}
+	return &Guard{cfg: cfg, bans: bans, log: log, rates: map[string]*window{}}
 }
 
 func (g *Guard) trusted(ip string) bool { return slices.Contains(g.cfg.TrustedIPs, ip) }
 
 func (g *Guard) Banned(ip string) bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	o := g.offenses[ip]
-	return o != nil && o.bannedUntil.After(time.Now())
+	banned, _ := g.bans.Banned(context.Background(), ip)
+	return banned
 }
 
 // Allow counts a request against the IP's rate window.
@@ -81,37 +80,20 @@ func (g *Guard) Offense(ip, reason string) {
 	if ip == "" || g.trusted(ip) {
 		return
 	}
-	now := time.Now()
-	g.mu.Lock()
-	o := g.offenses[ip]
-	if o == nil || now.Sub(o.windowStart) > g.cfg.BanWindow {
-		prev := time.Time{}
-		if o != nil {
-			prev = o.bannedUntil
-		}
-		o = &offense{windowStart: now, bannedUntil: prev}
-		g.offenses[ip] = o
+	ctx := context.Background()
+	n, _ := g.bans.Offense(ctx, ip, g.cfg.BanWindow)
+	if n < int64(g.cfg.BanAfter) {
+		return
 	}
-	o.count++
-	o.lastSeen = now
-	ban := o.count >= g.cfg.BanAfter && !o.bannedUntil.After(now)
-	if ban {
-		o.bannedUntil = now.Add(g.cfg.BanDuration)
-	}
-	g.mu.Unlock()
-
-	if ban {
-		g.log.Warn("sip abuse: banning ip", "ip", ip, "offenses", o.count, "reason", reason, "for", g.cfg.BanDuration)
-		g.firewall(ip)
-	}
+	_ = g.bans.Ban(ctx, ip, g.cfg.BanDuration)
+	g.log.Warn("sip abuse: banning ip", "ip", ip, "offenses", n, "reason", reason, "for", g.cfg.BanDuration)
+	g.firewall(ip)
 }
 
+// Success clears the IP's offense count (not an active ban), so a real user
+// behind a NAT shared with a scanner isn't punished for it.
 func (g *Guard) Success(ip string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if o := g.offenses[ip]; o != nil && !o.bannedUntil.After(time.Now()) {
-		delete(g.offenses, ip)
-	}
+	_ = g.bans.Reset(context.Background(), ip)
 }
 
 func (g *Guard) sweepLocked(now time.Time) {
@@ -122,11 +104,6 @@ func (g *Guard) sweepLocked(now time.Time) {
 	for ip, w := range g.rates {
 		if now.After(w.resetAt) {
 			delete(g.rates, ip)
-		}
-	}
-	for ip, o := range g.offenses {
-		if !o.bannedUntil.After(now) && now.Sub(o.lastSeen) > g.cfg.BanWindow {
-			delete(g.offenses, ip)
 		}
 	}
 }

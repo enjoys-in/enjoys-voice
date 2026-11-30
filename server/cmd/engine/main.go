@@ -52,7 +52,7 @@ func main() {
 
 	e := engine.New(ecfg, engine.Deps{DB: db, Cache: valkey, Log: log})
 	if ecfg.Registrar || ecfg.Invite {
-		sec, err := newSIPSecurity(ecfg.SIP, cfg.JWTSecret, db, log)
+		sec, err := newSIPSecurity(ecfg.SIP, cfg.JWTSecret, db, valkey, log)
 		if err != nil {
 			fatal(log, "sip security", err)
 		}

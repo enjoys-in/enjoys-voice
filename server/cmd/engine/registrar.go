@@ -20,7 +20,7 @@ type sipSecurity struct {
 	guard *sipauth.Guard
 }
 
-func newSIPSecurity(cfg config.SIPConfig, jwtSecret string, db *gorm.DB, log *slog.Logger) (*sipSecurity, error) {
+func newSIPSecurity(cfg config.SIPConfig, jwtSecret string, db *gorm.DB, valkey cache.Cache, log *slog.Logger) (*sipSecurity, error) {
 	sec := &sipSecurity{guard: sipauth.NewGuard(sipauth.GuardConfig{
 		RateLimit:   cfg.RateLimit,
 		RateWindow:  cfg.RateWindow,
@@ -29,6 +29,7 @@ func newSIPSecurity(cfg config.SIPConfig, jwtSecret string, db *gorm.DB, log *sl
 		BanDuration: cfg.BanDuration,
 		FirewallCmd: cfg.FirewallCmd,
 		TrustedIPs:  cfg.TrustedIPs,
+		Bans:        sipauth.NewCacheBans(valkey, log),
 	}, log)}
 	if !cfg.RequireAuth {
 		log.Warn("SIP digest authentication is off: callers and registrations are not verified")

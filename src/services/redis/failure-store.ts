@@ -8,8 +8,10 @@ const MAX_KEY_LENGTH = 64;
 
 /**
  * Failure counts in Redis so every server shares them and they survive a
- * restart. `INCR` + `PEXPIRE` run in one MULTI, so concurrent failures from
- * several servers count correctly. If Redis is down or slow the in-memory
+ * restart. `INCR` + `PEXPIRE NX` run in one MULTI, so concurrent failures from
+ * several servers count correctly within a window fixed at the first failure.
+ * Keys are `<prefix>:fail:<key>` and `<prefix>:lock:<key>`; the Go engine's SIP
+ * guard reads and writes the same `sip:abuse` keys. If Redis is down or slow the in-memory
  * store takes over (and Redis is retried after a pause), so a check never
  * stalls a call or a SIP request.
  */
@@ -28,7 +30,7 @@ export class RedisFailureStore implements FailureStore {
     return this.run(
       async (redis) => {
         const k = this.failKey(key);
-        const [count] = await redis.multi().incr(k).pExpire(k, windowMs).exec();
+        const [count] = await redis.multi().incr(k).pExpire(k, windowMs, 'NX').exec();
         return Number(count);
       },
       () => this.fallback.incr(key, windowMs),

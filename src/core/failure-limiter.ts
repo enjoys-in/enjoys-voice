@@ -3,15 +3,18 @@ import { TtlCache } from './ttl-cache';
 export interface FailureLimiterOptions {
   /** Failures allowed before the key is locked out. */
   maxFailures: number;
-  /** How long a failure is remembered after the last one. */
+  /** Failures count toward the limit within this long of the first one. */
   windowMs: number;
   /** How long a locked-out key stays blocked. */
   lockoutMs: number;
 }
 
-/** Where failure counts and lockouts live (memory, or Redis to share them across servers). */
+/**
+ * Where failure counts and lockouts live (memory, or Redis to share them across
+ * servers — and with the Go engine, which uses the same keys and fixed window).
+ */
 export interface FailureStore {
-  /** Count one more failure, remembered `windowMs` after the latest; resolves the new count. */
+  /** Count one more failure; the count expires `windowMs` after the first. Resolves the new count. */
   incr(key: string, windowMs: number): Promise<number>;
   /** Block the key for `lockoutMs` and forget its failures. */
   lock(key: string, lockoutMs: number): Promise<void>;
@@ -22,7 +25,7 @@ export interface FailureStore {
 
 /** In-process store; size-capped so caller-controlled keys can't grow it without bound. */
 export class MemoryFailureStore implements FailureStore {
-  private readonly failures: TtlCache<string, number>;
+  private readonly failures: TtlCache<string, { count: number }>;
   private readonly lockouts: TtlCache<string, true>;
 
   constructor(maxKeys = 10_000) {
@@ -32,9 +35,9 @@ export class MemoryFailureStore implements FailureStore {
 
   async incr(key: string, windowMs: number): Promise<number> {
     const prior = this.failures.lookup(key);
-    const count = (prior.hit ? prior.value : 0) + 1;
-    this.failures.set(key, count, windowMs);
-    return count;
+    if (prior.hit) return ++prior.value.count; // keeps the expiry set by the first failure
+    this.failures.set(key, { count: 1 }, windowMs);
+    return 1;
   }
 
   async lock(key: string, lockoutMs: number): Promise<void> {
