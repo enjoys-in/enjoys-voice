@@ -2,7 +2,6 @@ package main
 
 import (
 	"log/slog"
-	"time"
 
 	"gorm.io/gorm"
 
@@ -15,13 +14,10 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/schedule"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
-	"github.com/enjoys-in/enjoys-voice/api/internal/service"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
 )
 
-const scheduleCacheTTL = 30 * time.Second
-
-func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, log *slog.Logger, media func() *mrf.MediaServer) *ivrcall.Service {
+func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, hours *schedule.Hours, log *slog.Logger, media func() *mrf.MediaServer) *ivrcall.Service {
 	c := cfg.IVR
 	policy := connector.Policy{AllowPrivate: c.HTTPAllowPrivate, AllowedHosts: c.HTTPAllowedHosts, Timeout: c.HTTPTimeout}
 	connectors := repository.NewConnectorRepository(db)
@@ -51,7 +47,7 @@ func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, log *slog.
 		}, valkey, log),
 		Services: ivr.Services{
 			Connectors: connector.NewRunner(connectors.Get, log, connector.NewWebhook(policy), connector.NewEmail(policy.Timeout)),
-			Schedule:   schedule.New(service.NewScheduleService(repository.NewScheduleRepository(db)), scheduleCacheTTL),
+			Schedule:   hours,
 			Meetings:   connector.NewMeetings(policy),
 			SoundsPath: cfg.SoundsPath,
 		},

@@ -57,6 +57,8 @@ type RoutingConfig struct {
 	// TrunkSources are IPs or CIDRs of inbound PSTN trunks.
 	TrunkSources []string
 	RuleCacheTTL time.Duration
+	// RingTimeout is how long an extension rings before no-answer handling.
+	RingTimeout time.Duration
 }
 
 type IVRConfig struct {
@@ -131,6 +133,7 @@ func LoadEngine() EngineConfig {
 			SipPeers:         getEnv("SIP_PEERS", ""),
 			TrunkSources:     append(getEnvList("TRUNK_HOST"), getEnvList("TRUNK_INBOUND_IPS")...),
 			RuleCacheTTL:     getEnvDuration("ENGINE_RULE_CACHE_TTL", 15*time.Second),
+			RingTimeout:      getEnvDuration("ENGINE_RING_TIMEOUT", 15*time.Second),
 		},
 		IVR: IVRConfig{
 			TTSEngine:           getEnv("TTS_ENGINE", "tts_commandline"),

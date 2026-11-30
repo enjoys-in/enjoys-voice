@@ -4,6 +4,7 @@ package ivrcall
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync/atomic"
 	"time"
@@ -75,6 +76,8 @@ func New(cfg Config, d Deps) *Service {
 	}
 }
 
+var errNoMedia = errors.New("media server unavailable")
+
 // Answer runs the IVR flow whose entry is extension for a call already
 // logged as ringing.
 func (s *Service) Answer(ctx context.Context, call ivr.Call, extension string, req *drachtio.Request, res *drachtio.Response) {
@@ -87,49 +90,84 @@ func (s *Service) Answer(ctx context.Context, call ivr.Call, extension string, r
 		s.finish(call.ID, "missed")
 		return
 	}
+	m, callCtx, hangup, err := s.connect(ctx, call, req, res, log)
+	if err != nil {
+		s.finish(call.ID, "failed")
+		return
+	}
+	defer hangup()
+
+	if err := s.calls.SetStatus(ctx, call.ID, "answered"); err != nil {
+		log.Warn("call log failed", "err", err)
+	}
+	log.Info("ivr flow started", "flow", flow.Name, "nodes", len(flow.Nodes))
+	result := s.runner.Run(callCtx, flow, call, m, s.services)
+	log.Info("ivr flow ended", "result", result)
+	s.finish(call.ID, statusFor(result))
+}
+
+func (s *Service) VoicemailEnabled() bool { return s.cfg.Voicemail.Enabled }
+
+// Voicemail answers the caller and records a message for mailbox,
+// reporting whether one was saved.
+func (s *Service) Voicemail(ctx context.Context, call ivr.Call, mailbox string, req *drachtio.Request, res *drachtio.Response) bool {
+	log := s.log.With("call_id", call.ID, "from", call.Caller, "mailbox", mailbox)
+	m, callCtx, hangup, err := s.connect(ctx, call, req, res, log)
+	if err != nil {
+		return false
+	}
+	defer hangup()
+	return m.record(callCtx, mailbox, ivr.VoicemailOptions{})
+}
+
+// Announce answers the caller, plays prompt and hangs up.
+func (s *Service) Announce(ctx context.Context, call ivr.Call, prompt string, req *drachtio.Request, res *drachtio.Response) {
+	log := s.log.With("call_id", call.ID, "from", call.Caller, "to", call.Dialed)
+	m, callCtx, hangup, err := s.connect(ctx, call, req, res, log)
+	if err != nil {
+		return
+	}
+	defer hangup()
+	m.Play(callCtx, prompt)
+}
+
+// connect answers the caller onto a new FreeSWITCH endpoint. When it fails
+// the caller has been sent a final response. The returned context ends when
+// either side hangs up; hangup tears the call down.
+func (s *Service) connect(ctx context.Context, call ivr.Call, req *drachtio.Request, res *drachtio.Response, log *slog.Logger) (*media, context.Context, func(), error) {
 	ms := s.media()
 	if ms == nil || !ms.Connected() {
 		log.Warn("media server unavailable")
 		_ = res.Send(503, "", nil)
-		s.finish(call.ID, "failed")
-		return
+		return nil, nil, nil, errNoMedia
 	}
-
 	ep, dlg, err := ms.ConnectCaller(ctx, req, mrf.ConnectOptions{})
 	if err != nil {
 		log.Warn("connect caller failed", "err", err)
 		if !res.Finished() {
 			_ = res.Send(480, "", nil)
 		}
-		s.finish(call.ID, "failed")
-		return
+		return nil, nil, nil, err
 	}
 
 	callCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var hungUp atomic.Bool
-	hangup := func() {
+	hungUp := new(atomic.Bool)
+	onHangup := func() {
 		hungUp.Store(true)
 		cancel()
 	}
-	dlg.OnDestroy(func(*drachtio.Request, string) { hangup() })
-	ep.OnDestroy(func(string) { hangup() })
-
+	dlg.OnDestroy(func(*drachtio.Request, string) { onHangup() })
+	ep.OnDestroy(func(string) { onHangup() })
 	s.prepareVoice(callCtx, ep, log)
-	if err := s.calls.SetStatus(ctx, call.ID, "answered"); err != nil {
-		log.Warn("call log failed", "err", err)
+
+	hangup := func() {
+		cancel()
+		tctx, tcancel := context.WithTimeout(context.Background(), teardownTimeout)
+		defer tcancel()
+		_ = dlg.Destroy(tctx, nil)
+		_ = ep.Destroy(tctx)
 	}
-	log.Info("ivr flow started", "flow", flow.Name, "nodes", len(flow.Nodes))
-
-	m := &media{svc: s, ep: ep, ms: ms, call: call, hungUp: &hungUp, log: log}
-	result := s.runner.Run(callCtx, flow, call, m, s.services)
-	log.Info("ivr flow ended", "result", result)
-
-	s.finish(call.ID, statusFor(result))
-	tctx, tcancel := context.WithTimeout(context.Background(), teardownTimeout)
-	defer tcancel()
-	_ = dlg.Destroy(tctx, nil)
-	_ = ep.Destroy(tctx)
+	return &media{svc: s, ep: ep, ms: ms, call: call, hungUp: hungUp, log: log}, callCtx, hangup, nil
 }
 
 func (s *Service) prepareVoice(ctx context.Context, ep *mrf.Endpoint, log *slog.Logger) {

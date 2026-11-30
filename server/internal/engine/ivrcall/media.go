@@ -173,9 +173,15 @@ func (m *media) setTerminators(ctx context.Context, keys string) bool {
 }
 
 func (m *media) Voicemail(ctx context.Context, mailbox string, o ivr.VoicemailOptions) {
+	m.record(ctx, mailbox, o)
+}
+
+// record plays the greeting and a beep, records until the caller presses 0
+// or # (or the limit), and saves the message, reporting whether it did.
+func (m *media) record(ctx context.Context, mailbox string, o ivr.VoicemailOptions) bool {
 	cfg := m.svc.cfg.Voicemail
 	if !cfg.Enabled {
-		return
+		return false
 	}
 	now := time.Now()
 	rel := path.Join(mailbox, now.Format("20060102"), fmt.Sprintf("vm_%d.wav", now.UnixMilli()))
@@ -190,7 +196,7 @@ func (m *media) Voicemail(ctx context.Context, mailbox string, o ivr.VoicemailOp
 	m.Play(ctx, greeting)
 	m.Play(ctx, voicemailBeep)
 	if !m.setTerminators(ctx, voicemailKeys) {
-		return
+		return false
 	}
 	limit := o.MaxSeconds
 	if limit <= 0 {
@@ -199,7 +205,7 @@ func (m *media) Voicemail(ctx context.Context, mailbox string, o ivr.VoicemailOp
 	rec, err := m.ep.Record(ctx, path.Join(cfg.FSDir, rel), mrf.RecordOptions{TimeLimitSecs: limit, SilenceThresh: 200, SilenceHits: 5})
 	if err != nil && ctx.Err() == nil && !m.HungUp() {
 		m.log.Warn("ivr voicemail record failed", "mailbox", mailbox, "err", err)
-		return
+		return false
 	}
 	seconds := int(time.Since(now).Seconds())
 	if f, err := strconv.ParseFloat(rec.Seconds, 64); err == nil {
@@ -207,9 +213,10 @@ func (m *media) Voicemail(ctx context.Context, mailbox string, o ivr.VoicemailOp
 	}
 	if err := m.svc.voicemails.Save(context.WithoutCancel(ctx), mailbox, m.call.Caller, rel, seconds); err != nil {
 		m.log.Error("ivr voicemail not saved", "mailbox", mailbox, "err", err)
-		return
+		return false
 	}
 	m.log.Info("ivr voicemail saved", "mailbox", mailbox, "seconds", seconds)
+	return true
 }
 
 func (m *media) Transfer(ctx context.Context, t ivr.TransferTarget) bool {
