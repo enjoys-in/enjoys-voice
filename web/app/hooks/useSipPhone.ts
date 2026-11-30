@@ -369,7 +369,9 @@ export function useSipPhone() {
       switch (session.state) {
         case SessionState.Initial:
         case SessionState.Establishing:
-          if ((session as any).reject) await (session as any).reject();
+          // SIP.js rejects with 480 by default, which the server reads as "offline"
+          // (→ voicemail); 603 tells it the user declined (→ busy handling).
+          if ((session as any).reject) await (session as any).reject({ statusCode: 603 });
           else if ((session as any).cancel) await (session as any).cancel();
           break;
         case SessionState.Established:
