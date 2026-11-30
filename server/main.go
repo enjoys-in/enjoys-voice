@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	_ "time/tzdata"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/audio"
 	"github.com/enjoys-in/enjoys-voice/api/internal/cache"

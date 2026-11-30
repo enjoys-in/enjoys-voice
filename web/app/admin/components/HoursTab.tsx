@@ -20,6 +20,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
+import { TimezoneInput } from "@/app/components/ui/TimezoneInput";
 import {
   Select,
   SelectContent,
@@ -475,13 +476,7 @@ function BusinessHoursCard() {
                 <Label htmlFor="bh-tz" className="text-xs">
                   Timezone
                 </Label>
-                <Input
-                  id="bh-tz"
-                  className="w-44"
-                  value={timezone}
-                  onChange={(e) => setTimezone(e.target.value)}
-                  placeholder="UTC"
-                />
+                <TimezoneInput id="bh-tz" value={timezone} onChange={setTimezone} />
               </div>
             </div>
 
@@ -632,13 +627,7 @@ function AvailabilityCard({ users }: { users: UserResponse[] }) {
               <Label htmlFor="av-tz" className="text-xs">
                 Timezone
               </Label>
-              <Input
-                id="av-tz"
-                className="w-44"
-                value={timezone}
-                onChange={(e) => setTimezone(e.target.value)}
-                placeholder="UTC"
-              />
+              <TimezoneInput id="av-tz" value={timezone} onChange={setTimezone} />
             </div>
 
             {loading ? (

@@ -1,6 +1,6 @@
 {
   "name": "callnet-web",
-  "version": "0.1.245",
+  "version": "0.1.246",
   "private": true,
   "scripts": {
     "predev": "node scripts/gen-runtime-config.mjs",
