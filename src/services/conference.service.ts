@@ -24,7 +24,25 @@ export interface ConferenceParticipant {
   isHost: boolean;
   /** FreeSWITCH conference member id, set once the leg is mixed in. */
   memberId?: string;
+  /** Who sent the pending invitation. */
+  invitedBy?: Inviter;
 }
+
+export interface Inviter {
+  extension: string;
+  name: string;
+}
+
+/** An unanswered invitation, as sent to the invitee. */
+export interface PendingInvite {
+  roomId: string;
+  name: string;
+  from: string;
+  fromName: string;
+}
+
+/** How long an invitation rings before it's withdrawn. */
+export const INVITE_TTL_MS = 60_000;
 
 export interface ConferenceRoom {
   id: string;
@@ -111,10 +129,18 @@ export const conferenceRoomName = (roomId: string) => `conf-${roomId}`;
  * Emits:
  *  - 'updated' (roomId): the roster changed — re-broadcast to participants.
  *  - 'closed'  (roomId): the room emptied and was destroyed.
+ *  - 'invite_ended' (roomId, ext): an unanswered invite expired or was cancelled.
  */
 export class ConferenceService extends EventEmitter {
   private rooms = new Map<string, ConferenceRoom>();
   private media: ConferenceMedia | null = null;
+  private inviteTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly inviteTtlMs: number;
+
+  constructor(opts: { inviteTtlMs?: number } = {}) {
+    super();
+    this.inviteTtlMs = opts.inviteTtlMs ?? INVITE_TTL_MS;
+  }
 
   /** Attach the media server that applies member/room controls. */
   attachMedia(media: ConferenceMedia): void {
@@ -145,6 +171,7 @@ export class ConferenceService extends EventEmitter {
       extension: hostExt, name: hostName || hostExt, state: 'invited', muted: false, deaf: false, isHost: true,
     });
     this.rooms.set(room.id, room);
+    this.armInviteTimer(room.id, hostExt);
     this.emit('updated', room.id);
     return room;
   }
@@ -187,7 +214,7 @@ export class ConferenceService extends EventEmitter {
   }
 
   /** Add (or refresh) an invited participant. No-op if the room is gone. */
-  addInvite(roomId: string, ext: string, name: string): void {
+  addInvite(roomId: string, ext: string, name: string, invitedBy?: Inviter): void {
     const room = this.rooms.get(roomId);
     if (!room) return;
     const existing = room.participants.get(ext);
@@ -199,21 +226,58 @@ export class ConferenceService extends EventEmitter {
       muted: existing?.muted ?? false,
       deaf: existing?.deaf ?? false,
       isHost: existing?.isHost ?? false,
+      invitedBy,
     });
+    this.armInviteTimer(roomId, ext);
     this.emit('updated', roomId);
+  }
+
+  /** Invitations still waiting for `ext` to answer (re-sent when they reconnect). */
+  pendingInvites(ext: string): PendingInvite[] {
+    const out: PendingInvite[] = [];
+    for (const room of this.rooms.values()) {
+      const p = room.participants.get(ext);
+      if (p?.state === 'invited' && !p.isHost && p.invitedBy) {
+        out.push({ roomId: room.id, name: room.name, from: p.invitedBy.extension, fromName: p.invitedBy.name });
+      }
+    }
+    return out;
   }
 
   markRinging(roomId: string, ext: string): void {
     const p = this.rooms.get(roomId)?.participants.get(ext);
     if (!p || p.state === 'joined') return;
+    this.clearInviteTimer(roomId, ext);
     p.state = 'ringing';
     this.emit('updated', roomId);
+  }
+
+  /** Withdraw an unanswered invitation; tells the invitee via 'invite_ended'. */
+  private endInvite(roomId: string, ext: string): void {
+    const p = this.rooms.get(roomId)?.participants.get(ext);
+    if (p?.state !== 'invited') return;
+    this.markLeft(roomId, ext);
+    this.emit('invite_ended', roomId, ext);
+  }
+
+  private armInviteTimer(roomId: string, ext: string): void {
+    this.clearInviteTimer(roomId, ext);
+    const timer = setTimeout(() => this.endInvite(roomId, ext), this.inviteTtlMs);
+    timer.unref?.();
+    this.inviteTimers.set(`${roomId}:${ext}`, timer);
+  }
+
+  private clearInviteTimer(roomId: string, ext: string): void {
+    const key = `${roomId}:${ext}`;
+    clearTimeout(this.inviteTimers.get(key));
+    this.inviteTimers.delete(key);
   }
 
   /** Mark a participant as actively mixed into the room (called from the media path). */
   markJoined(roomId: string, ext: string, name: string, memberId?: string): void {
     const room = this.rooms.get(roomId);
     if (!room) return;
+    this.clearInviteTimer(roomId, ext);
     const existing = room.participants.get(ext);
     room.participants.set(ext, {
       extension: ext,
@@ -229,21 +293,21 @@ export class ConferenceService extends EventEmitter {
   }
 
   /**
-   * Remove a participant. If the room has no joined/ringing members left it is
-   * destroyed (and 'closed' is emitted). Pending invites alone do not keep a
-   * room alive once the joined members have all left.
+   * Remove a participant. The room is destroyed (and 'closed' emitted) once no
+   * one is joined or dialing in and the host isn't still on the way; pending
+   * invites alone don't keep it alive.
    */
   markLeft(roomId: string, ext: string): void {
     const room = this.rooms.get(roomId);
     if (!room) return;
+    this.clearInviteTimer(roomId, ext);
     if (!room.participants.delete(ext)) return;
 
     const stillActive = Array.from(room.participants.values()).some(
-      (p) => p.state === 'joined' || p.state === 'ringing',
+      (p) => p.state === 'joined' || p.state === 'ringing' || p.isHost,
     );
     if (!stillActive) {
-      this.rooms.delete(roomId);
-      this.emit('closed', roomId);
+      this.closeRoom(roomId);
       return;
     }
     if (room.hostExtension === ext) this.promoteHost(room);
@@ -252,7 +316,11 @@ export class ConferenceService extends EventEmitter {
 
   /** Explicitly destroy a room (e.g. host ends it for everyone). */
   closeRoom(roomId: string): void {
-    if (this.rooms.delete(roomId)) this.emit('closed', roomId);
+    const room = this.rooms.get(roomId);
+    if (!room) return;
+    for (const ext of room.participants.keys()) this.clearInviteTimer(roomId, ext);
+    this.rooms.delete(roomId);
+    this.emit('closed', roomId);
   }
 
   /** Whether a new member may enter right now (the room isn't locked). */
@@ -291,6 +359,12 @@ export class ConferenceService extends EventEmitter {
       }
       case 'kick': {
         if (!isHost || c.target === actor) return 'Only the host can remove others';
+        const target = room.participants.get(c.target);
+        if (target?.state === 'invited') {
+          this.endInvite(room.id, c.target);
+          return null;
+        }
+        if (target?.state === 'ringing') return 'They are connecting, try again in a moment';
         const member = this.joinedMember(room, c.target);
         if (!member) return 'That member is not in the room';
         if (!(await this.media.conferenceCommand(name, `hup ${member.memberId}`))) return 'Remove failed';

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Phone, PhoneOff, Mic, MicOff, Volume2, Hash, Circle, UserPlus, Users, Crown, ChevronDown, Lock, LockOpen, Ear, EarOff, UserX } from "lucide-react";
+import { Phone, PhoneOff, Mic, MicOff, Volume2, Hash, Circle, UserPlus, Users, Crown, ChevronDown, Lock, LockOpen, Ear, EarOff, UserX, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useCallStore, useSettingsStore, useConferenceStore } from "../../stores";
 import { CallDirection, CallStatus, type ConferenceControl } from "../../types";
@@ -251,6 +251,18 @@ export function ActiveCallScreen({
                       onDeaf={() => onConferenceControl!({ action: "deaf", target: p.extension, deaf: !p.deaf })}
                       onKick={() => onConferenceControl!({ action: "kick", target: p.extension })}
                     />
+                  )}
+                  {isHost && p.state === "invited" && p.extension !== selfExtension && (
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="h-7 w-7 rounded-full text-muted-foreground hover:text-destructive"
+                      onClick={() => onConferenceControl!({ action: "kick", target: p.extension })}
+                      aria-label="Cancel invite"
+                      title="Cancel invite"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
                   )}
                 </div>
               ))}

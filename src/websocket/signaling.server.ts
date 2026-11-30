@@ -208,6 +208,9 @@ export class SignalingServer {
     this.clients.set(client.extension, client);
     this.sendRegistered(client);
     this.broadcastPresence();
+    for (const invite of this.conference?.pendingInvites(client.extension) ?? []) {
+      this.sendConferenceInvite(invite.roomId, invite.name, invite.from, invite.fromName, client.extension);
+    }
   }
 
   private sendRegistered(client: WsClient): void {
@@ -532,7 +535,7 @@ export class SignalingServer {
           if (ext === client.extension) continue;
           if (!this.db.getUser(ext)) continue;
           const inviteeName = this.db.getUser(ext)?.name || ext;
-          this.conference.addInvite(room.id, ext, inviteeName);
+          this.conference.addInvite(room.id, ext, inviteeName, { extension: client.extension, name: hostName });
           this.sendConferenceInvite(room.id, room.name, client.extension, hostName, ext);
         }
         break;
@@ -554,7 +557,7 @@ export class SignalingServer {
         if (target === client.extension || !this.db.getUser(target)) return;
         const fromName = this.db.getUser(client.extension)?.name || client.extension;
         const targetName = this.db.getUser(target)?.name || target;
-        this.conference.addInvite(roomId, target, targetName);
+        this.conference.addInvite(roomId, target, targetName, { extension: client.extension, name: fromName });
         this.sendConferenceInvite(roomId, room.name, client.extension, fromName, target);
         break;
       }
@@ -630,6 +633,14 @@ export class SignalingServer {
       if (client?.authenticated && client.ws.readyState === WebSocket.OPEN) {
         this.send(client.ws, { type: 'conference_event', event: 'roster', roomId, room: snapshot });
       }
+    }
+  }
+
+  /** Dismiss an invitee's prompt once their invitation expired or was cancelled. */
+  sendConferenceInviteEnded(roomId: string, ext: string): void {
+    const client = this.clients.get(ext);
+    if (client?.authenticated && client.ws.readyState === WebSocket.OPEN) {
+      this.send(client.ws, { type: 'conference_event', event: 'invite_cancelled', roomId });
     }
   }
 

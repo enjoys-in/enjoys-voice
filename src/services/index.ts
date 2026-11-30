@@ -12,6 +12,7 @@ export type {
   ConferenceRoom,
   ConferenceParticipant,
   ConferenceParticipantState,
+  PendingInvite,
   ConferenceRosterEntry,
   ConferenceSnapshot,
 } from './conference.service';

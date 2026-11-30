@@ -108,6 +108,58 @@ describe('ConferenceService.admit', () => {
   });
 });
 
+describe('invitations', () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  function room(ttl = 1000) {
+    const svc = new ConferenceService({ inviteTtlMs: ttl });
+    const ended: string[] = [];
+    svc.on('invite_ended', (_roomId: string, ext: string) => ended.push(ext));
+    const { id } = svc.createRoom('1001', 'Alice');
+    svc.markJoined(id, '1001', 'Alice', '1');
+    svc.addInvite(id, '1002', 'Bob', { extension: '1001', name: 'Alice' });
+    return { svc, id, ended };
+  }
+
+  test('an unanswered invite expires and the invitee is told', async () => {
+    const { svc, id, ended } = room(20);
+    await sleep(40);
+    expect(svc.getRoom(id)!.participants.has('1002')).toBe(false);
+    expect(ended).toEqual(['1002']);
+  });
+
+  test('dialing in stops the invite from expiring', async () => {
+    const { svc, id, ended } = room(20);
+    svc.markRinging(id, '1002');
+    await sleep(40);
+    expect(svc.getRoom(id)!.participants.get('1002')!.state).toBe('ringing');
+    expect(ended).toEqual([]);
+  });
+
+  test('the host can cancel a pending invite', async () => {
+    const { svc, id, ended } = room();
+    svc.attachMedia({ conferenceCommand: async () => true, conferenceRecordingPath: () => '' });
+    expect(await svc.control(id, '1001', { action: 'kick', target: '1002' })).toBeNull();
+    expect(svc.getRoom(id)!.participants.has('1002')).toBe(false);
+    expect(ended).toEqual(['1002']);
+  });
+
+  test('pending invites are listed for redelivery with who sent them', () => {
+    const { svc, id } = room();
+    expect(svc.pendingInvites('1002')).toEqual([{ roomId: id, name: 'Conference', from: '1001', fromName: 'Alice' }]);
+    expect(svc.pendingInvites('1001')).toEqual([]);
+  });
+
+  test('a decline before the host dials in does not close the room', () => {
+    const svc = new ConferenceService();
+    const { id } = svc.createRoom('1001', 'Alice');
+    svc.addInvite(id, '1002', 'Bob', { extension: '1001', name: 'Alice' });
+    svc.markLeft(id, '1002');
+    expect(svc.getRoom(id)).toBeDefined();
+    svc.closeRoom(id);
+  });
+});
+
 describe('parseConferenceControl', () => {
   test('accepts well-formed controls and rejects the rest', () => {
     expect(parseConferenceControl({ action: 'mute', target: '1002', muted: true })).toEqual({ action: 'mute', target: '1002', muted: true });

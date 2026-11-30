@@ -21,6 +21,7 @@ export type WSMessage =
   | { type: "conference_event"; event: "invited"; roomId: string; name: string; from: string; fromName: string }
   | { type: "conference_event"; event: "roster"; roomId: string; room: ConferenceRoom }
   | { type: "conference_event"; event: "closed"; roomId: string }
+  | { type: "conference_event"; event: "invite_cancelled"; roomId: string }
   | { type: "conference_event"; event: "error"; message: string }
   | { type: "hangup"; callId: string; from: string }
   | { type: "dtmf_sent"; callId: string; digit: string }

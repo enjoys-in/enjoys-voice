@@ -136,6 +136,7 @@ class Application {
     // and tell everyone when a room closes (host left / emptied).
     this.conference.on('updated', (roomId: string) => this.ws.broadcastConferenceRoster(roomId));
     this.conference.on('closed', (roomId: string) => this.ws.broadcastConferenceClosed(roomId));
+    this.conference.on('invite_ended', (roomId: string, ext: string) => this.ws.sendConferenceInviteEnded(roomId, ext));
     // Push a fresh queue snapshot to subscribed dashboards/agents on any change.
     this.queue.on('updated', (queueId: string) => this.ws.broadcastQueueSnapshot(queueId));
     // Stream live metric snapshots to subscribed dashboard clients, and let the

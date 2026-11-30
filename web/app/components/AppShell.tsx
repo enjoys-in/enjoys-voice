@@ -78,6 +78,10 @@ const TAB_TITLES: Record<TabId, string> = {
   settings: "Settings",
 };
 
+const LIVE_STATUSES: CallStatus[] = [CallStatus.Dialing, CallStatus.Ringing, CallStatus.Connected];
+/** An invite from someone you hung up with this recently is treated as a merge. */
+const MERGE_WINDOW_MS = 15_000;
+
 interface AppShellProps {
   initialExtension: string | null;
 }
@@ -165,12 +169,39 @@ export function AppShell({ initialExtension }: AppShellProps) {
     [wsSend],
   );
 
+  /** Dial into a room, hanging up whatever call is in progress first. */
+  const enterConference = useCallback(
+    (roomId: string, name?: string) => {
+      const current = useCallStore.getState().activeCall;
+      if (current && current.conferenceRoomId !== roomId) {
+        hangUp().finally(() => joinConference(roomId, name));
+      } else if (!current) {
+        joinConference(roomId, name);
+      }
+    },
+    [hangUp, joinConference],
+  );
+
   const onAcceptConferenceInvite = useCallback(() => {
     const invite = useConferenceStore.getState().invite;
     if (!invite) return;
     useConferenceStore.getState().setInvite(null);
-    joinConference(invite.roomId, invite.name);
-  }, [joinConference]);
+    enterConference(invite.roomId, invite.name);
+  }, [enterConference]);
+
+  // The last 1:1 peer and when that call ended (null while it's live): an
+  // invite from them is the call being merged into a room, so join it directly.
+  const lastPeerRef = useRef<{ ext: string; endedAt: number | null } | null>(null);
+  useEffect(() => {
+    const live = activeCall && activeCall.source !== "conference" && LIVE_STATUSES.includes(activeCall.status);
+    if (live) lastPeerRef.current = { ext: activeCall.peerExtension, endedAt: null };
+    else if (lastPeerRef.current?.endedAt === null) lastPeerRef.current.endedAt = Date.now();
+  }, [activeCall]);
+
+  const isMergeInvite = useCallback((from: string) => {
+    const last = lastPeerRef.current;
+    return !!last && last.ext === from && (last.endedAt === null || Date.now() - last.endedAt < MERGE_WINDOW_MS);
+  }, []);
 
   const onDeclineConferenceInvite = useCallback(() => {
     const invite = useConferenceStore.getState().invite;
@@ -271,14 +302,12 @@ export function AppShell({ initialExtension }: AppShellProps) {
       const store = useConferenceStore.getState();
       if (msg.event === "created") {
         store.setRoom(msg.room);
-        const existing = useCallStore.getState().activeCall;
-        if (existing && existing.source !== "conference") {
-          hangUp().finally(() => joinConference(msg.roomId, msg.room?.name));
-        } else {
-          joinConference(msg.roomId, msg.room?.name);
-        }
+        enterConference(msg.roomId, msg.room?.name);
       } else if (msg.event === "invited") {
-        store.setInvite({ roomId: msg.roomId, name: msg.name, from: msg.from, fromName: msg.fromName });
+        if (isMergeInvite(msg.from)) enterConference(msg.roomId, msg.name);
+        else store.setInvite({ roomId: msg.roomId, name: msg.name, from: msg.from, fromName: msg.fromName });
+      } else if (msg.event === "invite_cancelled") {
+        if (store.invite?.roomId === msg.roomId) store.setInvite(null);
       } else if (msg.event === "roster") {
         if (!store.room || store.room.roomId === msg.roomId) store.setRoom(msg.room);
       } else if (msg.event === "closed") {
@@ -288,7 +317,7 @@ export function AppShell({ initialExtension }: AppShellProps) {
         store.setError(msg.message);
       }
     });
-  }, [onMessage, joinConference, hangUp]);
+  }, [onMessage, enterConference, isMergeInvite]);
 
   const wasConferenceRef = useRef(false);
   useEffect(() => {
@@ -444,7 +473,12 @@ export function AppShell({ initialExtension }: AppShellProps) {
       {visitedTabs.has("keypad") && (
         <div className={activeTab === "keypad" ? "h-full" : "hidden"}>
           <Suspense fallback={null}>
-            <KeypadScreen onCall={onCall} onJoinTeams={joinTeamsMeeting} active={activeTab === "keypad"} />
+            <KeypadScreen
+              onCall={onCall}
+              onJoinTeams={joinTeamsMeeting}
+              onStartConference={(ext) => onStartConference([ext])}
+              active={activeTab === "keypad"}
+            />
           </Suspense>
         </div>
       )}
