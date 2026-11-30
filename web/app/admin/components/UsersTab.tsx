@@ -12,8 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { PageHeader, SectionCard, StatusBadge, TableSkeleton } from "../../components/ui/saas-kit";
-import type { UserResponse } from "../../lib/api";
-import { goApi, type RatePlan } from "../../lib/go-api";
+import { goApi, type RatePlan, type UserResponse } from "../../lib/go-api";
 
 export function UsersTab({
   users,

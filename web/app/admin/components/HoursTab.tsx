@@ -32,8 +32,8 @@ import {
   goApi,
   type GoBusinessHoursInput,
   type GoRoutingPrompt,
+  type UserResponse,
 } from "../../lib/go-api";
-import { type UserResponse } from "../../lib/api";
 
 // ─── Working Hours Tab ──────────────────────────────────
 //

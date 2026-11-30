@@ -1,15 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import { api, type LiveMetrics } from "../lib/api";
+import { goApi, type LiveMetrics } from "../lib/go-api";
 import { getSignalingUrl } from "../lib/runtime-config";
 
 /**
  * Live call-engine metrics for the admin dashboard.
  *
- * Primary source is the Node signaling WebSocket: on connect we send
+ * Primary source is the signaling WebSocket: on connect we send
  * `subscribe_metrics` and then receive `metrics` pushes (~3s heartbeat plus one
- * on every call lifecycle change). A REST snapshot (GET /api/n/metrics) gives an
+ * on every call lifecycle change). A REST snapshot (GET /api/g/metrics) gives an
  * instant first paint and acts as a polling fallback whenever the socket is
  * down. Auth rides the httpOnly cookie the browser attaches to both transports.
  */
@@ -31,7 +31,7 @@ export function useLiveMetrics(): { metrics: LiveMetrics | null; connected: bool
   const startPolling = useCallback(() => {
     if (pollRef.current) return;
     pollRef.current = setInterval(() => {
-      api.metrics().then(setMetrics).catch(() => {});
+      goApi.getMetrics().then(setMetrics).catch(() => {});
     }, 5000);
   }, []);
 
@@ -86,7 +86,7 @@ export function useLiveMetrics(): { metrics: LiveMetrics | null; connected: bool
   useEffect(() => {
     closedRef.current = false;
     // Instant first paint via REST, then live updates over the WebSocket.
-    api.metrics().then(setMetrics).catch(() => {});
+    goApi.getMetrics().then(setMetrics).catch(() => {});
     connect();
     return () => {
       closedRef.current = true;

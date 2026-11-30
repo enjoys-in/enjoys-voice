@@ -210,6 +210,34 @@ export interface AuthResult {
   sipConfig: AuthSipConfig;
 }
 
+export interface HealthResponse {
+  status: string;
+  sipConnected: boolean;
+  ivrActive: boolean;
+  trunkEnabled: boolean;
+  uptime: number;
+}
+
+export interface LiveMetrics {
+  activeTotal: number;
+  activeInbound: number;
+  activeOutbound: number;
+  maxConcurrent: number;
+  peakInboundConcurrent: number;
+  outboundCurrentCps: number;
+  outboundPeakCps: number;
+  since: string;
+  updatedAt: string;
+}
+
+/** A directory entry with live SIP presence. */
+export interface UserResponse {
+  extension: string;
+  name: string;
+  username: string;
+  registered: boolean;
+}
+
 export interface VoicemailRecord {
   id: string;
   mailbox: string;
@@ -1252,6 +1280,20 @@ export const goApi = {
   },
   getCallsByUser(ext: string): Promise<CallRecord[]> {
     return goRequest<CallRecord[]>(`/calls/${encodeURIComponent(ext)}`);
+  },
+
+  // Live reads below skip the GET cache.
+  getDirectory(): Promise<UserResponse[]> {
+    return rawGoRequest<UserResponse[]>(`/directory`);
+  },
+  getSystemHealth(): Promise<HealthResponse> {
+    return rawGoRequest<HealthResponse>(`/system/health`);
+  },
+  getSystemConfig(): Promise<Record<string, string | number | boolean>> {
+    return rawGoRequest(`/system/config`);
+  },
+  getMetrics(): Promise<LiveMetrics> {
+    return rawGoRequest<LiveMetrics>(`/metrics`);
   },
 
   async getVoicemails(ext: string): Promise<VoicemailListResponse> {

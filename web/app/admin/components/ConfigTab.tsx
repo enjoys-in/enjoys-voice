@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Settings } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader, SectionCard } from "../../components/ui/saas-kit";
-import { api } from "../../lib/api";
+import { goApi } from "../../lib/go-api";
 
 let cachedConfig: Record<string, string | number | boolean> | null = null;
 
@@ -13,8 +13,8 @@ export function ConfigTab() {
 
   useEffect(() => {
     if (cachedConfig) return;
-    api
-      .getConfig()
+    goApi
+      .getSystemConfig()
       .then((c) => {
         cachedConfig = c as unknown as Record<string, string | number | boolean>;
         setConfig(cachedConfig);

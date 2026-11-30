@@ -23,8 +23,7 @@ import {
   SegmentedTabs,
   StatusBadge,
 } from "../../components/ui/saas-kit";
-import type { UserResponse, HealthResponse } from "../../lib/api";
-import type { CallStats } from "../../lib/go-api";
+import type { CallStats, HealthResponse, UserResponse } from "../../lib/go-api";
 import { useLiveMetrics } from "../../hooks/useLiveMetrics";
 import type { CallRecord } from "../../types";
 

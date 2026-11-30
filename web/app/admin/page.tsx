@@ -24,8 +24,7 @@ import {
 } from "lucide-react";
 import { WorkspaceShell, type NavGroup } from "../components/layout/WorkspaceShell";
 import { StatusBadge } from "../components/ui/saas-kit";
-import { api, type UserResponse, type HealthResponse } from "../lib/api";
-import { goApi, type CallStats } from "../lib/go-api";
+import { goApi, type CallStats, type HealthResponse, type UserResponse } from "../lib/go-api";
 import { useBranding } from "../hooks/useBranding";
 import { useAuthStore } from "../stores";
 import { OverviewTab } from "./components/OverviewTab";
@@ -93,7 +92,7 @@ export default function AdminPage() {
     setLoading(true);
     try {
       if (isAdmin) {
-        const [h, u, c] = await Promise.all([api.health(), api.getUsers(), goApi.getCalls()]);
+        const [h, u, c] = await Promise.all([goApi.getSystemHealth(), goApi.getDirectory(), goApi.getCalls()]);
         setHealth(h);
         setUsers(u);
         setCalls(c);
