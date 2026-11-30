@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dispatch"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/events"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
@@ -36,6 +37,8 @@ const (
 	busy
 	noAnswer
 )
+
+var reasonNames = map[reason]string{offline: events.ReasonOffline, busy: events.ReasonBusy, noAnswer: events.ReasonNoAnswer}
 
 var announcements = map[reason]string{
 	offline:  "The person you are trying to reach is not available right now. Please try again later.",
@@ -76,6 +79,11 @@ type Mobiles interface {
 	CallMobile(ctx context.Context, call *dispatch.Call, req *drachtio.Request, number, failStatus string) bool
 }
 
+// Notifier tells a user's apps what is happening to their call.
+type Notifier interface {
+	Notify(ext, event string, data events.Data)
+}
+
 type Calls interface {
 	SetStatus(ctx context.Context, callID, status string) error
 	End(ctx context.Context, callID, status string, endedAt time.Time) error
@@ -89,6 +97,7 @@ type Deps struct {
 	Profiles      Profiles
 	Hours         BusinessHours
 	Mobiles       Mobiles
+	Events        Notifier
 	Calls         Calls
 	RingTimeout   time.Duration
 	Log           *slog.Logger
@@ -167,15 +176,17 @@ func (s *Service) scheduleGate(ctx context.Context, ext string, log *slog.Logger
 func (s *Service) ring(ctx context.Context, call *dispatch.Call, req *drachtio.Request, res *drachtio.Response, target string, reg *store.Registration, log *slog.Logger) {
 	if blocked, _ := s.Profiles.Blocked(ctx, target, call.Caller); blocked {
 		log.Info("caller blocked by callee")
+		s.notify(call, events.Declined, events.Data{"reason": events.ReasonBlocked})
 		_ = res.Send(603, "Decline", nil)
 		s.end(call.ID, "missed")
 		return
 	}
 
 	log.Info("ringing extension", "contact", reg.Contact)
+	s.notify(call, events.Ringing, events.Data{"target": target})
 	uas, uac, timedOut, err := s.bridge(ctx, call, req, target, contactURI(reg.Contact), true, s.RingTimeout)
 	if err == nil {
-		s.connected(ctx, call, uas, uac, log)
+		s.connected(ctx, call, target, uas, uac, log)
 		return
 	}
 
@@ -195,6 +206,7 @@ func (s *Service) ring(ctx context.Context, call *dispatch.Call, req *drachtio.R
 		s.unreachable(ctx, call, req, res, target, offline, log)
 	default:
 		log.Warn("call to extension failed", "status", status, "err", err)
+		s.notify(call, events.Failed, events.Data{"reason": events.ReasonError})
 		if !res.Finished() {
 			_ = res.Send(503, "", nil)
 		}
@@ -217,6 +229,11 @@ func (s *Service) forwardOr(ctx context.Context, call *dispatch.Call, req *drach
 		s.forward(ctx, call, req, res, to, log)
 		return
 	}
+	if why == noAnswer {
+		s.notify(call, events.NoAnswer, nil)
+	} else {
+		s.notify(call, events.Declined, events.Data{"reason": events.ReasonBusy})
+	}
 	s.unreachable(ctx, call, req, res, target, why, log)
 }
 
@@ -236,15 +253,18 @@ func (s *Service) unreachable(ctx context.Context, call *dispatch.Call, req *dra
 		missed = "unreachable"
 		if s.Media.VoicemailEnabled() {
 			log.Info("callee offline: voicemail")
+			s.notify(call, events.Unavailable, events.Data{"target": target, "reason": events.ReasonVoicemail})
 			s.end(call.ID, savedStatus(s.Media.Voicemail(ctx, ivrCall(call), target, req, res), missed))
 			return
 		}
 	}
+	s.notify(call, events.Unavailable, events.Data{"target": target, "reason": reasonNames[why]})
 	s.Media.Announce(ctx, ivrCall(call), ivr.SayPrefix+announcements[why], req, res)
 	s.end(call.ID, missed)
 }
 
 func (s *Service) doNotDisturb(ctx context.Context, call *dispatch.Call, req *drachtio.Request, res *drachtio.Response, target string, log *slog.Logger) {
+	s.notify(call, events.Unavailable, events.Data{"target": target, "reason": events.ReasonDND})
 	if s.Media.VoicemailEnabled() {
 		log.Info("callee on do not disturb: voicemail")
 		s.end(call.ID, savedStatus(s.Media.Voicemail(ctx, ivrCall(call), target, req, res), "missed"))
@@ -263,14 +283,17 @@ func (s *Service) forward(ctx context.Context, call *dispatch.Call, req *drachti
 		if s.callMobile(ctx, call, req, to, "failed") {
 			return
 		}
+		s.notify(call, events.Unavailable, nil)
 		_ = res.Send(480, "", nil)
 		s.end(call.ID, "missed")
 		return
 	}
 	log.Info("forwarding call")
+	s.notify(call, events.Forwarding, events.Data{"target": to})
 	uas, uac, _, err := s.bridge(ctx, call, req, to, contactURI(reg.Contact), false, 0)
 	if err != nil {
 		log.Info("forward failed", "err", err)
+		s.notify(call, events.Failed, events.Data{"reason": events.ReasonForwardFailed})
 		if !res.Finished() {
 			_ = res.Send(503, "", nil)
 		}
@@ -281,7 +304,7 @@ func (s *Service) forward(ctx context.Context, call *dispatch.Call, req *drachti
 		}
 		return
 	}
-	s.connected(ctx, call, uas, uac, log)
+	s.connected(ctx, call, to, uas, uac, log)
 }
 
 // bridge rings uri as the B leg of call. With noPassFailure a B-leg failure
@@ -315,8 +338,9 @@ func (s *Service) bridge(ctx context.Context, call *dispatch.Call, req *drachtio
 }
 
 // connected holds the call until either leg hangs up or the engine stops.
-func (s *Service) connected(ctx context.Context, call *dispatch.Call, uas, uac *drachtio.Dialog, log *slog.Logger) {
+func (s *Service) connected(ctx context.Context, call *dispatch.Call, target string, uas, uac *drachtio.Dialog, log *slog.Logger) {
 	log.Info("call connected")
+	s.notify(call, events.Answered, events.Data{"target": target})
 	if err := s.Calls.SetStatus(ctx, call.ID, "answered"); err != nil {
 		log.Warn("call log failed", "err", err)
 	}
@@ -346,6 +370,18 @@ func (s *Service) callMobile(ctx context.Context, call *dispatch.Call, req *drac
 	return s.Mobiles.CallMobile(ctx, call, req, mobile, failStatus)
 }
 
+// notify sends a call event to the caller's apps.
+func (s *Service) notify(call *dispatch.Call, event string, data events.Data) {
+	if s.Events == nil {
+		return
+	}
+	if data == nil {
+		data = events.Data{}
+	}
+	data["callId"] = call.ID
+	s.Events.Notify(call.Caller, event, data)
+}
+
 func (s *Service) prompt(ctx context.Context, key string) string {
 	text, err := s.Profiles.Prompt(ctx, key)
 	if text = strings.TrimSpace(text); err != nil || text == "" {
@@ -366,7 +402,7 @@ func (s *Service) end(callID, status string) {
 }
 
 func ivrCall(c *dispatch.Call) ivr.Call {
-	return ivr.Call{ID: c.ID, Caller: c.Caller, Dialed: c.Dialed}
+	return ivr.Call{ID: c.ID, Caller: c.Caller, CallerName: c.CallerName, Dialed: c.Dialed}
 }
 
 func savedStatus(saved bool, otherwise string) string {

@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/events"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/prompt"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
@@ -47,7 +48,13 @@ type Service struct {
 	prompts    *prompt.Cache
 	runner     *ivr.Runner
 	services   ivr.Services
+	events     Notifier
 	log        *slog.Logger
+}
+
+// Notifier tells a user's apps about a new voicemail.
+type Notifier interface {
+	Notify(ext, event string, data events.Data)
 }
 
 type Deps struct {
@@ -57,6 +64,7 @@ type Deps struct {
 	Voicemails *store.Voicemails
 	Prompts    *prompt.Cache
 	Services   ivr.Services
+	Events     Notifier
 	Log        *slog.Logger
 }
 
@@ -72,6 +80,7 @@ func New(cfg Config, d Deps) *Service {
 		prompts:    d.Prompts,
 		runner:     ivr.NewRunner(),
 		services:   d.Services,
+		events:     d.Events,
 		log:        d.Log.With("component", "ivr"),
 	}
 }

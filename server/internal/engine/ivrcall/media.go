@@ -13,7 +13,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/events"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
+	"github.com/enjoys-in/enjoys-voice/api/internal/uid"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
 )
 
@@ -216,6 +218,16 @@ func (m *media) record(ctx context.Context, mailbox string, o ivr.VoicemailOptio
 		return false
 	}
 	m.log.Info("ivr voicemail saved", "mailbox", mailbox, "seconds", seconds)
+	if m.svc.events != nil {
+		name := m.call.CallerName
+		if name == "" {
+			name = m.call.Caller
+		}
+		m.svc.events.Notify(mailbox, events.Voicemail, events.Data{
+			"id": uid.New(), "from": m.call.Caller, "fromName": name,
+			"duration": seconds, "createdAt": time.Now().UTC().Format(time.RFC3339Nano),
+		})
+	}
 	return true
 }
 

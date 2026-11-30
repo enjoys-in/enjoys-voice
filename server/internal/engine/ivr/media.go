@@ -23,9 +23,10 @@ const (
 )
 
 type Call struct {
-	ID     string
-	Caller string
-	Dialed string
+	ID         string
+	Caller     string
+	CallerName string
+	Dialed     string
 }
 
 type CollectOptions struct {

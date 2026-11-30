@@ -8,6 +8,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
 	"github.com/enjoys-in/enjoys-voice/api/internal/config"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/connector"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/events"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivrcall"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/prompt"
@@ -17,7 +18,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
 )
 
-func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, hours *schedule.Hours, log *slog.Logger, media func() *mrf.MediaServer) *ivrcall.Service {
+func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, hours *schedule.Hours, pub *events.Publisher, log *slog.Logger, media func() *mrf.MediaServer) *ivrcall.Service {
 	c := cfg.IVR
 	policy := connector.Policy{AllowPrivate: c.HTTPAllowPrivate, AllowedHosts: c.HTTPAllowedHosts, Timeout: c.HTTPTimeout}
 	connectors := repository.NewConnectorRepository(db)
@@ -51,6 +52,7 @@ func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, hours *sch
 			Meetings:   connector.NewMeetings(policy),
 			SoundsPath: cfg.SoundsPath,
 		},
-		Log: log,
+		Events: pub,
+		Log:    log,
 	})
 }

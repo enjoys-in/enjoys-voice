@@ -26,6 +26,7 @@ import {
   QueueService,
   ApiKeyService,
 } from '@/services';
+import { CallEventSubscriber } from '@/services/events';
 import { SipServer } from '@/sip';
 import { SignalingServer } from '@/websocket';
 import { HttpServer } from '@/http';
@@ -78,6 +79,7 @@ class Application {
   private queue: QueueService;
   private apiKeys: ApiKeyService;
   private routing: RoutingOrchestrator;
+  private callEvents?: CallEventSubscriber;
 
   constructor() {
     this.db = new DatabaseService();
@@ -369,6 +371,11 @@ class Application {
 
     // Wire SIP call events → WebSocket notifications
     this.sip.setNotifier((ext, event, data) => this.ws.notifyCallEvent(ext, event, data));
+    // Same events from the Go call engine, relayed through Valkey pub/sub.
+    this.callEvents = new CallEventSubscriber((ext, event, data) => this.ws.notifyCallEvent(ext, event, data));
+    this.callEvents.start().catch((err: any) =>
+      console.warn(`   Events: ⚠️  Go call-event relay unavailable (${err?.message})`),
+    );
 
     // Begin the live-metrics heartbeat (dashboard concurrency/CPS feed).
     this.metrics.start();
@@ -410,6 +417,7 @@ class Application {
   async shutdown(): Promise<void> {
     this.media?.stop();
     this.metrics.stop();
+    await this.callEvents?.stop();
     await this.audit.stop();
   }
 }

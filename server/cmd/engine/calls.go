@@ -11,6 +11,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/config"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dialplan"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dispatch"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/events"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/extension"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/pstn"
@@ -24,7 +25,7 @@ import (
 
 const scheduleCacheTTL = 30 * time.Second
 
-func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valkey cache.Cache, log *slog.Logger,
+func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valkey cache.Cache, pub *events.Publisher, log *slog.Logger,
 	sip func() *drachtio.Client, media func() *mrf.MediaServer) *dispatch.Router {
 	calls := store.NewCalls(db)
 	users := store.NewUserDirectory(db)
@@ -47,9 +48,9 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 		Log:           log,
 	})
 
-	ivrSvc := newIVR(cfg, db, valkey, hours, log, media)
+	ivrSvc := newIVR(cfg, db, valkey, hours, pub, log, media)
 	r.Handle(dialplan.IVR, func(ctx context.Context, c *dispatch.Call, req *drachtio.Request, res *drachtio.Response) {
-		ivrSvc.Answer(ctx, ivr.Call{ID: c.ID, Caller: c.Caller, Dialed: c.Dialed}, c.Route.Target, req, res)
+		ivrSvc.Answer(ctx, ivr.Call{ID: c.ID, Caller: c.Caller, CallerName: c.CallerName, Dialed: c.Dialed}, c.Route.Target, req, res)
 	})
 
 	t := cfg.Trunk
@@ -79,6 +80,7 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 		Profiles:      store.NewProfiles(db),
 		Hours:         hours,
 		Mobiles:       mobiles{subscribers, out},
+		Events:        pub,
 		Calls:         calls,
 		RingTimeout:   cfg.Routing.RingTimeout,
 		Log:           log,
