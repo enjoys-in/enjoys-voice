@@ -17,6 +17,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/rooms"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/schedule"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/transcribe"
 	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
@@ -27,6 +28,7 @@ func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, calls ivrc
 	c := cfg.IVR
 	policy := connector.Policy{AllowPrivate: c.HTTPAllowPrivate, AllowedHosts: c.HTTPAllowedHosts, Timeout: c.HTTPTimeout}
 	connectors := repository.NewConnectorRepository(db)
+	voicemails := store.NewVoicemails(db, c.VoicemailFSDir)
 
 	return ivrcall.New(ivrcall.Config{
 		TTSEngine: c.TTSEngine,
@@ -47,10 +49,11 @@ func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, calls ivrc
 		Teams:      ivrcall.TeamsConfig{DTMFDelay: cfg.Teams.DTMFDelay, JoinFail: cfg.Teams.JoinFail},
 		Conference: ivrcall.ConferenceConfig{Profile: cfg.Conferences.Profile},
 	}, ivrcall.Deps{
-		Media:      media,
-		Flows:      store.NewFlows(db, valkey),
-		Calls:      calls,
-		Voicemails: store.NewVoicemails(db, c.VoicemailFSDir),
+		Media:       media,
+		Flows:       store.NewFlows(db, valkey),
+		Calls:       calls,
+		Voicemails:  voicemails,
+		Transcriber: newTranscriber(cfg, voicemails, valkey, pub, log),
 		Prompts: prompt.New(prompt.Config{
 			Enabled:     c.TTSCacheEnabled,
 			RenderURL:   c.TTSRenderURL,
@@ -74,6 +77,18 @@ func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, calls ivrc
 		Rooms:         conferences,
 		Log:           log,
 	})
+}
+
+// newTranscriber transcribes voicemails when a Whisper server is set.
+func newTranscriber(cfg config.EngineConfig, voicemails *store.Voicemails, valkey cache.Cache, pub *events.Publisher, log *slog.Logger) ivrcall.Transcriber {
+	t := cfg.Transcription
+	tr := transcribe.New(transcribe.Config{URL: t.URL, Model: t.Model, Language: t.Language, Timeout: t.Timeout, HostDir: cfg.IVR.VoicemailHostDir},
+		voicemails, valkey, pub, log)
+	if tr == nil {
+		return nil
+	}
+	log.Info("voicemail transcription on", "model", t.Model)
+	return tr
 }
 
 // guestRooms admits IVR phone callers to conference rooms by id and PIN.

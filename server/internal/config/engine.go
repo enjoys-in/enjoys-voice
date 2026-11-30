@@ -39,9 +39,11 @@ type EngineConfig struct {
 	Conferences ConferencesConfig
 	Push        PushConfig
 	Webhooks    WebhooksConfig
-	Trunk       EngineTrunkConfig
-	Billing     EngineBillingConfig
-	IVR         IVRConfig
+	// Transcription turns voicemails into text; off without WHISPER_URL.
+	Transcription TranscriptionConfig
+	Trunk         EngineTrunkConfig
+	Billing       EngineBillingConfig
+	IVR           IVRConfig
 }
 
 // WebhooksConfig drives delivery of users' call webhooks.
@@ -49,6 +51,14 @@ type WebhooksConfig struct {
 	// AllowPrivate lets webhooks reach loopback and private addresses (local
 	// testing); otherwise only public hosts are delivered to.
 	AllowPrivate bool
+}
+
+// TranscriptionConfig points at an OpenAI-compatible faster-whisper server.
+type TranscriptionConfig struct {
+	URL      string
+	Model    string
+	Language string
+	Timeout  time.Duration
 }
 
 // PushConfig wakes the mobile app for incoming calls through FCM.
@@ -223,6 +233,12 @@ func LoadEngine() EngineConfig {
 			CredentialsFile: getEnv("FCM_SERVICE_ACCOUNT_FILE", getEnv("GOOGLE_APPLICATION_CREDENTIALS", "")),
 			Always:          getEnvBool("PUSH_ALWAYS", false),
 			WakeWait:        time.Duration(getEnvInt("PUSH_WAKE_WAIT_MS", 10000)) * time.Millisecond,
+		},
+		Transcription: TranscriptionConfig{
+			URL:      strings.TrimRight(getEnv("WHISPER_URL", ""), "/"),
+			Model:    getEnv("WHISPER_MODEL", "Systran/faster-whisper-small"),
+			Language: getEnv("WHISPER_LANGUAGE", ""),
+			Timeout:  time.Duration(getEnvInt("WHISPER_TIMEOUT_MS", 600000)) * time.Millisecond,
 		},
 		Webhooks: WebhooksConfig{
 			AllowPrivate: getEnvBool("WEBHOOK_ALLOW_PRIVATE", false),

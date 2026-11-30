@@ -49,6 +49,7 @@ type Service struct {
 	flows         *store.Flows
 	calls         Calls
 	voicemails    *store.Voicemails
+	transcriber   Transcriber
 	prompts       *prompt.Cache
 	runner        *ivr.Runner
 	services      ivr.Services
@@ -59,6 +60,11 @@ type Service struct {
 	trunk         Trunk
 	rooms         ConferenceRooms
 	log           *slog.Logger
+}
+
+// Transcriber turns a saved voicemail into text in the background.
+type Transcriber interface {
+	Queue(voicemailID int64)
 }
 
 // Notifier tells a user's apps about a new voicemail.
@@ -77,6 +83,7 @@ type Deps struct {
 	Flows         *store.Flows
 	Calls         Calls
 	Voicemails    *store.Voicemails
+	Transcriber   Transcriber
 	Prompts       *prompt.Cache
 	Services      ivr.Services
 	Events        Notifier
@@ -97,6 +104,7 @@ func New(cfg Config, d Deps) *Service {
 		flows:         d.Flows,
 		calls:         d.Calls,
 		voicemails:    d.Voicemails,
+		transcriber:   d.Transcriber,
 		prompts:       d.Prompts,
 		runner:        ivr.NewRunner(),
 		services:      d.Services,
