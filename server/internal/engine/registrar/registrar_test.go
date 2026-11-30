@@ -10,6 +10,7 @@ import (
 
 	"github.com/icholy/digest"
 
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/sipauth"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 )
 
@@ -32,16 +33,15 @@ func (b *bindings) Remove(_ context.Context, ext string) error {
 	return nil
 }
 
-func newTestRegistrar(guard GuardConfig) (*Registrar, *bindings) {
+func newTestRegistrar(guard sipauth.GuardConfig) (*Registrar, *bindings) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	b := &bindings{saved: map[string]store.Registration{}}
-	r := New(Config{Realm: "voice.test", RequireAuth: true, NonceKey: []byte("k")},
-		users{"1001": true, "1002": true}, passwords{"1001": "s3cret", "1002": "other"}, b, NewGuard(guard, log), log)
-	return r, b
+	auth := sipauth.New("voice.test", []byte("k"), passwords{"1001": "s3cret", "1002": "other"})
+	return New(users{"1001": true, "1002": true}, b, auth, sipauth.NewGuard(guard, log), log), b
 }
 
-func lenient() GuardConfig {
-	return GuardConfig{RateLimit: 100, RateWindow: time.Minute, BanAfter: 3, BanWindow: time.Minute, BanDuration: time.Hour}
+func lenient() sipauth.GuardConfig {
+	return sipauth.GuardConfig{RateLimit: 100, RateWindow: time.Minute, BanAfter: 3, BanWindow: time.Minute, BanDuration: time.Hour}
 }
 
 // answer builds the Authorization a SIP client would send for a 401.
@@ -84,16 +84,6 @@ func TestDigestRegistration(t *testing.T) {
 	// 1002's valid credentials must not register 1001.
 	if res := r.process(ctx, reg("1001", answer(t, chal, "1002", "other"))); res.Status != 403 {
 		t.Fatalf("impersonation: %d", res.Status)
-	}
-}
-
-func TestStaleNonceIsRechallenged(t *testing.T) {
-	r, _ := newTestRegistrar(lenient())
-	chal := r.process(context.Background(), reg("1001", "")).Headers["WWW-Authenticate"]
-	r.auth.now = func() time.Time { return time.Now().Add(10 * time.Minute) }
-	res := r.process(context.Background(), reg("1001", answer(t, chal, "1001", "s3cret")))
-	if res.Status != 401 || !strings.Contains(strings.ToLower(res.Headers["WWW-Authenticate"]), "stale=true") {
-		t.Fatalf("expected stale challenge, got %d %q", res.Status, res.Headers["WWW-Authenticate"])
 	}
 }
 

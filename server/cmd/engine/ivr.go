@@ -41,7 +41,6 @@ func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, log *slog.
 		Flows:      store.NewFlows(db, valkey),
 		Calls:      store.NewCalls(db),
 		Voicemails: store.NewVoicemails(db, c.VoicemailFSDir),
-		Users:      repository.NewUserRepository(db),
 		Prompts: prompt.New(prompt.Config{
 			Enabled:     c.TTSCacheEnabled,
 			RenderURL:   c.TTSRenderURL,

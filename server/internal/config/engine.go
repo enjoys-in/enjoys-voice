@@ -26,14 +26,40 @@ type EngineConfig struct {
 	LogLevel     string
 	LogFormat    string
 
-	IVR       IVRConfig
-	Registrar RegistrarConfig
+	// Registrar routes REGISTER to the engine; Invite routes new calls.
+	Registrar bool
+	Invite    bool
+
+	SIP     SIPConfig
+	Routing RoutingConfig
+	IVR     IVRConfig
+}
+
+// SIPConfig secures REGISTER and INVITE: digest authentication against
+// users' SIP passwords and per-IP rate limiting and banning.
+type SIPConfig struct {
+	RequireAuth bool
+	Realm       string
+	SecretKey   string
+
+	RateLimit   int
+	RateWindow  time.Duration
+	BanAfter    int
+	BanWindow   time.Duration
+	BanDuration time.Duration
+	FirewallCmd string
+	TrustedIPs  []string
+}
+
+type RoutingConfig struct {
+	EmergencyNumbers []string
+	SipPeers         string
+	// TrunkSources are IPs or CIDRs of inbound PSTN trunks.
+	TrunkSources []string
+	RuleCacheTTL time.Duration
 }
 
 type IVRConfig struct {
-	// Enabled routes incoming INVITEs to the engine's IVR.
-	Enabled bool
-
 	TTSEngine string
 	TTSVoice  string
 
@@ -57,28 +83,17 @@ type IVRConfig struct {
 	AIStreamToken   string
 }
 
-type RegistrarConfig struct {
-	// Enabled routes REGISTER to the engine's registrar.
-	Enabled     bool
-	RequireAuth bool
-	Realm       string
-	SecretKey   string
-
-	RateLimit   int
-	RateWindow  time.Duration
-	BanAfter    int
-	BanWindow   time.Duration
-	BanDuration time.Duration
-	FirewallCmd string
-	TrustedIPs  []string
-}
-
 func LoadEngine() EngineConfig {
 	eslPort := getEnv("ENGINE_ESL_LISTEN_PORT", "8086")
 	listenHost := getEnv("FREESWITCH_LISTEN_ADDRESS", "host.docker.internal")
 	internalKey := getEnv("INTERNAL_API_KEY", "")
 	fsRecordings := getEnv("FS_RECORDINGS_DIR", "/usr/local/freeswitch/recordings")
 	hostRecordings := getEnv("RECORDINGS_DIR", "docker/recordings")
+
+	emergency := getEnvList("EMERGENCY_NUMBERS")
+	if len(emergency) == 0 {
+		emergency = []string{"911", "112", "100", "101", "102", "108"}
+	}
 
 	hosts := getEnvList("IVR_HTTP_ALLOWED_HOSTS")
 	for i, h := range hosts {
@@ -97,8 +112,27 @@ func LoadEngine() EngineConfig {
 		DrainTimeout:         getEnvDuration("ENGINE_DRAIN_TIMEOUT", 60*time.Second),
 		LogLevel:             getEnv("ENGINE_LOG_LEVEL", "info"),
 		LogFormat:            getEnv("ENGINE_LOG_FORMAT", "text"),
+		Registrar:            getEnvBool("ENGINE_REGISTRAR", false),
+		Invite:               getEnvBool("ENGINE_INVITE", false),
+		SIP: SIPConfig{
+			RequireAuth: !strings.EqualFold(getEnv("ENGINE_SIP_AUTH", "required"), "off"),
+			Realm:       getEnv("SIP_DOMAIN", getEnv("DOMAIN", "localhost")),
+			SecretKey:   getEnv("SIP_SECRET_KEY", ""),
+			RateLimit:   getEnvInt("SIP_RATE_LIMIT", 30),
+			RateWindow:  time.Duration(getEnvInt("SIP_RATE_WINDOW_MS", 60000)) * time.Millisecond,
+			BanAfter:    getEnvInt("SIP_BAN_THRESHOLD", 10),
+			BanWindow:   time.Duration(getEnvInt("SIP_BAN_WINDOW_MS", 600000)) * time.Millisecond,
+			BanDuration: time.Duration(getEnvInt("SIP_BAN_DURATION_MS", 3600000)) * time.Millisecond,
+			FirewallCmd: getEnv("SIP_FIREWALL_CMD", ""),
+			TrustedIPs:  getEnvList("SIP_TRUSTED_IPS"),
+		},
+		Routing: RoutingConfig{
+			EmergencyNumbers: emergency,
+			SipPeers:         getEnv("SIP_PEERS", ""),
+			TrunkSources:     append(getEnvList("TRUNK_HOST"), getEnvList("TRUNK_INBOUND_IPS")...),
+			RuleCacheTTL:     getEnvDuration("ENGINE_RULE_CACHE_TTL", 15*time.Second),
+		},
 		IVR: IVRConfig{
-			Enabled:             getEnvBool("ENGINE_IVR", false),
 			TTSEngine:           getEnv("TTS_ENGINE", "tts_commandline"),
 			TTSVoice:            getEnv("TTS_VOICE", "en_US-amy-medium"),
 			TTSCacheEnabled:     internalKey != "" && getEnvBool("TTS_CACHE_ENABLED", true),
@@ -116,19 +150,6 @@ func LoadEngine() EngineConfig {
 			AIStreamEnabled:     getEnvBool("MEDIA_STREAM_ENABLED", false),
 			AIStreamAddress:     net.JoinHostPort(listenHost, getEnv("MEDIA_STREAM_WS_PORT", "3004")),
 			AIStreamToken:       getEnv("MEDIA_STREAM_AUTH_TOKEN", ""),
-		},
-		Registrar: RegistrarConfig{
-			Enabled:     getEnvBool("ENGINE_REGISTRAR", false),
-			RequireAuth: !strings.EqualFold(getEnv("ENGINE_SIP_AUTH", "required"), "off"),
-			Realm:       getEnv("SIP_DOMAIN", getEnv("DOMAIN", "localhost")),
-			SecretKey:   getEnv("SIP_SECRET_KEY", ""),
-			RateLimit:   getEnvInt("SIP_RATE_LIMIT", 30),
-			RateWindow:  time.Duration(getEnvInt("SIP_RATE_WINDOW_MS", 60000)) * time.Millisecond,
-			BanAfter:    getEnvInt("SIP_BAN_THRESHOLD", 10),
-			BanWindow:   time.Duration(getEnvInt("SIP_BAN_WINDOW_MS", 600000)) * time.Millisecond,
-			BanDuration: time.Duration(getEnvInt("SIP_BAN_DURATION_MS", 3600000)) * time.Millisecond,
-			FirewallCmd: getEnv("SIP_FIREWALL_CMD", ""),
-			TrustedIPs:  getEnvList("SIP_TRUSTED_IPS"),
 		},
 	}
 }

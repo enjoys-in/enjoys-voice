@@ -26,6 +26,12 @@ type Flows struct {
 
 func NewFlows(db *gorm.DB, c cache.Cache) *Flows { return &Flows{db: db, cache: c} }
 
+// Has reports whether extension is the entry of an enabled IVR flow.
+func (f *Flows) Has(ctx context.Context, extension string) (bool, error) {
+	flow, err := f.Load(ctx, extension)
+	return flow != nil && flow.Enabled, err
+}
+
 func (f *Flows) Load(ctx context.Context, extension string) (*ivr.Flow, error) {
 	key := cache.IvrKey(extension)
 	if v, err := f.cache.Get(ctx, key); err == nil {

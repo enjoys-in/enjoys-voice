@@ -61,6 +61,11 @@ func (r *Registrations) Get(ctx context.Context, ext string) (*Registration, err
 	return &reg, nil
 }
 
+// Active reports whether ext has a live registration.
+func (r *Registrations) Active(ctx context.Context, ext string) (bool, error) {
+	return r.cache.Exists(ctx, registrationPrefix+ext)
+}
+
 // SipPasswords reads the per-user SIP passwords the API issues.
 type SipPasswords struct {
 	db  *gorm.DB
@@ -90,4 +95,11 @@ func (u *UserDirectory) Exists(ctx context.Context, ext string) (bool, error) {
 	var n int64
 	err := u.db.WithContext(ctx).Raw(`SELECT COUNT(*) FROM users WHERE extension = ?`, ext).Scan(&n).Error
 	return n > 0, err
+}
+
+// Name is the display name of the user on ext, "" when there is none.
+func (u *UserDirectory) Name(ctx context.Context, ext string) (string, error) {
+	var name string
+	err := u.db.WithContext(ctx).Raw(`SELECT name FROM users WHERE extension = ? LIMIT 1`, ext).Scan(&name).Error
+	return name, err
 }

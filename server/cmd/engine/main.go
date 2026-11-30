@@ -51,15 +51,17 @@ func main() {
 	}
 
 	e := engine.New(ecfg, engine.Deps{DB: db, Cache: valkey, Log: log})
-	if ecfg.IVR.Enabled {
-		e.Route("INVITE", newIVR(ecfg, db, valkey, log, e.Media).HandleInvite)
-	}
-	if ecfg.Registrar.Enabled {
-		reg, err := newRegistrar(ecfg, cfg.JWTSecret, db, valkey, log)
+	if ecfg.Registrar || ecfg.Invite {
+		sec, err := newSIPSecurity(ecfg.SIP, cfg.JWTSecret, db, log)
 		if err != nil {
-			fatal(log, "registrar", err)
+			fatal(log, "sip security", err)
 		}
-		e.Route("REGISTER", reg.Handle)
+		if ecfg.Registrar {
+			e.Route("REGISTER", newRegistrar(sec, db, valkey, log).Handle)
+		}
+		if ecfg.Invite {
+			e.Route("INVITE", newCallRouter(ecfg, sec, db, valkey, log, e.Media).HandleInvite)
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -11,8 +11,6 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/prompt"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
-	"github.com/enjoys-in/enjoys-voice/api/internal/models"
-	"github.com/enjoys-in/enjoys-voice/api/internal/uid"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
 )
@@ -39,17 +37,12 @@ type Config struct {
 	AIStream  StreamConfig
 }
 
-type Users interface {
-	GetByExtension(ctx context.Context, ext string) (*models.User, error)
-}
-
 type Service struct {
 	cfg        Config
 	media      func() *mrf.MediaServer
 	flows      *store.Flows
 	calls      *store.Calls
 	voicemails *store.Voicemails
-	users      Users
 	prompts    *prompt.Cache
 	runner     *ivr.Runner
 	services   ivr.Services
@@ -61,7 +54,6 @@ type Deps struct {
 	Flows      *store.Flows
 	Calls      *store.Calls
 	Voicemails *store.Voicemails
-	Users      Users
 	Prompts    *prompt.Cache
 	Services   ivr.Services
 	Log        *slog.Logger
@@ -76,7 +68,6 @@ func New(cfg Config, d Deps) *Service {
 		flows:      d.Flows,
 		calls:      d.Calls,
 		voicemails: d.Voicemails,
-		users:      d.Users,
 		prompts:    d.Prompts,
 		runner:     ivr.NewRunner(),
 		services:   d.Services,
@@ -84,32 +75,24 @@ func New(cfg Config, d Deps) *Service {
 	}
 }
 
-func (s *Service) HandleInvite(ctx context.Context, req *drachtio.Request, res *drachtio.Response) {
-	call := ivr.Call{ID: uid.New(), Caller: req.CallingNumber(), Dialed: req.CalledNumber()}
-	if call.Caller == "" {
-		call.Caller = "unknown"
-	}
-	log := s.log.With("call_id", call.ID, "from", call.Caller, "to", call.Dialed)
+// Answer runs the IVR flow whose entry is extension for a call already
+// logged as ringing.
+func (s *Service) Answer(ctx context.Context, call ivr.Call, extension string, req *drachtio.Request, res *drachtio.Response) {
+	log := s.log.With("call_id", call.ID, "from", call.Caller, "to", call.Dialed, "flow_ext", extension)
 
-	flow, err := s.flows.Load(ctx, call.Dialed)
+	flow, err := s.flows.Load(ctx, extension)
 	if err != nil || flow == nil || !flow.Enabled || len(flow.Nodes) == 0 {
-		log.Info("no ivr flow for dialled number", "err", err)
+		log.Info("no ivr flow for extension", "err", err)
 		_ = res.Send(404, "", nil)
+		s.finish(call.ID, "missed")
 		return
 	}
 	ms := s.media()
 	if ms == nil || !ms.Connected() {
 		log.Warn("media server unavailable")
 		_ = res.Send(503, "", nil)
+		s.finish(call.ID, "failed")
 		return
-	}
-
-	start := store.CallStart{ID: call.ID, From: call.Caller, To: call.Dialed, FromName: call.Caller, Direction: "inbound", StartedAt: time.Now()}
-	if u, err := s.users.GetByExtension(ctx, call.Caller); err == nil && u != nil {
-		start.FromName, start.FromExt = u.Name, u.Extension
-	}
-	if err := s.calls.Start(ctx, start, "ringing"); err != nil {
-		log.Warn("call log failed", "err", err)
 	}
 
 	ep, dlg, err := ms.ConnectCaller(ctx, req, mrf.ConnectOptions{})

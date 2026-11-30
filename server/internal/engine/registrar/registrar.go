@@ -8,8 +8,8 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
-	"time"
 
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/sipauth"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
 )
@@ -18,21 +18,10 @@ const (
 	minExpires     = 60
 	maxExpires     = 3600
 	defaultExpires = 3600
-	nonceTTL       = 5 * time.Minute
 )
-
-type Config struct {
-	Realm       string
-	RequireAuth bool
-	NonceKey    []byte
-}
 
 type Users interface {
 	Exists(ctx context.Context, ext string) (bool, error)
-}
-
-type Passwords interface {
-	Password(ctx context.Context, ext string) (string, error)
 }
 
 type Bindings interface {
@@ -41,25 +30,16 @@ type Bindings interface {
 }
 
 type Registrar struct {
-	cfg       Config
-	users     Users
-	passwords Passwords
-	bindings  Bindings
-	guard     *Guard
-	auth      *digestAuth
-	log       *slog.Logger
+	users    Users
+	bindings Bindings
+	auth     *sipauth.Auth
+	guard    *sipauth.Guard
+	log      *slog.Logger
 }
 
-func New(cfg Config, users Users, passwords Passwords, bindings Bindings, guard *Guard, log *slog.Logger) *Registrar {
-	return &Registrar{
-		cfg:       cfg,
-		users:     users,
-		passwords: passwords,
-		bindings:  bindings,
-		guard:     guard,
-		auth:      newDigestAuth(cfg.Realm, cfg.NonceKey, nonceTTL),
-		log:       log.With("component", "registrar"),
-	}
+// New creates a registrar. A nil auth accepts REGISTER without credentials.
+func New(users Users, bindings Bindings, auth *sipauth.Auth, guard *sipauth.Guard, log *slog.Logger) *Registrar {
+	return &Registrar{users: users, bindings: bindings, auth: auth, guard: guard, log: log.With("component", "registrar")}
 }
 
 // request is the part of a REGISTER the registrar decides on.
@@ -106,19 +86,14 @@ func (r *Registrar) process(ctx context.Context, in request) reply {
 		return reply{Status: 400}
 	}
 
-	if r.cfg.RequireAuth {
-		err := r.auth.verify(in.Authorization, "REGISTER", in.User, func(u string) (string, error) {
-			return r.passwords.Password(ctx, u)
-		})
-		switch {
-		case errors.Is(err, errNoCredentials):
-			return r.challenge(false)
-		case errors.Is(err, errStaleNonce):
-			return r.challenge(true)
-		case err != nil:
-			r.guard.Offense(in.IP, "register_auth")
-			r.log.Warn("register rejected: bad credentials", "user", in.User, "ip", in.IP)
-			return reply{Status: 403}
+	if r.auth != nil {
+		if err := r.auth.Verify(ctx, "REGISTER", in.User, in.Authorization); err != nil {
+			if errors.Is(err, sipauth.ErrBadCredentials) {
+				r.guard.Offense(in.IP, "register_auth")
+				r.log.Warn("register rejected: bad credentials", "user", in.User, "ip", in.IP)
+			}
+			status, headers := r.auth.Reject(err)
+			return reply{Status: status, Headers: headers}
 		}
 	}
 
@@ -161,10 +136,6 @@ func (r *Registrar) process(ctx context.Context, in request) reply {
 	r.guard.Success(in.IP)
 	r.log.Info("registered", "user", in.User, "ip", in.IP, "expires", expires)
 	return reply{Status: 200, Headers: drachtio.Headers{"Contact": in.Contact, "Expires": strconv.Itoa(expires)}}
-}
-
-func (r *Registrar) challenge(stale bool) reply {
-	return reply{Status: 401, Headers: drachtio.Headers{"WWW-Authenticate": r.auth.challenge(stale)}}
 }
 
 // aorUser is the user part of the To header: the address-of-record being
