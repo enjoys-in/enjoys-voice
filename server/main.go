@@ -10,6 +10,7 @@ import (
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/audio"
 	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
+	"github.com/enjoys-in/enjoys-voice/api/internal/cloudtrunk"
 	"github.com/enjoys-in/enjoys-voice/api/internal/config"
 	"github.com/enjoys-in/enjoys-voice/api/internal/database"
 	"github.com/enjoys-in/enjoys-voice/api/internal/handler"
@@ -159,6 +160,10 @@ func main() {
 	tokenMgr := token.NewManager(cfg.JWTSecret, cfg.JWTIssuer, cfg.AccessTTL, cfg.RefreshTTL)
 
 	// ─── Handlers ────────────────────────────────────────
+	cloudTrunks, err := cloudtrunk.FromConfig(cfg.CloudTrunks)
+	if err != nil {
+		log.Fatalf("Cloud trunks: %v", err)
+	}
 	handlers := &router.Handlers{
 		Auth:           handler.NewAuthHandler(authSvc, otpSvc, tokenMgr, cfg.Sip, cfg.Cookie),
 		User:           handler.NewUserHandler(userSvc),
@@ -188,6 +193,7 @@ func main() {
 		SMSRelay:       handler.NewSMSRelayHandler(smsRelay),
 		Push:           handler.NewPushHandler(service.NewPushTokenService(repository.NewPushTokenRepository(db))),
 		System:         handler.NewSystemHandler(service.NewSystemService(userRepo, valkey, cfg)),
+		CloudTrunk:     handler.NewCloudTrunkHandler(cloudTrunks),
 		Widget:         handler.NewWidgetHandler(service.NewWidgetService(apiKeyRepo, valkey, cfg), middleware.RateLimit(valkey, "widget", 120, time.Minute)),
 	}
 

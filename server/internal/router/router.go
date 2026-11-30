@@ -41,6 +41,7 @@ type Handlers struct {
 	Push           *handler.PushHandler
 	System         *handler.SystemHandler
 	Widget         *handler.WidgetHandler
+	CloudTrunk     *handler.CloudTrunkHandler
 }
 
 func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool, internalKey string) {
@@ -123,6 +124,14 @@ func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool
 			protected.GET("/directory", h.System.Directory)
 			protected.GET("/metrics", h.System.Metrics)
 			protected.GET("/system/health", admin, h.System.Health)
+
+			// Cloud PSTN providers' REST APIs (admin): status, and placing
+			// billable calls, texts and audio streams.
+			protected.GET("/cloud-trunks", admin, h.CloudTrunk.List)
+			protected.GET("/cloud-trunks/:provider", admin, h.CloudTrunk.Get)
+			protected.POST("/cloud-trunks/:provider/originate", admin, h.CloudTrunk.Originate)
+			protected.POST("/cloud-trunks/:provider/sms", admin, h.CloudTrunk.SMS)
+			protected.POST("/cloud-trunks/:provider/stream", admin, h.CloudTrunk.Stream)
 			protected.GET("/system/config", admin, h.System.Config)
 
 			protected.GET("/lookup/:phone", h.User.Lookup)

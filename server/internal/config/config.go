@@ -36,9 +36,11 @@ type Config struct {
 	Sip    SipConfig
 	Widget WidgetConfig
 	// Media answers cloud trunk (Twilio or Plivo) voice webhooks.
-	Media  MediaConfig
-	Cookie CookieConfig
-	Twilio TwilioConfig
+	Media MediaConfig
+	// CloudTrunks are the PSTN providers' REST APIs.
+	CloudTrunks CloudTrunksConfig
+	Cookie      CookieConfig
+	Twilio      TwilioConfig
 	// Billing holds the prepaid-wallet settings shared with the Node engine
 	// (which owns the call-path debit). Both read the same env so they agree on
 	// whether prepaid is on and which currency the workspace uses.
@@ -144,6 +146,61 @@ type MediaConfig struct {
 	PlivoAuthToken string
 }
 
+// CloudTrunkConfig is one PSTN provider: its credentials and where it
+// terminates calls the engine sends it. Each provider uses the credential
+// fields it needs.
+type CloudTrunkConfig struct {
+	Enabled      bool
+	AccountID    string
+	Key          string
+	Secret       string
+	AppID        string
+	PrivateKey   string
+	ConnectionID string
+	SIPHost      string
+	SIPPort      int
+	Transport    string
+	SIPUser      string
+	SIPPassword  string
+	CallerID     string
+}
+
+type CloudTrunksConfig struct {
+	Twilio CloudTrunkConfig
+	Telnyx CloudTrunkConfig
+	Plivo  CloudTrunkConfig
+	Vonage CloudTrunkConfig
+}
+
+// cloudTrunk reads a provider's <PREFIX>_ENABLED, _SIP_HOST, _SIP_PORT,
+// _SIP_TRANSPORT, _SIP_USERNAME, _SIP_PASSWORD and _CALLER_ID.
+func cloudTrunk(prefix, defaultHost string) CloudTrunkConfig {
+	return CloudTrunkConfig{
+		Enabled:     getEnv(prefix+"_ENABLED", "") == "true",
+		SIPHost:     getEnv(prefix+"_SIP_HOST", defaultHost),
+		SIPPort:     getEnvInt(prefix+"_SIP_PORT", 5060),
+		Transport:   getEnv(prefix+"_SIP_TRANSPORT", "udp"),
+		SIPUser:     getEnv(prefix+"_SIP_USERNAME", ""),
+		SIPPassword: getEnv(prefix+"_SIP_PASSWORD", ""),
+		CallerID:    getEnv(prefix+"_CALLER_ID", ""),
+	}
+}
+
+func loadCloudTrunks() CloudTrunksConfig {
+	c := CloudTrunksConfig{
+		Twilio: cloudTrunk("TWILIO", getEnv("TWILIO_SIP_DOMAIN", "")),
+		Telnyx: cloudTrunk("TELNYX", "sip.telnyx.com"),
+		Plivo:  cloudTrunk("PLIVO", "sip.plivo.com"),
+		Vonage: cloudTrunk("VONAGE", "sip.nexmo.com"),
+	}
+	c.Twilio.AccountID, c.Twilio.Secret = getEnv("TWILIO_ACCOUNT_SID", ""), getEnv("TWILIO_AUTH_TOKEN", "")
+	c.Telnyx.Key, c.Telnyx.ConnectionID = getEnv("TELNYX_API_KEY", ""), getEnv("TELNYX_CONNECTION_ID", "")
+	c.Plivo.AccountID, c.Plivo.Secret = getEnv("PLIVO_AUTH_ID", ""), getEnv("PLIVO_AUTH_TOKEN", "")
+	c.Vonage.AppID, c.Vonage.PrivateKey = getEnv("VONAGE_APPLICATION_ID", ""), getEnv("VONAGE_PRIVATE_KEY", "")
+	c.Vonage.Key, c.Vonage.Secret = getEnv("VONAGE_API_KEY", ""), getEnv("VONAGE_API_SECRET", "")
+	return c
+}
+
 // WidgetConfig drives the public click-to-call widget endpoints.
 type WidgetConfig struct {
 	Enabled bool
@@ -229,6 +286,7 @@ func Load() *Config {
 			PlivoAuthID:    getEnv("PLIVO_AUTH_ID", ""),
 			PlivoAuthToken: getEnv("PLIVO_AUTH_TOKEN", ""),
 		},
+		CloudTrunks: loadCloudTrunks(),
 		Widget: WidgetConfig{
 			Enabled:    getEnv("WIDGET_ENABLED", "true") != "false",
 			IceServers: getEnv("PUBLIC_ICE_SERVERS", ""),
