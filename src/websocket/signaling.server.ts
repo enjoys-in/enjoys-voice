@@ -694,7 +694,10 @@ export class SignalingServer {
       return;
     }
     this.queueSubscribers.add(client);
-    this.send(client.ws, { type: 'queue_event', event: 'snapshot', queues: this.queue.snapshotAll() });
+    this.queue.snapshotAll().then(
+      (queues) => this.send(client.ws, { type: 'queue_event', event: 'snapshot', queues }),
+      (err) => this.queueUnavailable(client, err),
+    );
   }
 
   /**
@@ -719,25 +722,34 @@ export class SignalingServer {
       case 'unpause': {
         const paused = msg.action === 'pause';
         const queueId = msg.queueId ? String(msg.queueId).trim() : '';
+        const queue = this.queue;
         const changed = queueId
-          ? (this.queue.setAgentPaused(queueId, ext, paused) ? [queueId] : [])
-          : this.queue.setAgentPausedAll(ext, paused);
-        this.send(client.ws, {
-          type: 'queue_event', event: 'agent_state',
-          extension: ext, paused, queues: changed,
-        });
+          ? queue.setAgentPaused(queueId, ext, paused).then((ok) => (ok ? [queueId] : []))
+          : queue.setAgentPausedAll(ext, paused);
+        changed.then(
+          (queues) => this.send(client.ws, {
+            type: 'queue_event', event: 'agent_state',
+            extension: ext, paused, queues,
+          }),
+          (err) => this.queueUnavailable(client, err),
+        );
         break;
       }
 
       case 'snapshot': {
         const queueId = msg.queueId ? String(msg.queueId).trim() : '';
         if (queueId) {
-          const snapshot = this.queue.snapshot(queueId);
-          this.send(client.ws, snapshot
-            ? { type: 'queue_event', event: 'queue', queueId, queue: snapshot }
-            : { type: 'queue_event', event: 'error', message: 'Unknown queue' });
+          this.queue.snapshot(queueId).then(
+            (snapshot) => this.send(client.ws, snapshot
+              ? { type: 'queue_event', event: 'queue', queueId, queue: snapshot }
+              : { type: 'queue_event', event: 'error', message: 'Unknown queue' }),
+            (err) => this.queueUnavailable(client, err),
+          );
         } else {
-          this.send(client.ws, { type: 'queue_event', event: 'snapshot', queues: this.queue.snapshotAll() });
+          this.queue.snapshotAll().then(
+            (queues) => this.send(client.ws, { type: 'queue_event', event: 'snapshot', queues }),
+            (err) => this.queueUnavailable(client, err),
+          );
         }
         break;
       }
@@ -753,14 +765,23 @@ export class SignalingServer {
    */
   broadcastQueueSnapshot(queueId: string): void {
     if (!this.queue || this.queueSubscribers.size === 0) return;
-    const snapshot = this.queue.snapshot(queueId);
-    if (!snapshot) return;
-    const payload = { type: 'queue_event', event: 'queue', queueId, queue: snapshot };
-    for (const client of this.queueSubscribers) {
-      if (client.authenticated && client.ws.readyState === WebSocket.OPEN) {
-        this.send(client.ws, payload);
-      }
-    }
+    this.queue.snapshot(queueId).then(
+      (snapshot) => {
+        if (!snapshot) return;
+        const payload = { type: 'queue_event', event: 'queue', queueId, queue: snapshot };
+        for (const client of this.queueSubscribers) {
+          if (client.authenticated && client.ws.readyState === WebSocket.OPEN) {
+            this.send(client.ws, payload);
+          }
+        }
+      },
+      (err) => console.warn(`⚠️  queue ${queueId}: snapshot failed (${err?.message})`),
+    );
+  }
+
+  private queueUnavailable(client: WsClient, err: any): void {
+    console.warn(`⚠️  queue state unavailable: ${err?.message}`);
+    this.send(client.ws, { type: 'queue_event', event: 'error', message: 'Queues unavailable' });
   }
 
   private send(ws: WebSocket, data: any): void {

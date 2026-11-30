@@ -20,9 +20,8 @@ export type {
 } from './conference.service';
 export { QueueService } from './queue.service';
 export type {
-  QueueAgent,
+  QueueInfo,
   QueueAgentState,
-  QueueCaller,
   QueueCallerState,
   QueueStrategy,
   QueueAgentSnapshot,

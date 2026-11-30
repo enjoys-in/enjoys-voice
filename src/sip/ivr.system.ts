@@ -615,7 +615,7 @@ export class IVRSystem implements ConferenceMedia {
       pollIntervalMs?: number;
       callerNumber: string;
       callerName: string;
-      nextAgent: () => { extension: string; contactUri: string; name: string } | null;
+      nextAgent: () => Promise<{ extension: string; contactUri: string; name: string } | null>;
       hooks?: {
         onWaiting?: () => void;
         onRingAgent?: (ext: string) => void;
@@ -677,7 +677,7 @@ export class IVRSystem implements ConferenceMedia {
       const deadline = Date.now() + opts.maxWaitMs;
 
       while (!abandoned && Date.now() < deadline) {
-        const agent = opts.nextAgent();
+        const agent = await opts.nextAgent();
         if (!agent) {
           // No agent free right now — keep holding and re-check shortly.
           await new Promise((r) => setTimeout(r, pollIntervalMs));
