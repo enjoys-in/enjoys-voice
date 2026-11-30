@@ -22,6 +22,7 @@ import {
   debitForCall,
   ConferenceService,
   ConferenceTransfers,
+  RedisFailureStore,
   QueueService,
   ApiKeyService,
 } from '@/services';
@@ -106,6 +107,7 @@ class Application {
     this.conference = new ConferenceService({
       pinMaxFailures: config.conference.pinMaxFailures,
       pinLockoutMs: config.conference.pinLockoutMs,
+      pinStore: new RedisFailureStore('conf:pin'),
     });
     // Shared call-queue / ACD registry. The SIP path drives caller/agent state
     // from the media leg; the signaling server reads snapshots and toggles

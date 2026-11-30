@@ -27,7 +27,7 @@ export const conferenceJoinNode = defineNode<ConferenceJoinNodeData>({
       return failed;
     }
 
-    if (rooms.callerBlocked()) {
+    if (await rooms.callerBlocked()) {
       await ctx.media.play(BLOCKED);
       return failed;
     }
@@ -39,7 +39,7 @@ export const conferenceJoinNode = defineNode<ConferenceJoinNodeData>({
       const pin = roomId ? await askDigits(ctx, ctx.prompt(node.data.pinPrompt) ?? PIN_PROMPT, 'conference PIN') : '';
       if (ctx.media.isHungUp()) return end('hangup');
 
-      const admission = roomId && pin ? rooms.admitGuest(roomId, pin) : 'invalid';
+      const admission = roomId && pin ? await rooms.admitGuest(roomId, pin) : 'invalid';
       if (admission === 'ok') {
         ctx.setVar('conference_room', roomId);
         await ctx.media.play('say:Joining the conference.');

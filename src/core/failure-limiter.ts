@@ -7,39 +7,70 @@ export interface FailureLimiterOptions {
   windowMs: number;
   /** How long a locked-out key stays blocked. */
   lockoutMs: number;
-  /** Bounds memory when keys are caller-controlled. */
-  maxKeys?: number;
+}
+
+/** Where failure counts and lockouts live (memory, or Redis to share them across servers). */
+export interface FailureStore {
+  /** Count one more failure, remembered `windowMs` after the latest; resolves the new count. */
+  incr(key: string, windowMs: number): Promise<number>;
+  /** Block the key for `lockoutMs` and forget its failures. */
+  lock(key: string, lockoutMs: number): Promise<void>;
+  isLocked(key: string): Promise<boolean>;
+  /** Forget the key's failures. */
+  reset(key: string): Promise<void>;
+}
+
+/** In-process store; size-capped so caller-controlled keys can't grow it without bound. */
+export class MemoryFailureStore implements FailureStore {
+  private readonly failures: TtlCache<string, number>;
+  private readonly lockouts: TtlCache<string, true>;
+
+  constructor(maxKeys = 10_000) {
+    this.failures = new TtlCache({ maxEntries: maxKeys, ttlMs: 60_000 });
+    this.lockouts = new TtlCache({ maxEntries: maxKeys, ttlMs: 60_000 });
+  }
+
+  async incr(key: string, windowMs: number): Promise<number> {
+    const prior = this.failures.lookup(key);
+    const count = (prior.hit ? prior.value : 0) + 1;
+    this.failures.set(key, count, windowMs);
+    return count;
+  }
+
+  async lock(key: string, lockoutMs: number): Promise<void> {
+    this.failures.delete(key);
+    this.lockouts.set(key, true, lockoutMs);
+  }
+
+  async isLocked(key: string): Promise<boolean> {
+    return this.lockouts.lookup(key).hit;
+  }
+
+  async reset(key: string): Promise<void> {
+    this.failures.delete(key);
+  }
 }
 
 /** Counts failures per key; a key that reaches the limit is locked out for a while. */
 export class FailureLimiter {
-  private readonly failures: TtlCache<string, number>;
-  private readonly lockouts: TtlCache<string, true>;
+  constructor(
+    private readonly opts: FailureLimiterOptions,
+    private readonly store: FailureStore = new MemoryFailureStore(),
+  ) {}
 
-  constructor(private readonly opts: FailureLimiterOptions) {
-    const maxEntries = opts.maxKeys ?? 10_000;
-    this.failures = new TtlCache({ maxEntries, ttlMs: opts.windowMs });
-    this.lockouts = new TtlCache({ maxEntries, ttlMs: opts.lockoutMs });
+  isLocked(key: string): Promise<boolean> {
+    return this.store.isLocked(key);
   }
 
-  isLocked(key: string): boolean {
-    return this.lockouts.lookup(key).hit;
-  }
-
-  /** Record a failure; true when it locks the key out. */
-  fail(key: string): boolean {
-    const prior = this.failures.lookup(key);
-    const count = (prior.hit ? prior.value : 0) + 1;
-    if (count < this.opts.maxFailures) {
-      this.failures.set(key, count);
-      return false;
-    }
-    this.failures.delete(key);
-    this.lockouts.set(key, true);
+  /** Record a failure; resolves true when it locks the key out. */
+  async fail(key: string): Promise<boolean> {
+    const count = await this.store.incr(key, this.opts.windowMs);
+    if (count < this.opts.maxFailures) return false;
+    await this.store.lock(key, this.opts.lockoutMs);
     return true;
   }
 
-  succeed(key: string): void {
-    this.failures.delete(key);
+  succeed(key: string): Promise<void> {
+    return this.store.reset(key);
   }
 }

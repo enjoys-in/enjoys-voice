@@ -47,9 +47,9 @@ export type GuestAdmission = 'ok' | 'invalid' | 'locked' | 'full' | 'blocked';
 /** Our conference rooms, as seen by the current phone caller. */
 export interface ConferenceRooms {
   /** Check a room number + PIN; an unknown room and a wrong PIN both read as `invalid`. */
-  admitGuest(roomId: string, pin: string): GuestAdmission;
+  admitGuest(roomId: string, pin: string): Promise<GuestAdmission>;
   /** True while this caller is locked out after too many wrong entries. */
-  callerBlocked(): boolean;
+  callerBlocked(): Promise<boolean>;
 }
 
 export type BusinessHoursStatus = 'open' | 'closed' | 'holiday';
