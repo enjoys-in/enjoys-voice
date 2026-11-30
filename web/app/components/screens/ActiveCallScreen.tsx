@@ -254,9 +254,12 @@ export function ActiveCallScreen({
                   )}
                 </div>
               ))}
-              {(room?.locked || conferenceError) && (
+              {room && (
                 <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-                  {room?.locked && (
+                  <span className="select-all font-mono text-muted-foreground" title="Phone callers dial in with these">
+                    Room {room.roomId} · PIN {room.pin}
+                  </span>
+                  {room.locked && (
                     <span className="flex items-center gap-1 text-muted-foreground"><Lock className="h-3 w-3" /> Locked</span>
                   )}
                   {conferenceError && <span className="text-destructive">{conferenceError}</span>}

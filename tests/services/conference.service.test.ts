@@ -85,6 +85,29 @@ describe('ConferenceService.control', () => {
   });
 });
 
+describe('ConferenceService.admit', () => {
+  test('rooms get a 6-digit id and a 6-digit PIN', () => {
+    const { svc, roomId } = setup();
+    expect(roomId).toMatch(/^\d{6}$/);
+    expect(svc.getRoom(roomId)!.pin).toMatch(/^\d{6}$/);
+  });
+
+  test('only the host and invited members get in', () => {
+    const { svc, roomId } = setup();
+    expect(svc.admit(roomId, '1003', -1)).toBe('ok');
+    expect(svc.admit(roomId, '9999', -1)).toBe('not_invited');
+    expect(svc.admit('000000', '1001', -1)).toBe('not_found');
+  });
+
+  test('a locked or full room refuses newcomers but lets members reconnect', async () => {
+    const { svc, roomId } = setup();
+    expect(svc.admit(roomId, '1003', 2)).toBe('full');
+    await svc.control(roomId, '1001', { action: 'lock', locked: true });
+    expect(svc.admit(roomId, '1003', -1)).toBe('locked');
+    expect(svc.admit(roomId, '1002', -1)).toBe('ok');
+  });
+});
+
 describe('parseConferenceControl', () => {
   test('accepts well-formed controls and rejects the rest', () => {
     expect(parseConferenceControl({ action: 'mute', target: '1002', muted: true })).toEqual({ action: 'mute', target: '1002', muted: true });

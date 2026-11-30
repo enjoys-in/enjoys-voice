@@ -37,7 +37,13 @@ export interface ConferenceRoom {
   locked: boolean;
   /** FreeSWITCH path of the active room recording, if any. */
   recordingFile?: string;
+  /** Numeric PIN phone callers enter with the room id. */
+  pin: string;
 }
+
+export const PIN_LENGTH = 6;
+
+export type AdmitResult = 'ok' | 'not_found' | 'not_invited' | 'locked' | 'full';
 
 /** Serializable participant shape pushed to clients over WebSocket. */
 export interface ConferenceRosterEntry {
@@ -56,6 +62,8 @@ export interface ConferenceSnapshot {
   hostExtension: string;
   locked: boolean;
   recording: boolean;
+  /** Only ever sent to the room's own members. */
+  pin: string;
   participants: ConferenceRosterEntry[];
 }
 
@@ -96,7 +104,7 @@ export const conferenceRoomName = (roomId: string) => `conf-${roomId}`;
  * A room is just bookkeeping around a FreeSWITCH `mod_conference` room named
  * `conf-<id>`: the media mixing happens in FreeSWITCH, this tracks who is
  * invited / joined so the UI can render a live roster and the SIP path can
- * decide auto-create vs join. It is shared (single instance) between the SIP
+ * decide who may join. It is shared (single instance) between the SIP
  * server (writes join/leave from the media path) and the signaling server
  * (reads the roster, sends invites, broadcasts updates).
  *
@@ -113,11 +121,11 @@ export class ConferenceService extends EventEmitter {
     this.media = media;
   }
 
-  /** Generate a short, URL/SIP-safe room id (lowercase base36). */
+  /** A 6-digit room id, dialable from a phone keypad. */
   private generateId(): string {
     let id = '';
     do {
-      id = crypto.randomBytes(5).toString('hex').slice(0, 6).toLowerCase();
+      id = String(crypto.randomInt(100_000, 1_000_000));
     } while (this.rooms.has(id));
     return id;
   }
@@ -131,6 +139,7 @@ export class ConferenceService extends EventEmitter {
       createdAt: Date.now(),
       participants: new Map(),
       locked: false,
+      pin: String(crypto.randomInt(0, 1_000_000)).padStart(PIN_LENGTH, '0'),
     };
     room.participants.set(hostExt, {
       extension: hostExt, name: hostName || hostExt, state: 'invited', muted: false, deaf: false, isHost: true,
@@ -140,29 +149,29 @@ export class ConferenceService extends EventEmitter {
     return room;
   }
 
-  /**
-   * Ensure a room with a SPECIFIC id exists (used when a participant dials into
-   * a room id that the host created, or an ad-hoc room dialed directly). The
-   * caller becomes the host if the room is brand new.
-   */
-  ensureRoom(roomId: string, callerExt: string, callerName: string, name?: string): ConferenceRoom {
-    const existing = this.rooms.get(roomId);
-    if (existing) return existing;
-    const room: ConferenceRoom = {
-      id: roomId,
-      name: (name || '').trim() || 'Conference',
-      hostExtension: callerExt,
-      createdAt: Date.now(),
-      participants: new Map(),
-      locked: false,
-    };
-    this.rooms.set(roomId, room);
-    this.emit('updated', roomId);
-    return room;
-  }
-
   getRoom(roomId: string): ConferenceRoom | undefined {
     return this.rooms.get(roomId);
+  }
+
+  /**
+   * Whether `ext` may enter a room now: only the host and invited members, and
+   * not once the room is locked or full (members already in may reconnect).
+   */
+  admit(roomId: string, ext: string, maxMembers: number): AdmitResult {
+    const room = this.rooms.get(roomId);
+    if (!room) return 'not_found';
+    const member = room.participants.get(ext);
+    if (!member) return 'not_invited';
+    if (member.state === 'joined') return 'ok';
+    if (room.locked) return 'locked';
+    if (maxMembers >= 0 && this.joinedCount(room) >= maxMembers) return 'full';
+    return 'ok';
+  }
+
+  private joinedCount(room: ConferenceRoom): number {
+    let n = 0;
+    for (const p of room.participants.values()) if (p.state === 'joined') n++;
+    return n;
   }
 
   /** The room a given extension is currently invited to or joined in, if any. */
@@ -331,6 +340,7 @@ export class ConferenceService extends EventEmitter {
       hostExtension: room.hostExtension,
       locked: room.locked,
       recording: !!room.recordingFile,
+      pin: room.pin,
       participants: Array.from(room.participants.values()).map((p) => ({
         extension: p.extension,
         name: p.name,

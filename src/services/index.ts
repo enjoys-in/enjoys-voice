@@ -6,6 +6,7 @@ export type { MetricsSnapshot } from './metrics.service';
 export { DialPlanService, RouteType, findSipPeer } from './dialplan.service';
 export { ConferenceService, conferenceRoomName, parseConferenceControl } from './conference.service';
 export type {
+  AdmitResult,
   ConferenceControl,
   ConferenceMedia,
   ConferenceRoom,

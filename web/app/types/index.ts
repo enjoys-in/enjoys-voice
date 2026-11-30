@@ -70,6 +70,8 @@ export interface ConferenceRoom {
   hostExtension: string;
   locked: boolean;
   recording: boolean;
+  /** Phone callers join through the IVR with the room id + this PIN. */
+  pin: string;
   participants: ConferenceParticipant[];
 }
 

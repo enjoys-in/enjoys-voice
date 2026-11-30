@@ -573,7 +573,8 @@ export class SignalingServer {
 
       case 'roster': {
         const roomId = String(msg.roomId ?? '').trim();
-        const snapshot = roomId ? this.conference.snapshot(roomId) : undefined;
+        const isMember = !!this.conference.getRoom(roomId)?.participants.has(client.extension);
+        const snapshot = isMember ? this.conference.snapshot(roomId) : undefined;
         this.send(client.ws, snapshot
           ? { type: 'conference_event', event: 'roster', roomId, room: snapshot }
           : { type: 'conference_event', event: 'closed', roomId });

@@ -1,16 +1,23 @@
 import { config } from '@/core';
 import type { CallContext, RouteHandler, RouteServices } from './types';
-import type { DialResult } from '@/services';
+import type { AdmitResult, DialResult } from '@/services';
 import { RouteType, conferenceRoomName } from '@/services';
 import { SipStatus } from '@/core/types';
+
+const REFUSALS: Record<Exclude<AdmitResult, 'ok'>, [number, string]> = {
+  not_found: [SipStatus.NotFound, 'No Such Conference'],
+  not_invited: [SipStatus.Forbidden, 'Not Invited'],
+  locked: [SipStatus.Forbidden, 'Conference Locked'],
+  full: [SipStatus.BusyHere, 'Conference Full'],
+};
 
 /**
  * Joins a caller into a multi-party conference room.
  *
  * The browser dials `conf-<roomId>`, which the dial plan classifies as
- * `RouteType.Conference` with `route.target` = the room id. The room is normally
- * pre-created by the signaling server when the host starts the conference, but a
- * direct dial into an unknown id creates it ad-hoc (the first caller is host).
+ * `RouteType.Conference` with `route.target` = the room id. Rooms are created by
+ * the signaling server when the host starts a conference; only the host and
+ * invited members get in (phone callers use the IVR with the room id + PIN).
  *
  * Media mixing is done by FreeSWITCH `mod_conference`; this handler only anchors
  * the leg on the media server, joins it to the room, and keeps the shared roster
@@ -43,24 +50,18 @@ export class ConferenceHandler implements RouteHandler {
     const roomId = route.target;
     const callerName = ctx.req.get('X-Display-Name') || caller;
 
-    // Ensure the room exists; a direct dial into an unknown id creates it.
-    const room = services.conference.getRoom(roomId)
-      ?? services.conference.ensureRoom(roomId, caller, callerName);
-
-    if (room.locked && room.participants.get(caller)?.state !== 'joined') {
-      console.warn(`🔒 Conference locked: ${caller} → ${roomId}`);
-      ctx.res.send(SipStatus.Forbidden, 'Conference Locked');
-      return true;
-    }
-
-    // Enforce the per-room member cap (-1 = unlimited).
-    if (config.conference.maxMembers >= 0) {
-      const joined = Array.from(room.participants.values()).filter((p) => p.state === 'joined').length;
-      if (joined >= config.conference.maxMembers && !room.participants.get(caller)) {
-        console.warn(`🚫 Conference full: ${roomId} (${joined}/${config.conference.maxMembers})`);
-        ctx.res.send(SipStatus.BusyHere, 'Conference Full');
-        return true;
+    const admission = services.conference.admit(roomId, caller, config.conference.maxMembers);
+    if (admission !== 'ok') {
+      const [status, reason] = REFUSALS[admission];
+      console.warn(`🚫 Conference ${roomId}: ${caller} refused (${admission})`);
+      if (admission === 'not_invited') {
+        services.audit?.log('call_blocked', caller, {
+          reason: 'conference_not_invited', roomId, callId: ctx.callId,
+        }, ctx.req.source_address);
       }
+      services.db.updateCall(ctx.callId, { status: 'failed', direction: 'outbound' });
+      ctx.res.send(status, reason);
+      return true;
     }
 
     services.conference.markRinging(roomId, caller);
