@@ -253,7 +253,8 @@ func (s *Service) declined(ctx context.Context, call *dispatch.Call, req *dracht
 }
 
 // takesVoicemail is the engine's voicemail switch combined with the
-// callee's own setting (or the workspace default).
+// callee's own setting (or the workspace default). It decides voicemail when
+// the callee declines, is offline or is on Do Not Disturb.
 func (s *Service) takesVoicemail(ctx context.Context, ext string, log *slog.Logger) bool {
 	if !s.Media.VoicemailEnabled() {
 		return false
@@ -305,7 +306,7 @@ func (s *Service) unreachable(ctx context.Context, call *dispatch.Call, req *dra
 	missed := "missed"
 	if why == offline {
 		missed = "unreachable"
-		if s.Media.VoicemailEnabled() {
+		if s.takesVoicemail(ctx, target, log) {
 			log.Info("callee offline: voicemail")
 			s.notify(call, events.Unavailable, events.Data{"target": target, "reason": events.ReasonVoicemail})
 			s.end(call.ID, savedStatus(s.Media.Voicemail(ctx, ivrCall(call), target, req, res), missed))
@@ -319,7 +320,7 @@ func (s *Service) unreachable(ctx context.Context, call *dispatch.Call, req *dra
 
 func (s *Service) doNotDisturb(ctx context.Context, call *dispatch.Call, req *drachtio.Request, res *drachtio.Response, target string, log *slog.Logger) {
 	s.notify(call, events.Unavailable, events.Data{"target": target, "reason": events.ReasonDND})
-	if s.Media.VoicemailEnabled() {
+	if s.takesVoicemail(ctx, target, log) {
 		log.Info("callee on do not disturb: voicemail")
 		s.end(call.ID, savedStatus(s.Media.Voicemail(ctx, ivrCall(call), target, req, res), "missed"))
 		return

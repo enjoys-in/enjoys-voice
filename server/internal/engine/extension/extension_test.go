@@ -107,17 +107,20 @@ func TestScheduleGate(t *testing.T) {
 func TestOfflineCallee(t *testing.T) {
 	cases := []struct {
 		media     fakeMedia
+		userVM    bool
 		status    string
 		announced string
 		toMailbox bool
 	}{
-		{fakeMedia{vmEnabled: true, vmSaved: true}, "voicemail", "", true},
-		{fakeMedia{vmEnabled: true}, "unreachable", "", true},
-		{fakeMedia{}, "unreachable", ivr.SayPrefix + announcements[offline], false},
+		{fakeMedia{vmEnabled: true, vmSaved: true}, true, "voicemail", "", true},
+		{fakeMedia{vmEnabled: true}, true, "unreachable", "", true},
+		{fakeMedia{vmEnabled: true, vmSaved: true}, false, "unreachable", ivr.SayPrefix + announcements[offline], false},
+		{fakeMedia{}, true, "unreachable", ivr.SayPrefix + announcements[offline], false},
 	}
 	for i, tc := range cases {
 		m := tc.media
-		s, _, c := setup(ivr.Open, &m)
+		s, dir, c := setup(ivr.Open, &m)
+		dir.voicemail["1002"] = tc.userVM
 		s.Handle(context.Background(), call(), nil, nil)
 		if c["c1"] != tc.status || m.announced != tc.announced || (m.mailbox == "1002") != tc.toMailbox {
 			t.Errorf("case %d: status %q announced %q mailbox %q", i, c["c1"], m.announced, m.mailbox)
@@ -130,6 +133,7 @@ func TestDoNotDisturbGoesToVoicemail(t *testing.T) {
 	s, dir, c := setup(ivr.Open, m)
 	dir.regs["1002"] = &store.Registration{Contact: "<sip:1002@198.51.100.7>"}
 	dir.dnd["1002"] = true
+	dir.voicemail["1002"] = true
 	s.Handle(context.Background(), call(), nil, nil)
 	if m.mailbox != "1002" || c["c1"] != "voicemail" {
 		t.Fatalf("dnd: mailbox %q status %q", m.mailbox, c["c1"])
