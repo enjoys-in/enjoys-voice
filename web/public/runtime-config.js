@@ -5,6 +5,5 @@ window.__RUNTIME_CONFIG__ = {
   "GO_API_BASE": "http://localhost:3003",
   "SIGNAL_URL": "ws://localhost:3003/api/g/signal",
   "BRIDGE_URL": "",
-  "BRIDGE_TOKEN": "",
   "ICE_SERVERS": [{"urls":"stun:stun.l.google.com:19302"},{"urls":"turn:192.168.1.12:3478?transport=udp","username":"callnet","credential":"devsecret123"}]
 };
