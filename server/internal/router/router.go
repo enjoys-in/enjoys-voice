@@ -40,6 +40,7 @@ type Handlers struct {
 	SMSRelay       *handler.SMSRelayHandler
 	Push           *handler.PushHandler
 	System         *handler.SystemHandler
+	Widget         *handler.WidgetHandler
 }
 
 func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool, internalKey string) {
@@ -86,6 +87,13 @@ func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool
 		// Public branding/customization read so the login screen can theme itself
 		// before a session exists. Writes are admin-gated under the protected group.
 		api.GET("/system-settings", h.SystemSettings.Get)
+
+		// Click-to-call widget: publishable key (browser) or secret key (backend).
+		widget := api.Group("/widget", h.Widget.Limit)
+		widget.POST("/config", h.Widget.Config)
+		widget.POST("/session", h.Widget.Session)
+		widget.POST("/token", h.Widget.Token)
+		widget.POST("/callback", h.Widget.Callback)
 
 		// Protected routes
 		protected := api.Group("")

@@ -188,6 +188,7 @@ func main() {
 		SMSRelay:       handler.NewSMSRelayHandler(smsRelay),
 		Push:           handler.NewPushHandler(service.NewPushTokenService(repository.NewPushTokenRepository(db))),
 		System:         handler.NewSystemHandler(service.NewSystemService(userRepo, valkey, cfg)),
+		Widget:         handler.NewWidgetHandler(service.NewWidgetService(apiKeyRepo, valkey, cfg), middleware.RateLimit(valkey, "widget", 120, time.Minute)),
 	}
 
 	sipBox, err := sipsecret.New(sipsecret.Key(os.Getenv("SIP_SECRET_KEY"), cfg.JWTSecret))

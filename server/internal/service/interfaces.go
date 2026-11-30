@@ -196,6 +196,15 @@ type APIKeyService interface {
 	Delete(ctx context.Context, owner string, id uint) error
 }
 
+// WidgetService backs the public click-to-call widget API. Refusals are
+// *WidgetError carrying their HTTP status.
+type WidgetService interface {
+	Config(ctx context.Context, publicKey, origin, ip string) (*WidgetConfig, error)
+	Session(ctx context.Context, publicKey, origin, ip string) (*WidgetSession, error)
+	Token(ctx context.Context, publicKey, secret string) (*WidgetSession, error)
+	Callback(ctx context.Context, publicKey, secret, customerNumber string) (*WidgetCallback, error)
+}
+
 // SystemService answers what the apps used to ask the Node engine: who is
 // online, how the call engine is doing, and live call figures.
 type SystemService interface {

@@ -34,6 +34,7 @@ type Config struct {
 	// by FS), so it is configured separately from UploadDir (browser-fetched tunes).
 	IvrDir string
 	Sip    SipConfig
+	Widget WidgetConfig
 	Cookie CookieConfig
 	Twilio TwilioConfig
 	// Billing holds the prepaid-wallet settings shared with the Node engine
@@ -123,6 +124,17 @@ type SipConfig struct {
 	TrunkEnabled   bool
 }
 
+// WidgetConfig drives the public click-to-call widget endpoints.
+type WidgetConfig struct {
+	Enabled bool
+	// IceServers is PUBLIC_ICE_SERVERS: a JSON array of RTCIceServer entries.
+	IceServers string
+	// TurnSecret is coturn's static-auth-secret; when set, TURN entries get
+	// short-lived HMAC credentials instead of the static ones.
+	TurnSecret string
+	TurnTTL    time.Duration
+}
+
 // WsURL is the app WebSocket URL (signaling). Prefers the full-URL override.
 func (s SipConfig) WsURL() string {
 	if s.PublicWsURL != "" {
@@ -184,6 +196,12 @@ func Load() *Config {
 			PublicWsURL:    getEnv("PUBLIC_WS_URL", ""),
 			PublicSipWsURL: getEnv("PUBLIC_SIP_WS_URL", ""),
 			TrunkEnabled:   os.Getenv("TRUNK_HOST") != "",
+		},
+		Widget: WidgetConfig{
+			Enabled:    getEnv("WIDGET_ENABLED", "true") != "false",
+			IceServers: getEnv("PUBLIC_ICE_SERVERS", ""),
+			TurnSecret: getEnv("TURN_STATIC_AUTH_SECRET", ""),
+			TurnTTL:    time.Duration(getEnvInt("TURN_CRED_TTL", 3600)) * time.Second,
 		},
 		Twilio: TwilioConfig{
 			AccountSID: getEnv("TWILIO_ACCOUNT_SID", ""),

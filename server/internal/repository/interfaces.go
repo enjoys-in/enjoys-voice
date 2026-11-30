@@ -90,6 +90,8 @@ type TrunkRepository interface {
 type APIKeyRepository interface {
 	ListByOwner(ctx context.Context, owner string) ([]models.APIKey, error)
 	Get(ctx context.Context, id uint) (*models.APIKey, error)
+	// GetByPublicKey finds a key by its publishable pk_… identifier.
+	GetByPublicKey(ctx context.Context, publicKey string) (*models.APIKey, error)
 	Create(ctx context.Context, key *models.APIKey) error
 	Update(ctx context.Context, key *models.APIKey) error
 	Delete(ctx context.Context, id uint) error

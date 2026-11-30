@@ -63,7 +63,7 @@ export interface WidgetOptions {
   onError?: (error: Error) => void;
 }
 
-/** Display + connect config returned by POST /api/n/widget/config. */
+/** Display + connect config returned by POST /api/g/widget/config. */
 export interface WidgetConfig {
   destination: string;
   label?: string;
@@ -74,7 +74,7 @@ export interface WidgetConfig {
   iceServers: RTCIceServer[];
 }
 
-/** Capability session returned by POST /api/n/widget/session. */
+/** Capability session returned by POST /api/g/widget/session. */
 export interface WidgetSession {
   token: string;
   expiresIn: number;
@@ -86,7 +86,7 @@ export interface WidgetSession {
   iceServers: RTCIceServer[];
 }
 
-/** Result of a server-to-server PSTN↔PSTN callback (POST /api/n/widget/callback). */
+/** Result of a server-to-server PSTN↔PSTN callback (POST /api/g/widget/callback). */
 export interface CallbackResult {
   /** Tracking id for the originated bridge (the call rings asynchronously). */
   callId: string;

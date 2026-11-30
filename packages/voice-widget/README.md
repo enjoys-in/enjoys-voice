@@ -98,7 +98,7 @@ const { callId } = await requestCallback({
 Or with plain `curl`:
 
 ```bash
-curl -X POST https://voice.yourdomain.com/api/n/widget/callback \
+curl -X POST https://voice.yourdomain.com/api/g/widget/callback \
   -H "Authorization: Bearer sk_live_xxxxxxxx" \
   -H "Content-Type: application/json" \
   -d '{"publicKey":"pk_live_xxxxxxxx","customerNumber":"+15551234567"}'
