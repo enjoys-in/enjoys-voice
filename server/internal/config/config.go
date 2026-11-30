@@ -35,6 +35,8 @@ type Config struct {
 	IvrDir string
 	Sip    SipConfig
 	Widget WidgetConfig
+	// Media answers cloud trunk (Twilio or Plivo) voice webhooks.
+	Media  MediaConfig
 	Cookie CookieConfig
 	Twilio TwilioConfig
 	// Billing holds the prepaid-wallet settings shared with the Node engine
@@ -124,6 +126,24 @@ type SipConfig struct {
 	TrunkEnabled   bool
 }
 
+// MediaConfig drives the cloud trunk voice webhook and where it sends calls'
+// media streams.
+type MediaConfig struct {
+	Enabled bool
+	// Provider is twilio or plivo.
+	Provider string
+	// StreamURL is the engine media server's public WebSocket URL.
+	StreamURL   string
+	StreamToken string
+	// PublicURL is the public https base the provider calls.
+	PublicURL      string
+	AI             bool
+	Voicemail      bool
+	VoicemailMax   int
+	PlivoAuthID    string
+	PlivoAuthToken string
+}
+
 // WidgetConfig drives the public click-to-call widget endpoints.
 type WidgetConfig struct {
 	Enabled bool
@@ -196,6 +216,18 @@ func Load() *Config {
 			PublicWsURL:    getEnv("PUBLIC_WS_URL", ""),
 			PublicSipWsURL: getEnv("PUBLIC_SIP_WS_URL", ""),
 			TrunkEnabled:   os.Getenv("TRUNK_HOST") != "",
+		},
+		Media: MediaConfig{
+			Enabled:        getEnvBool("MEDIA_STREAM_ENABLED", false),
+			Provider:       mediaProvider(),
+			StreamURL:      getEnv("MEDIA_STREAM_PUBLIC_URL", "ws://localhost:"+getEnv("MEDIA_STREAM_WS_PORT", "3004")),
+			StreamToken:    getEnv("MEDIA_STREAM_AUTH_TOKEN", ""),
+			PublicURL:      strings.TrimRight(getEnv("MEDIA_STREAM_PUBLIC_HTTP_URL", ""), "/"),
+			AI:             getEnvBool("MEDIA_STREAM_AI_ENABLED", false),
+			Voicemail:      getEnv("VOICEMAIL_ENABLED", "true") != "false",
+			VoicemailMax:   getEnvInt("MAX_VOICEMAIL_SEC", 180),
+			PlivoAuthID:    getEnv("PLIVO_AUTH_ID", ""),
+			PlivoAuthToken: getEnv("PLIVO_AUTH_TOKEN", ""),
 		},
 		Widget: WidgetConfig{
 			Enabled:    getEnv("WIDGET_ENABLED", "true") != "false",
@@ -277,4 +309,13 @@ func getEnvList(key string) []string {
 		}
 	}
 	return out
+}
+
+// mediaProvider is MEDIA_STREAM_PROVIDER (or SIP_TRUNK_PROVIDER): plivo, else
+// twilio.
+func mediaProvider() string {
+	if strings.EqualFold(getEnv("MEDIA_STREAM_PROVIDER", getEnv("SIP_TRUNK_PROVIDER", "twilio")), "plivo") {
+		return "plivo"
+	}
+	return "twilio"
 }

@@ -159,9 +159,15 @@ func withCountryCode(number, code string) string {
 // for that number, or for their account mobile when they set no number.
 // Numbers match on their last ten digits, as in Node.
 func (s *Subscribers) InboundTarget(ctx context.Context, number string) (string, error) {
+	_, target, err := s.InboundRoute(ctx, number)
+	return target, err
+}
+
+// InboundRoute is InboundTarget with the number's owner as well.
+func (s *Subscribers) InboundRoute(ctx context.Context, number string) (owner, target string, err error) {
 	key := lastDigits(number, 10)
 	if key == "" {
-		return "", nil
+		return "", "", nil
 	}
 	var rows []struct {
 		Extension string
@@ -169,7 +175,7 @@ func (s *Subscribers) InboundTarget(ctx context.Context, number string) (string,
 		Target    string
 	}
 	like := "%" + key[len(key)-4:]
-	err := s.db.WithContext(ctx).Raw(`
+	err = s.db.WithContext(ctx).Raw(`
 		SELECT u.extension,
 		       COALESCE(NULLIF(s.pstn_forward_number, ''), u.mobile, '') AS mobile,
 		       COALESCE(s.pstn_forward_target, '') AS target
@@ -177,17 +183,17 @@ func (s *Subscribers) InboundTarget(ctx context.Context, number string) (string,
 		 WHERE s.pstn_forward_enabled = TRUE
 		   AND COALESCE(NULLIF(s.pstn_forward_number, ''), u.mobile, '') LIKE ?`, like).Scan(&rows).Error
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	for _, r := range rows {
 		if lastDigits(r.Mobile, 10) == key {
 			if r.Target != "" {
-				return r.Target, nil
+				return r.Extension, r.Target, nil
 			}
-			return r.Extension, nil
+			return r.Extension, r.Extension, nil
 		}
 	}
-	return "", nil
+	return "", "", nil
 }
 
 func lastDigits(s string, n int) string {

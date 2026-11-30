@@ -37,3 +37,10 @@ func (a *Agents) Get(ctx context.Context, id uint) (*AgentProfile, error) {
 	}
 	return &p, nil
 }
+
+// DefaultFor returns the id of the owner's first enabled agent, or 0.
+func (a *Agents) DefaultFor(ctx context.Context, owner string) (uint, error) {
+	var id uint
+	err := a.db.WithContext(ctx).Raw(`SELECT id FROM ai_agents WHERE owner_extension = ? AND enabled ORDER BY id LIMIT 1`, owner).Scan(&id).Error
+	return id, err
+}
