@@ -13,6 +13,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/mediastream"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/stt"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/tts"
 	"github.com/enjoys-in/enjoys-voice/api/internal/token"
 )
 
@@ -34,7 +35,17 @@ func newMediaPipeline(cfg config.EngineConfig, db *gorm.DB, rdb *redis.Client, t
 	lines := &mediastream.Lines{Store: store.NewTranscripts(db), RDB: rdb, Log: log}
 	taps := &mediastream.Taps{}
 	bridge := &mediastream.Bridge{Identify: loggedIn(tokens), AllowedOrigins: ms.AllowedOrigins, Log: log.With("component", "bridge")}
-	handlers := map[string]mediastream.Handler{"log": &mediastream.Log{Log: log}, "ai": taps, "bridge": bridge}
+	agents := &agent.Runner{
+		Profiles: store.NewAgents(db),
+		STT:      sttCfg,
+		Keys:     llm.Keys{OpenAI: ms.OpenAIKey, Gemini: ms.GeminiKey},
+		TTS: tts.Config{DeepgramKey: ms.DeepgramKey, SarvamKey: ms.SarvamKey, SpeechmaticsKey: ms.SpeechmaticsKey,
+			SpeechmaticsURL: ms.SpeechmaticsTTSURL, SpeechmaticsRate: ms.SpeechmaticsTTSRate},
+		Lines: lines,
+		Taps:  taps,
+		Log:   log.With("component", "agent"),
+	}
+	handlers := map[string]mediastream.Handler{"log": &mediastream.Log{Log: log}, "ai": agents, "bridge": bridge}
 
 	if recognizer, err := stt.New(ms.LiveSTT, sttCfg); err != nil {
 		log.Warn("live transcription off", "err", err)
@@ -45,14 +56,7 @@ func newMediaPipeline(cfg config.EngineConfig, db *gorm.DB, rdb *redis.Client, t
 	return &mediaPipeline{
 		server: &mediastream.Server{Token: cfg.IVR.AIStreamToken, Handlers: handlers, Fallback: "log", Provider: ms.Provider, Log: log},
 		bridge: bridge,
-		agents: &agent.Runner{
-			Profiles: store.NewAgents(db),
-			STT:      sttCfg,
-			Keys:     llm.Keys{OpenAI: ms.OpenAIKey, Gemini: ms.GeminiKey},
-			Lines:    lines,
-			Taps:     taps,
-			Log:      log.With("component", "agent"),
-		},
+		agents: agents,
 	}
 }
 

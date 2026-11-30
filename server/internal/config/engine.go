@@ -75,6 +75,10 @@ type MediaStreamConfig struct {
 	// OpenAIKey and GeminiKey answer for AI voice agents.
 	OpenAIKey string
 	GeminiKey string
+	// The agent voices for cloud trunk streams; Deepgram reuses DeepgramKey.
+	SarvamKey           string
+	SpeechmaticsTTSURL  string
+	SpeechmaticsTTSRate int
 }
 
 // TranscriptionConfig points at an OpenAI-compatible faster-whisper server.
@@ -269,19 +273,22 @@ func LoadEngine() EngineConfig {
 			Timeout:  time.Duration(getEnvInt("WHISPER_TIMEOUT_MS", 600000)) * time.Millisecond,
 		},
 		MediaStream: MediaStreamConfig{
-			ListenAddr:      ":" + getEnv("MEDIA_STREAM_WS_PORT", "3004"),
-			BridgeAddr:      ":" + getEnv("MEDIA_STREAM_BRIDGE_PORT", "3005"),
-			Provider:        streamProvider(),
-			AllowedOrigins:  getEnvList("ALLOWED_ORIGINS"),
-			LiveSTT:         getEnv("LIVE_STT_PROVIDER", "vosk"),
-			LiveLanguage:    getEnv("LIVE_STT_LANGUAGE", getEnv("MEDIA_STREAM_AI_LANGUAGE", "en")),
-			VoskURL:         getEnv("VOSK_URL", "ws://localhost:2700"),
-			DeepgramKey:     getEnv("DEEPGRAM_API_KEY", ""),
-			DeepgramModel:   getEnv("DEEPGRAM_MODEL", ""),
-			SpeechmaticsKey: getEnv("SPEECHMATICS_API_KEY", ""),
-			SpeechmaticsURL: getEnv("SPEECHMATICS_RT_URL", ""),
-			OpenAIKey:       getEnv("OPENAI_API_KEY", ""),
-			GeminiKey:       getEnv("GEMINI_API_KEY", ""),
+			ListenAddr:          ":" + getEnv("MEDIA_STREAM_WS_PORT", "3004"),
+			BridgeAddr:          ":" + getEnv("MEDIA_STREAM_BRIDGE_PORT", "3005"),
+			Provider:            streamProvider(),
+			AllowedOrigins:      getEnvList("ALLOWED_ORIGINS"),
+			LiveSTT:             getEnv("LIVE_STT_PROVIDER", "vosk"),
+			LiveLanguage:        getEnv("LIVE_STT_LANGUAGE", getEnv("MEDIA_STREAM_AI_LANGUAGE", "en")),
+			VoskURL:             getEnv("VOSK_URL", "ws://localhost:2700"),
+			DeepgramKey:         getEnv("DEEPGRAM_API_KEY", ""),
+			DeepgramModel:       getEnv("DEEPGRAM_MODEL", ""),
+			SpeechmaticsKey:     getEnv("SPEECHMATICS_API_KEY", ""),
+			SpeechmaticsURL:     getEnv("SPEECHMATICS_RT_URL", ""),
+			OpenAIKey:           getEnv("OPENAI_API_KEY", ""),
+			GeminiKey:           getEnv("GEMINI_API_KEY", ""),
+			SarvamKey:           getEnv("SARVAM_API_KEY", ""),
+			SpeechmaticsTTSURL:  getEnv("SPEECHMATICS_TTS_URL", ""),
+			SpeechmaticsTTSRate: getEnvInt("SPEECHMATICS_TTS_SAMPLE_RATE", 16000),
 		},
 		Webhooks: WebhooksConfig{
 			AllowPrivate: getEnvBool("WEBHOOK_ALLOW_PRIVATE", false),

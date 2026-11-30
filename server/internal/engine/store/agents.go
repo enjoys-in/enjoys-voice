@@ -17,6 +17,8 @@ type AgentProfile struct {
 	LlmModel     string
 	SystemPrompt string
 	Temperature  float64
+	TtsProvider  string
+	TtsVoice     string
 }
 
 type Agents struct {
@@ -30,7 +32,8 @@ func (a *Agents) Get(ctx context.Context, id uint) (*AgentProfile, error) {
 	var p AgentProfile
 	res := a.db.WithContext(ctx).Raw(`
 		SELECT id, name, COALESCE(greeting, '') AS greeting, language, stt_provider, llm_provider, llm_model,
-		       COALESCE(system_prompt, '') AS system_prompt, temperature
+		       COALESCE(system_prompt, '') AS system_prompt, temperature,
+		       tts_provider, COALESCE(tts_voice, '') AS tts_voice
 		  FROM ai_agents WHERE id = ? AND enabled`, id).Scan(&p)
 	if res.Error != nil || res.RowsAffected == 0 {
 		return nil, res.Error

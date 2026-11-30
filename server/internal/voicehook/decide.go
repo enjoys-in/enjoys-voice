@@ -11,7 +11,7 @@ import "context"
 //	the caller is on the owner's block list   reject
 //	the user is online                 bridge (ring their browser)
 //	they forward when unavailable      forward
-//	AI agents are on                   ai
+//	AI agents are on and one answers   ai
 //	voicemail is on                    voicemail
 //	otherwise                          reject
 const (
@@ -81,14 +81,20 @@ func Decide(ctx context.Context, l Lookup, p Policy, called, caller string) (Dec
 	if err != nil {
 		return Decision{}, err
 	}
-	switch {
-	case fwd != "":
+	if fwd != "" {
 		d.Action, d.Forward = Forward, fwd
-	case p.AI:
-		d.Action = AI
+		return d, nil
+	}
+	if p.AI {
 		if d.AgentID, err = l.AgentFor(ctx, owner, called); err != nil {
 			return Decision{}, err
 		}
+		if d.AgentID != "" {
+			d.Action = AI
+			return d, nil
+		}
+	}
+	switch {
 	case p.Voicemail:
 		d.Action = Voicemail
 	default:

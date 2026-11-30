@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/mediastream"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/stt"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/tts"
 )
 
 type profiles map[uint]*store.AgentProfile
@@ -173,4 +175,81 @@ func waitFor(t *testing.T, ok func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("condition not met")
+}
+
+type streamOut struct {
+	mu    sync.Mutex
+	plays []int
+	clear int
+}
+
+func (o *streamOut) Play(pcm []byte) error {
+	o.mu.Lock()
+	o.plays = append(o.plays, len(pcm))
+	o.mu.Unlock()
+	return nil
+}
+
+func (o *streamOut) Clear() error {
+	o.mu.Lock()
+	o.clear++
+	o.mu.Unlock()
+	return nil
+}
+
+func (o *streamOut) Hangup() {}
+
+func (o *streamOut) snapshot() ([]int, int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]int(nil), o.plays...), o.clear
+}
+
+type fakeTTS struct{ said []string }
+
+func (f *fakeTTS) Synthesize(_ context.Context, text string) ([]byte, error) {
+	f.said = append(f.said, text)
+	return make([]byte, 8000), nil
+}
+
+func TestCloudStream(t *testing.T) {
+	rec, asr, model := &record{}, &fakeSTT{}, &fakeLLM{}
+	r := runner(rec, asr, model, &mediastream.Taps{})
+	voice := &fakeTTS{}
+	var ttsArgs string
+	r.newTTS = func(provider, v, lang string, _ tts.Config) (tts.Synthesizer, error) {
+		ttsArgs = provider + "|" + v + "|" + lang
+		return voice, nil
+	}
+	r.Profiles.(profiles)[4].TtsProvider, r.Profiles.(profiles)[4].TtsVoice = "sarvam", "anushka"
+
+	out := &streamOut{}
+	c, err := r.Open(context.Background(), mediastream.Stream{Provider: mediastream.Twilio, UUID: "MZ1", CallID: "CA1",
+		Params: url.Values{"agentId": {"4"}}, Out: out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { p, _ := out.snapshot(); return len(p) == 3 })
+	if p, _ := out.snapshot(); p[0] != 3200 || p[1] != 3200 || p[2] != 1600 {
+		t.Fatalf("the greeting must go out in 200 ms chunks: %v", p)
+	}
+	for range 3 {
+		c.Audio(make([]byte, 320))
+	}
+	waitFor(t, func() bool { p, _ := out.snapshot(); return len(p) == 6 })
+	if _, cleared := out.snapshot(); cleared != 1 {
+		t.Fatalf("barge-in must clear queued speech: %d", cleared)
+	}
+	c.Close()
+	waitFor(t, func() bool { return asr.closed })
+	if ttsArgs != "sarvam|anushka|en-IN" || strings.Join(voice.said, "|") != "Hi, how can I help?|We are open nine to five." {
+		t.Fatalf("tts %s said %v", ttsArgs, voice.said)
+	}
+	if got := rec.get(); len(got) != 3 || got[1] != "CA1 caller: what are your hours" {
+		t.Fatalf("transcript %v", got)
+	}
+
+	if _, err := r.Open(context.Background(), mediastream.Stream{UUID: "chan-x", Params: url.Values{"agentId": {"4"}}}); err == nil {
+		t.Fatal("a one-way stream with nobody waiting is refused")
+	}
 }

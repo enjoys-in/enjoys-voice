@@ -56,6 +56,7 @@ func TestDecide(t *testing.T) {
 		{"forward when offline", lookup{owner: "1001", target: "1001", forward: "+15550001111"}, all, Forward, ""},
 		{"ai when offline", lookup{owner: "1001", target: "1001", agent: "4"}, all, AI, ""},
 		{"voicemail without ai", lookup{owner: "1001", target: "1001"}, Policy{Voicemail: true}, Voicemail, ""},
+		{"ai on but no agent", lookup{owner: "1001", target: "1001"}, all, Voicemail, ""},
 		{"nothing left", lookup{owner: "1001", target: "1001"}, Policy{}, Reject, "unavailable"},
 	} {
 		d, err := Decide(ctx, &c.l, c.p, "+15557654321", "+15551112222")
