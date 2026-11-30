@@ -18,6 +18,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
 	"github.com/enjoys-in/enjoys-voice/api/internal/router"
 	"github.com/enjoys-in/enjoys-voice/api/internal/service"
+	"github.com/enjoys-in/enjoys-voice/api/internal/smsrelay"
 	"github.com/enjoys-in/enjoys-voice/api/internal/sipsecret"
 	"github.com/enjoys-in/enjoys-voice/api/internal/token"
 	"github.com/enjoys-in/enjoys-voice/api/internal/tts"
@@ -149,7 +150,10 @@ func main() {
 	callerIDSvc := service.NewCallerIDService(settingsRepo, userRepo, twilioClient, valkey, cfg.CallerIDVerifyTTL)
 	// OTP service: SMS one-time passwords for mobile-verified signup and
 	// passwordless login. Reuses authSvc so signup-via-OTP shares account creation.
-	otpSvc := service.NewOTPService(authSvc, userRepo, twilioClient, valkey, cfg.OTPDevEcho)
+	// +91 codes go through the paired Android phone when it is connected.
+	smsRelay := smsrelay.NewHub(cfg.SMSRelayToken, 30*time.Second)
+	smsSender := service.NewSMSRouter(smsRelay, twilioClient)
+	otpSvc := service.NewOTPService(authSvc, userRepo, smsSender, valkey, cfg.OTPDevEcho, cfg.OTPDailyLimit)
 
 	// ─── Tokens ──────────────────────────────────────────
 	tokenMgr := token.NewManager(cfg.JWTSecret, cfg.JWTIssuer, cfg.AccessTTL, cfg.RefreshTTL)
@@ -181,6 +185,7 @@ func main() {
 		Edge:           handler.NewEdgeHandler(edgeSvc, cfg.VoicemailDir),
 		Tts:            handler.NewTtsHandler(ttsSvc),
 		Transcript:     handler.NewTranscriptHandler(transcriptSvc),
+		SMSRelay:       handler.NewSMSRelayHandler(smsRelay),
 	}
 
 	sipBox, err := sipsecret.New(sipsecret.Key(os.Getenv("SIP_SECRET_KEY"), cfg.JWTSecret))

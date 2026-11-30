@@ -348,9 +348,9 @@ var ErrCallerIDCooldown = errors.New("please wait before requesting another veri
 
 // OTPService handles SMS one-time-password flows: verifying a phone number on
 // signup and passwordless mobile+OTP login. Codes are short-lived and stored in
-// the cache (Valkey) with a TTL; delivery goes through the configured SMS
-// gateway (Twilio Messages API). All mobile inputs are normalized the same way
-// signup stores them, so keys and lookups line up.
+// the cache (Valkey) with a TTL; delivery goes through SMSSender. OTP is only
+// offered to Indian (+91) numbers and is capped per day across all numbers.
+// All mobile inputs are normalized the same way signup stores them.
 type OTPService interface {
 	// RequestSignupOTP sends a verification code to a NOT-yet-registered mobile.
 	// Returns ErrMobileRegistered if the number already has an account.
@@ -375,6 +375,21 @@ var ErrOTPCooldown = errors.New("please wait before requesting another code")
 
 // ErrOTPInvalid is returned when a submitted code is wrong or expired (400).
 var ErrOTPInvalid = errors.New("invalid or expired code")
+
+// ErrOTPIndiaOnly is returned when an OTP is requested for a non-+91 number (400).
+var ErrOTPIndiaOnly = errors.New("otp is only available for Indian (+91) numbers")
+
+// ErrOTPDailyLimit is returned once the daily OTP budget is spent (429).
+var ErrOTPDailyLimit = errors.New("daily otp limit reached")
+
+// ErrInvalidMobile is returned when a mobile is not a valid E.164 number (400).
+var ErrInvalidMobile = errors.New("enter a valid mobile number with country code")
+
+// SMSSender delivers a text message to an E.164 number.
+type SMSSender interface {
+	SMSEnabled() bool
+	SendSMS(ctx context.Context, to, body string) error
+}
 
 // ErrMobileRegistered is returned by signup-OTP when the number already has an
 // account (handler maps it to 409).

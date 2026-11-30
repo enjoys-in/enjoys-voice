@@ -331,7 +331,9 @@ export class DatabaseService extends EventEmitter {
 
   /** Lookup extension by phone number */
   getExtensionByPhone(phone: string): string | undefined {
-    return this.phoneIndex.get(phone.replace(/\D/g, ''));
+    const digits = phone.replace(/\D/g, '');
+    // Mobiles are stored as +91XXXXXXXXXX; a bare 10-digit Indian number still matches.
+    return this.phoneIndex.get(digits) ?? (/^[6-9]\d{9}$/.test(digits) ? this.phoneIndex.get('91' + digits) : undefined);
   }
 
   /** Lookup user by phone number */

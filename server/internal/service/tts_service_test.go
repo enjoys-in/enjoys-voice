@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strconv"
 	"context"
 	"os"
 	"path/filepath"
@@ -64,6 +65,15 @@ func (m *memCache) Exists(_ context.Context, k string) (bool, error) {
 	defer m.mu.Unlock()
 	_, ok := m.data[k]
 	return ok, nil
+}
+
+func (m *memCache) IncrBy(_ context.Context, k string, delta int64, ttl time.Duration) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n, _ := strconv.ParseInt(m.data[k], 10, 64)
+	n += delta
+	m.data[k] = strconv.FormatInt(n, 10)
+	return n, nil
 }
 
 // The Node engine (src/services/tts/prompt-cache.ts) must produce the same value.

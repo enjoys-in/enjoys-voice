@@ -3,6 +3,7 @@ module github.com/enjoys-in/enjoys-voice/api
 go 1.25.6
 
 require (
+	github.com/coder/websocket v1.8.14
 	github.com/emiago/sipgo v1.7.4
 	github.com/gin-contrib/cors v1.7.7
 	github.com/gin-gonic/gin v1.12.0

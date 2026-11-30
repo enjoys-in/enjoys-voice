@@ -102,6 +102,10 @@ func (h *AuthHandler) Signup(c *gin.Context) {
 	}
 
 	user, err := h.authSvc.Signup(c.Request.Context(), req.Name, req.Mobile, req.Password)
+	if errors.Is(err, service.ErrInvalidMobile) {
+		response.BadRequest(c, "Enter a valid mobile number with country code")
+		return
+	}
 	if err != nil {
 		response.Conflict(c, err.Error())
 		return
@@ -198,6 +202,12 @@ func (h *AuthHandler) mapOTPError(c *gin.Context, err error) {
 		response.Error(c, http.StatusServiceUnavailable, "OTP delivery is not available")
 	case errors.Is(err, service.ErrOTPCooldown):
 		response.Error(c, http.StatusTooManyRequests, "Please wait before requesting another code")
+	case errors.Is(err, service.ErrOTPIndiaOnly):
+		response.BadRequest(c, "OTP is only available for Indian (+91) numbers")
+	case errors.Is(err, service.ErrOTPDailyLimit):
+		response.Error(c, http.StatusTooManyRequests, "Daily OTP limit reached. Please try again tomorrow")
+	case errors.Is(err, service.ErrInvalidMobile):
+		response.BadRequest(c, "Enter a valid mobile number with country code")
 	case errors.Is(err, service.ErrMobileRegistered):
 		response.Conflict(c, "This number is already registered. Please log in instead")
 	case errors.Is(err, service.ErrOTPInvalid):

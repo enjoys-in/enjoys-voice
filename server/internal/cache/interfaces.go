@@ -14,6 +14,8 @@ type Cache interface {
 	Set(ctx context.Context, key string, value string, ttl time.Duration) error
 	Del(ctx context.Context, keys ...string) error
 	Exists(ctx context.Context, key string) (bool, error)
+	// IncrBy atomically adds delta to key, setting ttl when the key is first created.
+	IncrBy(ctx context.Context, key string, delta int64, ttl time.Duration) (int64, error)
 }
 
 // Key format conventions (shared with Node.js):

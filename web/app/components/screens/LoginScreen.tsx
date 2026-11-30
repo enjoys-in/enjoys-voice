@@ -15,13 +15,18 @@ import { Input } from "@/components/ui/input";
 import { BrandMark } from "../BrandMark";
 import { ThemeToggle } from "../ui/ThemeToggle";
 import { FormField, SegmentedTabs, StatusBadge } from "../ui/saas-kit";
+import { PhoneInput } from "../ui/PhoneInput";
 import { useAuthStore } from "../../stores";
 import { goApi, GoApiError } from "../../lib/go-api";
 import { loginSchema } from "../../lib/validations";
 import { useBranding } from "../../hooks/useBranding";
 
 type Mode = "password" | "otp" | "signup";
+type Region = "india" | "other";
 type AuthResult = Awaited<ReturnType<typeof goApi.auth.login>>;
+
+// OTP is sent from an Indian SIM, so it is only offered to +91 mobiles.
+const INDIAN_MOBILE = /^[6-9]\d{9}$/;
 
 const PREVIEW_BRANCHES = [
   { key: "1", label: "Sales & Billing", target: "Queue · 1001" },
@@ -35,6 +40,8 @@ export function LoginScreen() {
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [mobile, setMobile] = useState("");
+  const [region, setRegion] = useState<Region>("india");
+  const [countryCode, setCountryCode] = useState("+1");
   const [code, setCode] = useState("");
   const [otpSent, setOtpSent] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -52,6 +59,16 @@ export function LoginScreen() {
     setOtpSent(false);
     setCode("");
   };
+
+  const switchRegion = (r: Region) => {
+    setRegion(r);
+    setMobile("");
+    setError("");
+    setInfo("");
+    setFieldErrors({});
+  };
+
+  const fullMobile = () => (mode === "signup" && region === "other" ? countryCode : "+91") + mobile;
 
   const applyAuth = (data: AuthResult) => {
     login(
@@ -100,27 +117,30 @@ export function LoginScreen() {
     }
   };
 
+  const signupFieldsValid = () => {
+    if (!name.trim()) {
+      setFieldErrors({ name: "Name is required" });
+      return false;
+    }
+    if (password.length < 4) {
+      setFieldErrors({ password: "Password must be at least 4 characters" });
+      return false;
+    }
+    return true;
+  };
+
   const requestCode = async (purpose: "login" | "signup") => {
     setError("");
     setInfo("");
-    if (!mobile.trim()) {
-      setFieldErrors({ mobile: "Mobile number is required" });
+    if (!INDIAN_MOBILE.test(mobile)) {
+      setFieldErrors({ mobile: "Enter a 10-digit Indian mobile number" });
       return;
     }
-    if (purpose === "signup") {
-      if (!name.trim()) {
-        setFieldErrors({ name: "Name is required" });
-        return;
-      }
-      if (password.length < 4) {
-        setFieldErrors({ password: "Password must be at least 4 characters" });
-        return;
-      }
-    }
+    if (purpose === "signup" && !signupFieldsValid()) return;
     setFieldErrors({});
     setLoading(true);
     try {
-      await goApi.auth.requestOtp(mobile.trim(), purpose);
+      await goApi.auth.requestOtp(fullMobile(), purpose);
       setOtpSent(true);
       setInfo("We sent a verification code to your phone.");
     } catch (err) {
@@ -141,9 +161,31 @@ export function LoginScreen() {
     try {
       const data =
         purpose === "login"
-          ? await goApi.auth.loginOtp(mobile.trim(), code.trim())
-          : await goApi.auth.signupVerify(name.trim(), mobile.trim(), password, code.trim());
+          ? await goApi.auth.loginOtp(fullMobile(), code.trim())
+          : await goApi.auth.signupVerify(name.trim(), fullMobile(), password, code.trim());
       applyAuth(data);
+    } catch (err) {
+      fail(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const signupWithoutOtp = async () => {
+    setError("");
+    if (!signupFieldsValid()) return;
+    if (countryCode === "+91") {
+      setFieldErrors({ mobile: "Indian numbers sign up with OTP. Choose “Yes” above." });
+      return;
+    }
+    if (mobile.length < 6 || mobile.length > 14) {
+      setFieldErrors({ mobile: "Enter a valid mobile number" });
+      return;
+    }
+    setFieldErrors({});
+    setLoading(true);
+    try {
+      applyAuth(await goApi.auth.signup(name.trim(), fullMobile(), password));
     } catch (err) {
       fail(err);
     } finally {
@@ -153,9 +195,29 @@ export function LoginScreen() {
 
   const submitOtpOrSignup = (e: React.FormEvent, purpose: "login" | "signup") => {
     e.preventDefault();
-    if (otpSent) void verifyCode(purpose);
+    if (purpose === "signup" && region === "other") void signupWithoutOtp();
+    else if (otpSent) void verifyCode(purpose);
     else void requestCode(purpose);
   };
+
+  const indianMobileInput = (
+    <div className="flex gap-2">
+      <span className="flex h-10 shrink-0 items-center rounded-lg border border-input bg-muted/50 px-3 text-sm">
+        🇮🇳 +91
+      </span>
+      <Input
+        className="h-10 flex-1"
+        type="tel"
+        inputMode="numeric"
+        maxLength={10}
+        placeholder="9876543210"
+        value={mobile}
+        onChange={(e) => setMobile(e.target.value.replace(/\D/g, "").slice(0, 10))}
+        disabled={otpSent}
+        autoComplete="tel-national"
+      />
+    </div>
+  );
 
   const brandLogo = (size: string) =>
     logoUrl ? (
@@ -317,15 +379,13 @@ export function LoginScreen() {
               {mode === "otp" && (
                 <form onSubmit={(e) => submitOtpOrSignup(e, "login")} className="space-y-4">
                   <FormField label="Mobile number" error={fieldErrors.mobile}>
-                    <Input
-                      className="h-10"
-                      placeholder="9876543210"
-                      value={mobile}
-                      onChange={(e) => setMobile(e.target.value)}
-                      disabled={otpSent}
-                      autoComplete="tel"
-                    />
+                    {indianMobileInput}
                   </FormField>
+                  {!otpSent && (
+                    <p className="text-xs text-muted-foreground">
+                      OTP sign-in is available for Indian numbers. Outside India, use Password.
+                    </p>
+                  )}
                   {otpSent && (
                     <FormField label="Verification code" error={fieldErrors.code}>
                       <Input
@@ -358,6 +418,17 @@ export function LoginScreen() {
 
               {mode === "signup" && (
                 <form onSubmit={(e) => submitOtpOrSignup(e, "signup")} className="space-y-4">
+                  <FormField label="Are you from India?">
+                    <SegmentedTabs
+                      value={region}
+                      onChange={(r) => !otpSent && switchRegion(r)}
+                      className="grid w-full grid-cols-2"
+                      options={[
+                        { value: "india", label: "Yes, verify by SMS" },
+                        { value: "other", label: "No, outside India" },
+                      ]}
+                    />
+                  </FormField>
                   <FormField label="Full name" error={fieldErrors.name}>
                     <Input
                       className="h-10"
@@ -369,14 +440,17 @@ export function LoginScreen() {
                     />
                   </FormField>
                   <FormField label="Mobile number" error={fieldErrors.mobile}>
-                    <Input
-                      className="h-10"
-                      placeholder="9876543210"
-                      value={mobile}
-                      onChange={(e) => setMobile(e.target.value)}
-                      disabled={otpSent}
-                      autoComplete="tel"
-                    />
+                    {region === "india" ? (
+                      indianMobileInput
+                    ) : (
+                      <PhoneInput
+                        value={mobile}
+                        countryCode={countryCode}
+                        onValueChange={setMobile}
+                        onCountryCodeChange={setCountryCode}
+                        placeholder="Mobile number"
+                      />
+                    )}
                   </FormField>
                   <FormField label="Password" error={fieldErrors.password}>
                     <Input
@@ -404,7 +478,11 @@ export function LoginScreen() {
                   {info && alertBox(info, "info")}
                   {error && alertBox(error, "error")}
                   <Button type="submit" className="h-10 w-full" disabled={loading}>
-                    {loading ? "Please wait…" : otpSent ? "Create account" : "Send code"}
+                    {loading
+                      ? "Please wait…"
+                      : region === "other" || otpSent
+                        ? "Create account"
+                        : "Send code"}
                   </Button>
                   {otpSent && (
                     <button

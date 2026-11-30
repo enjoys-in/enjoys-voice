@@ -37,6 +37,7 @@ type Handlers struct {
 	Edge           *handler.EdgeHandler
 	Tts            *handler.TtsHandler
 	Transcript     *handler.TranscriptHandler
+	SMSRelay       *handler.SMSRelayHandler
 }
 
 func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool, internalKey string) {
@@ -74,6 +75,8 @@ func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool
 		api.POST("/auth/otp/request", h.Auth.RequestOTP)
 		api.POST("/auth/signup/verify", h.Auth.SignupVerify)
 		api.POST("/auth/login/otp", h.Auth.LoginOTP)
+		// Android SMS relay device (bearer SMS_RELAY_TOKEN, WebSocket).
+		api.GET("/sms-relay/ws", h.SMSRelay.Connect)
 		// Logout clears the httpOnly auth cookies. Public on purpose: an expired
 		// session must still be able to tear its cookies down.
 		api.POST("/auth/logout", h.Auth.Logout)
