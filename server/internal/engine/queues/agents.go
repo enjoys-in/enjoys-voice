@@ -23,16 +23,31 @@ type Registrations interface {
 type Agents struct {
 	store  *acd.Store
 	queues map[string]acd.Queue
+	order  []string
 	regs   Registrations
+	names  Names
 	log    *slog.Logger
+}
+
+// Names resolves an extension's display name for snapshots.
+type Names interface {
+	Name(ctx context.Context, ext string) (string, error)
 }
 
 func NewAgents(st *acd.Store, defs []acd.Queue, regs Registrations, log *slog.Logger) *Agents {
 	queues := make(map[string]acd.Queue, len(defs))
+	order := make([]string, 0, len(defs))
 	for _, q := range defs {
 		queues[q.ID] = q
+		order = append(order, q.ID)
 	}
-	return &Agents{store: st, queues: queues, regs: regs, log: log.With("component", "queues")}
+	return &Agents{store: st, queues: queues, order: order, regs: regs, log: log.With("component", "queues")}
+}
+
+// WithNames shows agents' display names in snapshots.
+func (a *Agents) WithNames(n Names) *Agents {
+	a.names = n
+	return a
 }
 
 func (a *Agents) Queue(id string) (acd.Queue, bool) {

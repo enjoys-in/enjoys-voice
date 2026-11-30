@@ -23,24 +23,35 @@ import (
 // EventsChannel carries room events; every Node instance re-emits them.
 const EventsChannel = "voice:conference-events"
 
+// Inviter is who sent an invitation.
+type Inviter struct {
+	Extension string `json:"extension"`
+	Name      string `json:"name"`
+}
+
 type Member struct {
-	Extension string  `json:"extension"`
-	Name      string  `json:"name"`
-	State     string  `json:"state"`
-	JoinedAt  float64 `json:"joinedAt,omitempty"`
-	Muted     bool    `json:"muted"`
-	Deaf      bool    `json:"deaf"`
-	IsHost    bool    `json:"isHost"`
-	MemberID  string  `json:"memberId,omitempty"`
+	Extension string   `json:"extension"`
+	Name      string   `json:"name"`
+	State     string   `json:"state"`
+	JoinedAt  float64  `json:"joinedAt,omitempty"`
+	Muted     bool     `json:"muted"`
+	Deaf      bool     `json:"deaf"`
+	IsHost    bool     `json:"isHost"`
+	MemberID  string   `json:"memberId,omitempty"`
+	InvitedBy *Inviter `json:"invitedBy,omitempty"`
+	Note      string   `json:"note,omitempty"`
 }
 
 type Room struct {
-	ID      string
-	Name    string
-	Host    string
-	Locked  bool
-	PIN     string
-	Members map[string]Member
+	ID        string
+	Name      string
+	Host      string
+	CreatedAt int64
+	Locked    bool
+	// Recording is the FreeSWITCH path of the active recording, "" if none.
+	Recording string
+	PIN       string
+	Members   map[string]Member
 }
 
 func (r *Room) joined() int {
@@ -157,7 +168,9 @@ func (s *Store) Get(ctx context.Context, id string) (*Room, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Room{ID: hash["id"], Name: hash["name"], Host: hash["host"], Locked: hash["locked"] == "1", PIN: hash["pin"], Members: make(map[string]Member, len(raw))}
+	created, _ := strconv.ParseInt(hash["createdAt"], 10, 64)
+	r := &Room{ID: hash["id"], Name: hash["name"], Host: hash["host"], CreatedAt: created, Locked: hash["locked"] == "1",
+		Recording: hash["recording"], PIN: hash["pin"], Members: make(map[string]Member, len(raw))}
 	for ext, j := range raw {
 		var m Member
 		if json.Unmarshal([]byte(j), &m) == nil {

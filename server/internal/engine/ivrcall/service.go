@@ -11,6 +11,7 @@ import (
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/events"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
+	callmedia "github.com/enjoys-in/enjoys-voice/api/internal/engine/media"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/prompt"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
@@ -173,6 +174,7 @@ func (s *Service) connect(ctx context.Context, call ivr.Call, req *drachtio.Requ
 		}
 		return nil, nil, nil, err
 	}
+	callmedia.RelayReinvites(dlg, callmedia.EndpointOffer(ep), log)
 
 	callCtx, cancel := context.WithCancel(ctx)
 	hungUp := new(atomic.Bool)

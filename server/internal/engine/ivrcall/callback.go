@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
+	callmedia "github.com/enjoys-in/enjoys-voice/api/internal/engine/media"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
 )
@@ -110,5 +111,6 @@ func (s *Service) dialOut(ctx context.Context, ms *mrf.MediaServer, number, call
 		_ = ep.Destroy(tctx)
 		return outLeg{}, err
 	}
+	callmedia.RelayReinvites(d, callmedia.EndpointOffer(ep), s.log)
 	return outLeg{dialog: d, ep: ep}, nil
 }

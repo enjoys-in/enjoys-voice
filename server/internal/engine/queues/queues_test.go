@@ -147,3 +147,49 @@ func TestRoute(t *testing.T) {
 		t.Fatalf("connected: %v", c)
 	}
 }
+
+type names map[string]string
+
+func (n names) Name(_ context.Context, ext string) (string, error) { return n[ext], nil }
+
+func TestSnapshot(t *testing.T) {
+	ctx := context.Background()
+	a, q, _ := setup(t, regs{"1001": "<sip:1001@h>", "1002": "<sip:1002@h>", "1003": "<sip:1003@h>"}, "1001", "1002", "1003", "1004")
+	a.WithNames(names{"1001": "Alice"})
+	a.Enqueue(ctx, q, "c1", "5551234", "Caller One")
+	a.Enqueue(ctx, q, "c2", "5559999", "")
+	ext, _, _ := a.Claim(ctx, q, "c1")
+	a.Connected(ctx, q, "c1", ext)
+	a.Claim(ctx, q, "c2")
+	if changed, _ := a.SetPausedAll(ctx, "1003", true); len(changed) != 1 || changed[0] != q.ID {
+		t.Fatalf("pause all: %v", changed)
+	}
+	if changed, _ := a.SetPaused(ctx, q.ID, "9999", true); changed {
+		t.Fatal("paused an agent not on the roster")
+	}
+
+	snap, err := a.Snapshot(ctx, q.ID)
+	if err != nil || snap == nil {
+		t.Fatal(err)
+	}
+	states := map[string]string{}
+	for _, ag := range snap.Agents {
+		states[ag.Extension] = ag.State
+	}
+	want := map[string]string{"1001": "busy", "1002": "ringing", "1003": "paused", "1004": "offline"}
+	if fmt.Sprint(states) != fmt.Sprint(want) || snap.Agents[0].Name != "Alice" || snap.Agents[1].Name != "1002" || snap.Agents[0].CallsHandled != 1 {
+		t.Fatalf("agents %+v", snap.Agents)
+	}
+	if len(snap.Callers) != 2 || snap.Callers[0].ID != "c1" || snap.Callers[0].State != "connected" || snap.Callers[1].FromName != "5559999" {
+		t.Fatalf("callers %+v", snap.Callers)
+	}
+	if snap.Stats != (QueueStats{Waiting: 1, Connected: 1, AgentsAvailable: 0, AgentsTotal: 4}) {
+		t.Fatalf("stats %+v", snap.Stats)
+	}
+	if all, _ := a.SnapshotAll(ctx); len(all) != 1 || all[0].ID != q.ID {
+		t.Fatalf("all %+v", all)
+	}
+	if s, _ := a.Snapshot(ctx, "nope"); s != nil {
+		t.Fatal("unknown queue")
+	}
+}

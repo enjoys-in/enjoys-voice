@@ -8,6 +8,7 @@ import (
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/acd"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
+	callmedia "github.com/enjoys-in/enjoys-voice/api/internal/engine/media"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
 )
@@ -161,6 +162,7 @@ func (m *media) offer(ctx context.Context, q acd.Queue, ext, contact string) boo
 		teardown()
 		return false
 	}
+	callmedia.RelayReinvites(uac, callmedia.EndpointOffer(agentLeg), log)
 	m.stopMOH(ctx)
 	if err := m.ep.Bridge(ctx, agentLeg); err != nil {
 		log.Warn("queue bridge failed", "err", err)

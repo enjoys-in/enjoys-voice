@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
+	callmedia "github.com/enjoys-in/enjoys-voice/api/internal/engine/media"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
 )
@@ -70,6 +71,7 @@ func (s *Service) JoinTeams(ctx context.Context, call ivr.Call, dialIn, confID s
 		log.Warn("teams media failed", "err", err)
 		return false
 	}
+	callmedia.RelayReinvites(uac, callmedia.EndpointOffer(meeting), log)
 	if !sleep(callCtx, s.cfg.Teams.DTMFDelay) {
 		return false
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/billing"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dialplan"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dispatch"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/media"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
 )
@@ -306,6 +307,8 @@ func (s *Service) dial(ctx context.Context, call *dispatch.Call, req *drachtio.R
 		return legs{}, err
 	}
 	log.Info("call connected")
+	media.RelayReinvites(uas, media.DialogOffer(uac), log)
+	media.RelayReinvites(uac, media.DialogOffer(uas), log)
 	if err := s.Calls.SetStatus(ctx, call.ID, "answered"); err != nil {
 		log.Warn("call log failed", "err", err)
 	}
