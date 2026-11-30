@@ -12,6 +12,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/config"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/callback"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/confcontrol"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dialplan"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dispatch"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/events"
@@ -88,6 +89,9 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 	if cfg.Conferences.Enabled {
 		cr := &rooms.Route{Store: conferences, Media: ivrSvc, Calls: calls, Log: log}
 		r.Handle(dialplan.Conference, cr.Handle)
+		e.HandleHTTP(confcontrol.Pattern, (&confcontrol.Handler{
+			Key: cfg.InternalKey, Media: media, RecordingsDir: cfg.Conferences.RecordingsDir, Log: log,
+		}).ServeHTTP)
 	}
 	e.HandleHTTP(callback.Pattern, (&callback.Handler{
 		Key: cfg.InternalKey, TrunkEnabled: t.Host != "", Media: ivrSvc, Calls: calls, Start: e.Start, Log: log,

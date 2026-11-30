@@ -49,6 +49,8 @@ type ConferencesConfig struct {
 	MaxMembers     int
 	PINMaxFailures int
 	PINLockout     time.Duration
+	// RecordingsDir is FreeSWITCH's recordings root (FS_RECORDINGS_DIR).
+	RecordingsDir string
 }
 
 type TeamsConfig struct {
@@ -201,6 +203,7 @@ func LoadEngine() EngineConfig {
 			MaxMembers:     getEnvInt("CONFERENCE_MAX_MEMBERS", 16),
 			PINMaxFailures: max(1, getEnvInt("CONFERENCE_PIN_MAX_FAILURES", 5)),
 			PINLockout:     time.Duration(max(1, getEnvInt("CONFERENCE_PIN_LOCKOUT_MIN", 15))) * time.Minute,
+			RecordingsDir:  fsRecordings,
 		},
 		Teams: TeamsConfig{
 			DefaultDialIn: strings.TrimSpace(getEnv("TEAMS_DEFAULT_DIALIN", "")),
