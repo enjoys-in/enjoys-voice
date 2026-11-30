@@ -89,8 +89,9 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 	})
 	var ai ivrcall.AIAgents
 	if cfg.IVR.AIStreamEnabled {
-		mp := newMediaPipeline(cfg, db, rdb, log)
+		mp := newMediaPipeline(cfg, db, rdb, sec.tokens, log)
 		e.Listen(cfg.MediaStream.ListenAddr, mp.server)
+		e.Listen(cfg.MediaStream.BridgeAddr, mp.bridge)
 		ai = mp.agents
 	}
 	ivrSvc := newIVR(cfg, db, valkey, calls, hours, pub, agents, out, conferences, ai, log, sip, media)

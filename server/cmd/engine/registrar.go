@@ -13,6 +13,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/sipauth"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 	"github.com/enjoys-in/enjoys-voice/api/internal/sipsecret"
+	"github.com/enjoys-in/enjoys-voice/api/internal/token"
 )
 
 // sipSecurity is shared by REGISTER and INVITE so a source banned on one is
@@ -21,6 +22,8 @@ type sipSecurity struct {
 	auth    *sipauth.Auth
 	guard   *sipauth.Guard
 	widgets *dispatch.WidgetVerifier
+	// tokens reads the API's login tokens (browser bridge).
+	tokens *token.Manager
 }
 
 func newSIPSecurity(cfg config.SIPConfig, jwtSecret string, db *gorm.DB, valkey cache.Cache, log *slog.Logger) (*sipSecurity, error) {
@@ -33,7 +36,7 @@ func newSIPSecurity(cfg config.SIPConfig, jwtSecret string, db *gorm.DB, valkey 
 		FirewallCmd: cfg.FirewallCmd,
 		TrustedIPs:  cfg.TrustedIPs,
 		Bans:        sipauth.NewCacheBans(valkey, log),
-	}, log)}
+	}, log), tokens: token.NewManager(jwtSecret, "", 0, 0)}
 	if !cfg.RequireAuth {
 		log.Warn("SIP digest authentication is off: callers and registrations are not verified")
 		return sec, nil

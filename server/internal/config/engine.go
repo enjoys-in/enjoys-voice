@@ -58,6 +58,11 @@ type WebhooksConfig struct {
 // IVR.AIStreamEnabled) and the speech-to-text it feeds.
 type MediaStreamConfig struct {
 	ListenAddr string
+	// BridgeAddr serves browsers answering cloud trunk calls.
+	BridgeAddr string
+	// Provider is the cloud trunk streams come from: twilio or plivo.
+	Provider       string
+	AllowedOrigins []string
 	// LiveSTT is the provider for live call transcription.
 	LiveSTT      string
 	LiveLanguage string
@@ -265,6 +270,9 @@ func LoadEngine() EngineConfig {
 		},
 		MediaStream: MediaStreamConfig{
 			ListenAddr:      ":" + getEnv("MEDIA_STREAM_WS_PORT", "3004"),
+			BridgeAddr:      ":" + getEnv("MEDIA_STREAM_BRIDGE_PORT", "3005"),
+			Provider:        streamProvider(),
+			AllowedOrigins:  getEnvList("ALLOWED_ORIGINS"),
 			LiveSTT:         getEnv("LIVE_STT_PROVIDER", "vosk"),
 			LiveLanguage:    getEnv("LIVE_STT_LANGUAGE", getEnv("MEDIA_STREAM_AI_LANGUAGE", "en")),
 			VoskURL:         getEnv("VOSK_URL", "ws://localhost:2700"),
@@ -336,4 +344,13 @@ func LoadEngine() EngineConfig {
 			AudioForkMode:       getEnv("FS_AUDIO_STREAM_MODE", "log"),
 		},
 	}
+}
+
+// streamProvider is MEDIA_STREAM_PROVIDER (or SIP_TRUNK_PROVIDER): plivo,
+// else twilio.
+func streamProvider() string {
+	if strings.EqualFold(getEnv("MEDIA_STREAM_PROVIDER", getEnv("SIP_TRUNK_PROVIDER", "twilio")), "plivo") {
+		return "plivo"
+	}
+	return "twilio"
 }

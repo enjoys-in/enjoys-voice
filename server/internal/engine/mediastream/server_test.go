@@ -74,7 +74,7 @@ func TestServerRoutesStreams(t *testing.T) {
 	lg := &recorder{closed: make(chan struct{})}
 	base := serve(t, &Server{Token: "s3cret", Handlers: map[string]Handler{"transcribe": tr, "log": lg}, Fallback: "log", Log: quiet()})
 
-	if _, res, err := websocket.Dial(context.Background(), base+"/uuid-1?mode=transcribe&token=wrong", nil); err == nil || res.StatusCode != http.StatusUnauthorized {
+	if _, res, err := websocket.Dial(context.Background(), base+"/uuid-1?provider=freeswitch&mode=transcribe&token=wrong", nil); err == nil || res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("a wrong token must be refused: %v", err)
 	}
 
@@ -91,7 +91,7 @@ func TestServerRoutesStreams(t *testing.T) {
 		t.Fatalf("stream %+v", s)
 	}
 
-	stream(t, base+"/uuid-2?mode=ai&token=s3cret", 1)
+	stream(t, base+"/uuid-2?provider=freeswitch&mode=ai&token=s3cret", 1)
 	select {
 	case <-lg.closed:
 	case <-time.After(2 * time.Second):
@@ -104,11 +104,13 @@ func TestServerRoutesStreams(t *testing.T) {
 
 func TestServerClosesRefusedStreams(t *testing.T) {
 	base := serve(t, &Server{Handlers: map[string]Handler{"log": &recorder{refuse: true}}, Fallback: "log", Log: quiet()})
-	c, _, err := websocket.Dial(context.Background(), base+"/uuid-3", nil)
+	c, _, err := websocket.Dial(context.Background(), base+"/uuid-3?provider=freeswitch", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = c.Read(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, _, err = c.Read(ctx)
 	if websocket.CloseStatus(err) != websocket.StatusTryAgainLater {
 		t.Fatalf("closed with %v", err)
 	}
