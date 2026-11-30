@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/enjoys-in/enjoys-voice/packages/voice-engine/esl"
+	"github.com/enjoys-in/enjoys-voice/api/pkg/esl"
 )
 
 // newTestEndpoint returns an endpoint wired to a fake FreeSWITCH channel.

@@ -9,7 +9,7 @@ import (
 
 	"github.com/emiago/sipgo/sip"
 
-	"github.com/enjoys-in/enjoys-voice/packages/voice-engine/sdp"
+	"github.com/enjoys-in/enjoys-voice/api/pkg/sdp"
 )
 
 // timerB is the INVITE client transaction timeout, 64*T1 (RFC 3261 §17.1.1.2).

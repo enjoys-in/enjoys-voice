@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/enjoys-in/enjoys-voice/packages/voice-engine/internal/uid"
+	"github.com/enjoys-in/enjoys-voice/api/internal/uid"
 )
 
 var (

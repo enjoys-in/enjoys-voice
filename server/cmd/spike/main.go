@@ -24,8 +24,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/enjoys-in/enjoys-voice/packages/voice-engine/drachtio"
-	"github.com/enjoys-in/enjoys-voice/packages/voice-engine/mrf"
+	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
+	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
 )
 
 func main() {

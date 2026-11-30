@@ -402,3 +402,19 @@ func sortedStrings(s []string) []string {
 	}
 	return out
 }
+
+func TestUnhandleRemovesRoute(t *testing.T) {
+	s := newFakeServer(t)
+	c := newTestClient(t, s)
+	c.Handle("INVITE", func(*Request, *Response) {})
+	connect(t, c, s, 1)
+	c.Unhandle("INVITE")
+	if r := s.recv(); tok(r.tokens, 1) != "remove_route" || tok(r.tokens, 2) != "invite" {
+		t.Fatalf("expected remove_route|invite, got %v", r.tokens)
+	}
+	// Requests that still arrive are answered as unhandled.
+	s.sendNetwork("t1", "", inviteFromNetwork("call-u"))
+	if r := s.recvType("sip"); !strings.HasPrefix(r.raw, "SIP/2.0 405") {
+		t.Fatalf("expected 405 after Unhandle, got:\n%s", r.raw)
+	}
+}

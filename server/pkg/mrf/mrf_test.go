@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/enjoys-in/enjoys-voice/packages/voice-engine/esl"
+	"github.com/enjoys-in/enjoys-voice/api/pkg/esl"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))

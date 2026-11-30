@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	"github.com/enjoys-in/enjoys-voice/packages/voice-engine/drachtio"
-	"github.com/enjoys-in/enjoys-voice/packages/voice-engine/internal/uid"
-	"github.com/enjoys-in/enjoys-voice/packages/voice-engine/sdp"
+	"github.com/enjoys-in/enjoys-voice/api/internal/uid"
+	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
+	"github.com/enjoys-in/enjoys-voice/api/pkg/sdp"
 )
 
 // EndpointOptions configures endpoint creation.

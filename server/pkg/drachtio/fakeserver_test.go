@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/enjoys-in/enjoys-voice/packages/voice-engine/internal/uid"
+	"github.com/enjoys-in/enjoys-voice/api/internal/uid"
 )
 
 // fakeServer speaks drachtio-server's side of the wire protocol for tests.

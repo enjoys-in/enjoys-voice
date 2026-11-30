@@ -21,8 +21,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/enjoys-in/enjoys-voice/packages/voice-engine/drachtio"
-	"github.com/enjoys-in/enjoys-voice/packages/voice-engine/esl"
+	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
+	"github.com/enjoys-in/enjoys-voice/api/pkg/esl"
 )
 
 // userAgentPrefix tags INVITEs so outbound connections can be matched.

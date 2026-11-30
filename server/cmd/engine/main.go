@@ -1,0 +1,72 @@
+// Command engine is the Go call engine: it handles calls through
+// drachtio-server and FreeSWITCH, separately from the HTTP API (main.go) so
+// each can be scaled and deployed on its own. It shares the API's database
+// and cache but never migrates the schema; the API owns migrations.
+package main
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+	_ "time/tzdata"
+
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
+	"github.com/enjoys-in/enjoys-voice/api/internal/config"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine"
+)
+
+func main() {
+	cfg := config.Load()
+	ecfg := config.LoadEngine()
+	log := newLogger(ecfg)
+
+	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), &gorm.Config{Logger: logger.Default.LogMode(logger.Warn)})
+	if err != nil {
+		fatal(log, "connect database", err)
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		// The call path reads a little per call; keep the pool small so many
+		// engine instances do not exhaust Postgres connections.
+		sqlDB.SetMaxOpenConns(10)
+		sqlDB.SetMaxIdleConns(5)
+		sqlDB.SetConnMaxIdleTime(5 * time.Minute)
+	}
+
+	valkey, err := cache.NewValkeyCache(cfg.ValkeyURL, cfg.ValkeyAddr, cfg.ValkeyUser, cfg.ValkeyPass, cfg.ValkeyDB)
+	if err != nil {
+		fatal(log, "connect valkey", err)
+	}
+
+	e := engine.New(ecfg, engine.Deps{DB: db, Cache: valkey, Log: log})
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := e.Run(ctx); err != nil {
+		fatal(log, "engine", err)
+	}
+}
+
+func newLogger(cfg config.EngineConfig) *slog.Logger {
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(cfg.LogLevel)); err != nil {
+		level = slog.LevelInfo
+	}
+	opts := &slog.HandlerOptions{Level: level}
+	if strings.EqualFold(cfg.LogFormat, "json") {
+		return slog.New(slog.NewJSONHandler(os.Stdout, opts))
+	}
+	return slog.New(slog.NewTextHandler(os.Stdout, opts))
+}
+
+func fatal(log *slog.Logger, what string, err error) {
+	log.Error("engine failed", "step", what, "err", err)
+	os.Exit(1)
+}

@@ -11,8 +11,8 @@ import (
 
 	"github.com/emiago/sipgo/sip"
 
-	"github.com/enjoys-in/enjoys-voice/packages/voice-engine/internal/serial"
-	"github.com/enjoys-in/enjoys-voice/packages/voice-engine/sdp"
+	"github.com/enjoys-in/enjoys-voice/api/internal/serial"
+	"github.com/enjoys-in/enjoys-voice/api/pkg/sdp"
 )
 
 // DialogType is the role we play in a dialog.

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/enjoys-in/enjoys-voice/packages/voice-engine/esl"
-	"github.com/enjoys-in/enjoys-voice/packages/voice-engine/internal/uid"
+	"github.com/enjoys-in/enjoys-voice/api/internal/uid"
+	"github.com/enjoys-in/enjoys-voice/api/pkg/esl"
 )
 
 // ErrConferenceExists is returned when creating a conference whose name is in use.

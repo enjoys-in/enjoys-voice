@@ -6,7 +6,7 @@ import (
 	"net"
 	"sync"
 
-	"github.com/enjoys-in/enjoys-voice/packages/voice-engine/internal/uid"
+	"github.com/enjoys-in/enjoys-voice/api/internal/uid"
 )
 
 // replyFunc receives drachtio's "response" reply to a message we sent. On

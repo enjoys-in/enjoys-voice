@@ -22,7 +22,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/enjoys-in/enjoys-voice/packages/voice-engine/internal/uid"
+	"github.com/enjoys-in/enjoys-voice/api/internal/uid"
 
 	"github.com/emiago/sipgo/sip"
 )
@@ -149,6 +149,24 @@ func (c *Client) Handle(method string, h Handler) {
 	}
 }
 
+// Unhandle stops routing a method to this application (drachtio
+// "remove_route"). drachtio sends new requests of that method to other
+// connected applications; in-progress dialogs are unaffected. Use it to drain
+// an instance before shutdown.
+func (c *Client) Unhandle(method string) {
+	method = strings.ToUpper(method)
+	c.mu.Lock()
+	delete(c.handlers, method)
+	cn := c.cur
+	c.mu.Unlock()
+	if cn == nil {
+		return
+	}
+	if _, err := cn.send("remove_route|"+strings.ToLower(method), nil); err != nil {
+		c.log.Warn("failed to remove route", "verb", method, "err", err)
+	}
+}
+
 // OnCDR subscribes to call detail records ("attempt", "start" or "stop").
 func (c *Client) OnCDR(kind string, fn func(CDR)) {
 	verb := "cdr:" + strings.ToLower(kind)
@@ -191,6 +209,13 @@ func (c *Client) Connect(ctx context.Context) error {
 	c.wg.Add(1)
 	go c.maintain(cn)
 	return nil
+}
+
+// Connected reports whether a connection to drachtio-server is up.
+func (c *Client) Connected() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cur != nil || len(c.inbound) > 0
 }
 
 // WaitReady blocks until a connection is up.

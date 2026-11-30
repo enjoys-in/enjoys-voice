@@ -1,8 +1,8 @@
-# voice-engine (Go)
+# Go call-path libraries (`server/pkg`)
 
-Go replacement for the Node.js call path. It is **standalone and not wired
-into the running stack yet**: the Node engine (`src/`) and the Go API
-(`server/`) are untouched.
+Go replacements for the Node.js call-path libraries, used by the Go call engine
+(`server/cmd/engine`). They live in the `server` module so the engine can share
+the API's models and repositories; the API binary does not import them.
 
 | Go package | Replaces (Node) | What it does |
 |---|---|---|
@@ -10,8 +10,8 @@ into the running stack yet**: the Node engine (`src/`) and the Go API
 | `esl` | `drachtio-modesl` | FreeSWITCH Event Socket: inbound (we dial `:8021`) and outbound (`socket` app dials us) |
 | `mrf` | `drachtio-fsmrf` | Media on FreeSWITCH: `ConnectCaller`, `CreateEndpoint`, play / say / speak / collect / record / bridge, conferences (`CreateConference`, member operations), mute / gain / dub, audio fork, transcription, VAD |
 | `sdp` | `sdp-transform` (subset) | Offer/answer helpers: origin, direction (hold, 3pcc), codec preference, SRTP detection |
-| `internal/serial` | — | Ordered task queue with no idle goroutine |
-| `cmd/spike` | — | End-to-end check: answer → prompt → collect a digit → hang up |
+| `internal/serial`, `internal/uid` | — | Ordered task queue with no idle goroutine; UUIDs |
+| `../cmd/spike` | — | End-to-end check: answer → prompt → collect a digit → hang up |
 
 SIP messages are modelled with [`github.com/emiago/sipgo/sip`](https://github.com/emiago/sipgo)
 (parsing/serialisation only — drachtio-server owns transport and transactions).
@@ -79,9 +79,9 @@ _ = srf.Connect(ctx)
 ## Run
 
 ```bash
-cd packages/voice-engine
-go test ./...                     # unit tests (fake drachtio-server / FreeSWITCH)
-go run ./cmd/spike                # against the docker stack; stop the Node engine first
+cd server
+go test ./pkg/... ./internal/serial/...   # unit tests (fake drachtio-server / FreeSWITCH)
+go run ./cmd/spike                         # against the docker stack; stop the Node engine first
 ```
 
 `go test -race` needs cgo (a C compiler); run it on Linux/CI.
