@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { UserAgent, Registerer, Inviter, SessionState, Session } from "sip.js";
+import type { SessionDescriptionHandlerModifier } from "sip.js";
 import type { SessionDescriptionHandlerOptions } from "sip.js/lib/platform/web";
 import { useCallStore } from "../stores";
 import { useContactStore } from "../stores";
@@ -406,6 +407,7 @@ export function useSipPhone() {
     if (!session || session.state !== SessionState.Established) return false;
     const options = { ...session.sessionDescriptionHandlerOptionsReInvite, hold } as SessionDescriptionHandlerOptions;
     session.sessionDescriptionHandlerOptionsReInvite = options;
+    session.sessionDescriptionHandlerModifiersReInvite = hold ? [holdAnswerDirection] : [];
     const accepted = await new Promise<boolean>((resolve) => {
       session
         .invite({ requestDelegate: { onAccept: () => resolve(true), onReject: () => resolve(false) } })
@@ -519,3 +521,18 @@ export function useSipPhone() {
     stopTone,
   };
 }
+
+/**
+ * While holding we offer a=sendonly, so a valid answer is recvonly or inactive.
+ * A server that answers a re-INVITE itself instead of passing it on (the Node
+ * B2BUA does) sends back the old sendrecv answer; the browser rejects that and
+ * SIP.js hangs up. Read such an answer as what it should have said, so hold
+ * still works locally; correct answers are left alone.
+ */
+const holdAnswerDirection: SessionDescriptionHandlerModifier = async (description) => {
+  if (description.type !== "answer" || !description.sdp) return description;
+  const sdp = description.sdp
+    .replace(/^a=sendonly(\r?)$/gm, "a=inactive$1")
+    .replace(/^a=sendrecv(\r?)$/gm, "a=recvonly$1");
+  return { ...description, sdp };
+};
