@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/acd"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/events"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	"github.com/enjoys-in/enjoys-voice/api/internal/uid"
@@ -25,6 +26,7 @@ const (
 	voicemailBeep  = "tone_stream://%(500,0,800)"
 	defaultGreet   = "The person you are trying to reach is unavailable. Please leave a message after the tone. Press zero when you are finished."
 	transferFailed = "Sorry, we are unable to transfer your call right now."
+	companyClosed  = "Our company is currently closed. Please call us during business hours."
 )
 
 // media implements ivr.Media on one FreeSWITCH endpoint. Prompts are played
@@ -243,10 +245,37 @@ func (m *media) Transfer(ctx context.Context, t ivr.TransferTarget) bool {
 		}
 		return true
 	}
-	m.log.Warn("ivr queue transfer not available in the Go engine yet",
-		"department", t.Department, "extension", t.Extension)
+	if q, ok := m.queueFor(t.Department); ok {
+		if m.closed(ctx) {
+			m.log.Info("ivr transfer outside business hours", "department", t.Department)
+			m.Play(ctx, ivr.SayPrefix+companyClosed)
+			return false
+		}
+		outcome, agent := m.holdForAgent(ctx, q)
+		m.log.Info("ivr department transfer finished", "department", t.Department, "outcome", outcome, "agent", agent)
+		return outcome == QueueConnected
+	}
+	m.log.Warn("ivr transfer target has no queue", "department", t.Department, "extension", t.Extension)
 	m.Play(ctx, ivr.SayPrefix+transferFailed)
 	return false
+}
+
+// closed reports the company outside business hours; lookup errors never
+// block a transfer.
+func (m *media) closed(ctx context.Context) bool {
+	if m.svc.services.Schedule == nil {
+		return false
+	}
+	status, err := m.svc.services.Schedule.Status(ctx, time.Now())
+	return err == nil && status != ivr.Open
+}
+
+// queueFor maps an IVR department to the call queue with the same id.
+func (m *media) queueFor(department string) (acd.Queue, bool) {
+	if m.svc.agents == nil || department == "" {
+		return acd.Queue{}, false
+	}
+	return m.svc.agents.Queue(department)
 }
 
 func (m *media) AIAgent(ctx context.Context, agentID string) bool {

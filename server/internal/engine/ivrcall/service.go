@@ -37,6 +37,7 @@ type Config struct {
 	TTSVoice  string
 	Voicemail VoicemailConfig
 	AIStream  StreamConfig
+	Queue     QueueConfig
 }
 
 type Service struct {
@@ -49,6 +50,8 @@ type Service struct {
 	runner     *ivr.Runner
 	services   ivr.Services
 	events     Notifier
+	sip        func() *drachtio.Client
+	agents     QueueAgents
 	log        *slog.Logger
 }
 
@@ -65,6 +68,8 @@ type Deps struct {
 	Prompts    *prompt.Cache
 	Services   ivr.Services
 	Events     Notifier
+	SIP        func() *drachtio.Client
+	Agents     QueueAgents
 	Log        *slog.Logger
 }
 
@@ -81,6 +86,8 @@ func New(cfg Config, d Deps) *Service {
 		runner:     ivr.NewRunner(),
 		services:   d.Services,
 		events:     d.Events,
+		sip:        d.SIP,
+		agents:     d.Agents,
 		log:        d.Log.With("component", "ivr"),
 	}
 }

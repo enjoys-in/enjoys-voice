@@ -35,6 +35,11 @@ func (c *Calls) SetStatus(ctx context.Context, callID, status string) error {
 	return c.db.WithContext(ctx).Exec(`UPDATE call_records SET status = ? WHERE call_id = ?`, status, callID).Error
 }
 
+// Retarget records where the call actually went, e.g. "queue:sales".
+func (c *Calls) Retarget(ctx context.Context, callID, to string) error {
+	return c.db.WithContext(ctx).Exec(`UPDATE call_records SET "to" = ? WHERE call_id = ?`, to, callID).Error
+}
+
 // Bill records the price of an ended call.
 func (c *Calls) Bill(ctx context.Context, callID string, cost float64, currency, prefix string, billedSecs int) error {
 	return c.db.WithContext(ctx).Exec(`UPDATE call_records SET cost = ?, currency = ?, rate_prefix = ?, billed_secs = ? WHERE call_id = ?`,

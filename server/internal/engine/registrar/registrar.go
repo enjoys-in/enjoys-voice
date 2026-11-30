@@ -34,12 +34,22 @@ type Registrar struct {
 	bindings Bindings
 	auth     *sipauth.Auth
 	guard    *sipauth.Guard
+	presence func(ext string)
 	log      *slog.Logger
 }
 
 // New creates a registrar. A nil auth accepts REGISTER without credentials.
 func New(users Users, bindings Bindings, auth *sipauth.Auth, guard *sipauth.Guard, log *slog.Logger) *Registrar {
 	return &Registrar{users: users, bindings: bindings, auth: auth, guard: guard, log: log.With("component", "registrar")}
+}
+
+// OnPresence calls fn after ext registers, refreshes or unregisters.
+func (r *Registrar) OnPresence(fn func(ext string)) { r.presence = fn }
+
+func (r *Registrar) presenceChanged(ext string) {
+	if r.presence != nil {
+		r.presence(ext)
+	}
 }
 
 // request is the part of a REGISTER the registrar decides on.
@@ -113,6 +123,7 @@ func (r *Registrar) process(ctx context.Context, in request) reply {
 			return reply{Status: 500}
 		}
 		r.log.Info("unregistered", "user", in.User, "ip", in.IP)
+		r.presenceChanged(in.User)
 		return reply{Status: 200, Headers: drachtio.Headers{"Expires": "0"}}
 	}
 	if in.Expires < minExpires {
@@ -135,6 +146,7 @@ func (r *Registrar) process(ctx context.Context, in request) reply {
 	}
 	r.guard.Success(in.IP)
 	r.log.Info("registered", "user", in.User, "ip", in.IP, "expires", expires)
+	r.presenceChanged(in.User)
 	return reply{Status: 200, Headers: drachtio.Headers{"Contact": in.Contact, "Expires": strconv.Itoa(expires)}}
 }
 

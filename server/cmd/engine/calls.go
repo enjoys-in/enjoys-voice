@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
@@ -15,6 +16,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/extension"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/pstn"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/queues"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/schedule"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
@@ -25,13 +27,15 @@ import (
 
 const scheduleCacheTTL = 30 * time.Second
 
-func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valkey cache.Cache, pub *events.Publisher, log *slog.Logger,
-	sip func() *drachtio.Client, media func() *mrf.MediaServer) *dispatch.Router {
+func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valkey cache.Cache, rdb *redis.Client, agents *queues.Agents,
+	log *slog.Logger, sip func() *drachtio.Client, media func() *mrf.MediaServer) *dispatch.Router {
+	pub := events.NewPublisher(rdb, log)
 	calls := store.NewCalls(db)
 	users := store.NewUserDirectory(db)
 	registrations := store.NewRegistrations(valkey)
 	hours := schedule.New(service.NewScheduleService(repository.NewScheduleRepository(db)), scheduleCacheTTL)
 	subscribers := store.NewSubscribers(db, cfg.Billing.CallerIDVerifyTTL)
+	profiles := store.NewProfiles(db)
 	plan := dialplan.New(cfg.Routing.EmergencyNumbers, dialplan.ParsePeers(cfg.Routing.SipPeers))
 
 	r := dispatch.New(dispatch.Deps{
@@ -48,7 +52,7 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 		Log:           log,
 	})
 
-	ivrSvc := newIVR(cfg, db, valkey, hours, pub, log, media)
+	ivrSvc := newIVR(cfg, db, valkey, hours, pub, agents, log, sip, media)
 	r.Handle(dialplan.IVR, func(ctx context.Context, c *dispatch.Call, req *drachtio.Request, res *drachtio.Response) {
 		ivrSvc.Answer(ctx, ivr.Call{ID: c.ID, Caller: c.Caller, CallerName: c.CallerName, Dialed: c.Dialed}, c.Route.Target, req, res)
 	})
@@ -77,7 +81,7 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 		Media:         ivrSvc,
 		Users:         users,
 		Registrations: registrations,
-		Profiles:      store.NewProfiles(db),
+		Profiles:      profiles,
 		Hours:         hours,
 		Mobiles:       mobiles{subscribers, out},
 		Events:        pub,
@@ -87,6 +91,11 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 	})
 	r.Handle(dialplan.Internal, ext.Handle)
 	r.Handle(dialplan.Voicemail, ext.HandleVoicemail)
+
+	if cfg.Queues.Enabled {
+		q := &queues.Route{Agents: agents, Media: ivrSvc, Hours: hours, Prompts: profiles, Calls: calls, Log: log}
+		r.Handle(dialplan.Queue, q.Handle)
+	}
 	return r
 }
 

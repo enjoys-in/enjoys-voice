@@ -157,3 +157,20 @@ func TestParsing(t *testing.T) {
 		}
 	}
 }
+
+func TestPresenceHook(t *testing.T) {
+	r, _ := newTestRegistrar(lenient())
+	var seen []string
+	r.OnPresence(func(ext string) { seen = append(seen, ext) })
+	ctx := context.Background()
+	chal := r.process(ctx, reg("1001", "")).Headers["WWW-Authenticate"]
+	auth := answer(t, chal, "1001", "s3cret")
+	r.process(ctx, reg("1001", auth))
+	r.process(ctx, reg("1001", answer(t, chal, "1001", "wrong")))
+	bye := reg("1001", auth)
+	bye.Expires = 0
+	r.process(ctx, bye)
+	if len(seen) != 2 || seen[0] != "1001" || seen[1] != "1001" {
+		t.Fatalf("presence calls %v", seen)
+	}
+}

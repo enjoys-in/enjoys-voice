@@ -1,0 +1,149 @@
+package queues
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/acd"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dialplan"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dispatch"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivrcall"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
+	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
+)
+
+type regs map[string]string
+
+func (r regs) Get(_ context.Context, ext string) (*store.Registration, error) {
+	if c, ok := r[ext]; ok {
+		return &store.Registration{Contact: c}, nil
+	}
+	return nil, nil
+}
+
+func setup(t *testing.T, reg regs, agents ...string) (*Agents, acd.Queue, *redis.Client) {
+	t.Helper()
+	addr := os.Getenv("ACD_TEST_VALKEY")
+	if addr == "" {
+		t.Skip("set ACD_TEST_VALKEY=host:port to run against Valkey")
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: addr})
+	q := acd.Queue{ID: fmt.Sprintf("qt%d", time.Now().UnixNano()), Name: "Test", Strategy: acd.Sequential, Agents: agents}
+	t.Cleanup(func() {
+		keys, _ := rdb.Keys(context.Background(), "acd:"+q.ID+"*").Result()
+		if len(keys) > 0 {
+			rdb.Del(context.Background(), keys...)
+		}
+		rdb.Close()
+	})
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	return NewAgents(acd.NewStore(rdb), []acd.Queue{q}, reg, log), q, rdb
+}
+
+func TestClaimSkipsAgentsWithoutContact(t *testing.T) {
+	ctx := context.Background()
+	a, q, _ := setup(t, regs{"1001": "", "1002": `"B" <sip:1002@b.invalid;transport=ws>;expires=600`}, "1001", "1002", "1003")
+	a.Enqueue(ctx, q, "c1", "5551234", "Caller")
+	ext, contact, err := a.Claim(ctx, q, "c1")
+	if err != nil || ext != "1002" || contact != "sip:1002@b.invalid;transport=ws" {
+		t.Fatalf("claim %q %q %v", ext, contact, err)
+	}
+	if online, available, _ := a.Availability(ctx, q); online != 2 || available != 1 {
+		t.Fatalf("availability %d %d", online, available)
+	}
+	a.NoAnswer(ctx, q, "c1", "1002")
+	if ext, _, _ := a.Claim(ctx, q, "c1"); ext != "1002" {
+		t.Fatalf("agent not freed after no answer: %q", ext)
+	}
+	a.Connected(ctx, q, "c1", "1002")
+	a.Leave(ctx, q, "c1")
+	if _, available, _ := a.Availability(ctx, q); available != 2 {
+		t.Fatalf("agent not freed after leaving: %d", available)
+	}
+}
+
+func TestPresenceChangedPublishes(t *testing.T) {
+	a, q, rdb := setup(t, regs{}, "1001")
+	sub := rdb.Subscribe(context.Background(), acd.EventsChannel)
+	defer sub.Close()
+	if _, err := sub.Receive(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a.PresenceChanged("9999")
+	a.PresenceChanged("1001")
+	msg, err := sub.ReceiveTimeout(context.Background(), 2*time.Second)
+	if err != nil || msg.(*redis.Message).Payload != q.ID {
+		t.Fatalf("got %v %v", msg, err)
+	}
+}
+
+type fakeMedia struct {
+	announced string
+	outcome   ivrcall.QueueOutcome
+	agent     string
+}
+
+func (m *fakeMedia) Announce(_ context.Context, _ ivr.Call, prompt string, _ *drachtio.Request, _ *drachtio.Response) {
+	m.announced = prompt
+}
+func (m *fakeMedia) Queue(context.Context, ivr.Call, acd.Queue, *drachtio.Request, *drachtio.Response) (ivrcall.QueueOutcome, string) {
+	return m.outcome, m.agent
+}
+
+type hours ivr.BusinessHours
+
+func (h hours) Status(context.Context, time.Time) (ivr.BusinessHours, error) {
+	return ivr.BusinessHours(h), nil
+}
+
+type noPrompts struct{}
+
+func (noPrompts) Prompt(context.Context, string) (string, error) { return "", nil }
+
+type calls map[string]string
+
+func (c calls) SetStatus(_ context.Context, id, s string) error { c[id+":status"] = s; return nil }
+func (c calls) Retarget(_ context.Context, id, to string) error { c[id+":to"] = to; return nil }
+func (c calls) End(_ context.Context, id, s string, _ time.Time) error {
+	c[id+":status"] = s
+	return nil
+}
+
+func TestRoute(t *testing.T) {
+	ctx := context.Background()
+	a, q, _ := setup(t, regs{"1001": "<sip:1001@h>"}, "1001")
+	call := func() *dispatch.Call {
+		return &dispatch.Call{ID: "c", Caller: "5551234", Route: dialplan.Route{Type: dialplan.Queue, Target: q.ID}}
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	m := &fakeMedia{}
+	c := calls{}
+	(&Route{Agents: a, Media: m, Hours: hours(ivr.Closed), Prompts: noPrompts{}, Calls: c, Log: log}).Handle(ctx, call(), nil, nil)
+	if m.announced != ivr.SayPrefix+defaultPrompts["company_closed"] || c["c:status"] != "missed" {
+		t.Fatalf("closed: %q %v", m.announced, c)
+	}
+
+	empty, eq, _ := setup(t, regs{}, "1001")
+	m, c = &fakeMedia{}, calls{}
+	cl := call()
+	cl.Route.Target = eq.ID
+	(&Route{Agents: empty, Media: m, Hours: hours(ivr.Open), Prompts: noPrompts{}, Calls: c, Log: log}).Handle(ctx, cl, nil, nil)
+	if m.announced != ivr.SayPrefix+defaultPrompts["no_agents_online"] || c["c:status"] != "missed" {
+		t.Fatalf("no agents: %q %v", m.announced, c)
+	}
+
+	m, c = &fakeMedia{outcome: ivrcall.QueueConnected, agent: "1001"}, calls{}
+	(&Route{Agents: a, Media: m, Hours: hours(ivr.Open), Prompts: noPrompts{}, Calls: c, Log: log}).Handle(ctx, call(), nil, nil)
+	if c["c:to"] != "agent:1001" || c["c:status"] != "ended" {
+		t.Fatalf("connected: %v", c)
+	}
+}

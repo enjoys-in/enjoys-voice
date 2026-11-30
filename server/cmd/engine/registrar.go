@@ -7,6 +7,7 @@ import (
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
 	"github.com/enjoys-in/enjoys-voice/api/internal/config"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/queues"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/registrar"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/sipauth"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
@@ -44,6 +45,8 @@ func newSIPSecurity(cfg config.SIPConfig, jwtSecret string, db *gorm.DB, valkey 
 	return sec, nil
 }
 
-func newRegistrar(sec *sipSecurity, db *gorm.DB, valkey cache.Cache, log *slog.Logger) *registrar.Registrar {
-	return registrar.New(store.NewUserDirectory(db), store.NewRegistrations(valkey), sec.auth, sec.guard, log)
+func newRegistrar(sec *sipSecurity, db *gorm.DB, valkey cache.Cache, agents *queues.Agents, log *slog.Logger) *registrar.Registrar {
+	r := registrar.New(store.NewUserDirectory(db), store.NewRegistrations(valkey), sec.auth, sec.guard, log)
+	r.OnPresence(agents.PresenceChanged)
+	return r
 }

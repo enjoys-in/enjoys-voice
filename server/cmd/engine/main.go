@@ -56,11 +56,13 @@ func main() {
 		if err != nil {
 			fatal(log, "sip security", err)
 		}
+		rdb := newValkeyClient(cfg, log)
+		agents := newQueueAgents(ecfg, rdb, valkey, log)
 		if ecfg.Registrar {
-			e.Route("REGISTER", newRegistrar(sec, db, valkey, log).Handle)
+			e.Route("REGISTER", newRegistrar(sec, db, valkey, agents, log).Handle)
 		}
 		if ecfg.Invite {
-			e.Route("INVITE", newCallRouter(ecfg, sec, db, valkey, newPublisher(cfg, log), log, e.SIP, e.Media).HandleInvite)
+			e.Route("INVITE", newCallRouter(ecfg, sec, db, valkey, rdb, agents, log, e.SIP, e.Media).HandleInvite)
 		}
 	}
 

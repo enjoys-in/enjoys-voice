@@ -12,13 +12,16 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivrcall"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/prompt"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/queues"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/schedule"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
+	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
 )
 
-func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, hours *schedule.Hours, pub *events.Publisher, log *slog.Logger, media func() *mrf.MediaServer) *ivrcall.Service {
+func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, hours *schedule.Hours, pub *events.Publisher, agents *queues.Agents,
+	log *slog.Logger, sip func() *drachtio.Client, media func() *mrf.MediaServer) *ivrcall.Service {
 	c := cfg.IVR
 	policy := connector.Policy{AllowPrivate: c.HTTPAllowPrivate, AllowedHosts: c.HTTPAllowedHosts, Timeout: c.HTTPTimeout}
 	connectors := repository.NewConnectorRepository(db)
@@ -33,6 +36,12 @@ func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, hours *sch
 			MaxSeconds: c.VoicemailMaxSeconds,
 		},
 		AIStream: ivrcall.StreamConfig{Enabled: c.AIStreamEnabled, Address: c.AIStreamAddress, Token: c.AIStreamToken},
+		Queue: ivrcall.QueueConfig{
+			MOH:         cfg.Queues.MOH,
+			RingTimeout: cfg.Queues.RingTimeout,
+			MaxWait:     cfg.Queues.MaxWait,
+			Domain:      cfg.SIP.Realm,
+		},
 	}, ivrcall.Deps{
 		Media:      media,
 		Flows:      store.NewFlows(db, valkey),
@@ -53,6 +62,8 @@ func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, hours *sch
 			SoundsPath: cfg.SoundsPath,
 		},
 		Events: pub,
+		SIP:    sip,
+		Agents: agents,
 		Log:    log,
 	})
 }

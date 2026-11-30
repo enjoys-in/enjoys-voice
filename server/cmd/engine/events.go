@@ -7,12 +7,16 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
 	"github.com/enjoys-in/enjoys-voice/api/internal/config"
-	"github.com/enjoys-in/enjoys-voice/api/internal/engine/events"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/acd"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/queues"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 )
 
-// newPublisher connects the call-event publisher to the shared Valkey.
-func newPublisher(cfg *config.Config, log *slog.Logger) *events.Publisher {
+// newValkeyClient is the engine's own connection to the shared Valkey, for
+// pub/sub and the queue state scripts.
+func newValkeyClient(cfg *config.Config, log *slog.Logger) *redis.Client {
 	opts := &redis.Options{Addr: cfg.ValkeyAddr, Username: cfg.ValkeyUser, Password: cfg.ValkeyPass, DB: cfg.ValkeyDB}
 	if cfg.ValkeyURL != "" {
 		parsed, err := redis.ParseURL(cfg.ValkeyURL)
@@ -21,12 +25,16 @@ func newPublisher(cfg *config.Config, log *slog.Logger) *events.Publisher {
 		}
 		opts = parsed
 	}
-	opts.PoolSize = 4
+	opts.PoolSize = 8
 	client := redis.NewClient(opts)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := client.Ping(ctx).Err(); err != nil {
-		fatal(log, "connect valkey for events", err)
+		fatal(log, "connect valkey", err)
 	}
-	return events.NewPublisher(client, log)
+	return client
+}
+
+func newQueueAgents(cfg config.EngineConfig, rdb *redis.Client, valkey cache.Cache, log *slog.Logger) *queues.Agents {
+	return queues.NewAgents(acd.NewStore(rdb), acd.ParseQueues(cfg.Queues.Definitions), store.NewRegistrations(valkey), log)
 }

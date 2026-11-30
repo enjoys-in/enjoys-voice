@@ -32,9 +32,20 @@ type EngineConfig struct {
 
 	SIP     SIPConfig
 	Routing RoutingConfig
+	Queues  QueuesConfig
 	Trunk   EngineTrunkConfig
 	Billing EngineBillingConfig
 	IVR     IVRConfig
+}
+
+// QueuesConfig mirrors the Node engine's queue settings.
+type QueuesConfig struct {
+	Enabled bool
+	// Definitions is QUEUES: "id:Name:ext1,ext2[:strategy]" entries joined by ";".
+	Definitions string
+	MOH         string
+	RingTimeout time.Duration
+	MaxWait     time.Duration
 }
 
 // EngineTrunkConfig is the PSTN trunk; no host means no trunk.
@@ -156,6 +167,13 @@ func LoadEngine() EngineConfig {
 			TrunkSources:     append(getEnvList("TRUNK_HOST"), getEnvList("TRUNK_INBOUND_IPS")...),
 			RuleCacheTTL:     getEnvDuration("ENGINE_RULE_CACHE_TTL", 15*time.Second),
 			RingTimeout:      getEnvDuration("ENGINE_RING_TIMEOUT", 15*time.Second),
+		},
+		Queues: QueuesConfig{
+			Enabled:     getEnv("QUEUE_ENABLED", "true") != "false",
+			Definitions: getEnv("QUEUES", ""),
+			MOH:         strings.TrimSpace(getEnv("QUEUE_MOH", "local_stream://moh")),
+			RingTimeout: time.Duration(getEnvInt("QUEUE_RING_TIMEOUT_SECS", 20)) * time.Second,
+			MaxWait:     time.Duration(getEnvInt("QUEUE_MAX_WAIT_SECS", 300)) * time.Second,
 		},
 		Trunk: EngineTrunkConfig{
 			Name:         getEnv("TRUNK_NAME", "custom"),
