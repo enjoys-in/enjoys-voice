@@ -43,13 +43,13 @@ import { APP_VERSION } from "../lib/app-meta";
 import { CallStatus, type ConferenceControl } from "../types";
 
 const IvrStudio = lazy(() =>
-  import("../admin/ivr/components/IvrStudio").then((m) => ({ default: m.IvrStudio })),
+  import("../control-plane/ivr/components/IvrStudio").then((m) => ({ default: m.IvrStudio })),
 );
 const RoutingTab = lazy(() =>
-  import("../admin/components/RoutingTab").then((m) => ({ default: m.RoutingTab })),
+  import("../control-plane/components/RoutingTab").then((m) => ({ default: m.RoutingTab })),
 );
 const AiAgentsTab = lazy(() =>
-  import("../admin/components/AiAgentsTab").then((m) => ({ default: m.AiAgentsTab })),
+  import("../control-plane/components/AiAgentsTab").then((m) => ({ default: m.AiAgentsTab })),
 );
 const CallsScreen = lazy(() =>
   import("./screens/CallsScreen").then((m) => ({ default: m.CallsScreen })),
@@ -411,7 +411,7 @@ export function AppShell({ initialExtension }: AppShellProps) {
         title: "Workspace",
         items: [
           { id: "settings", label: "Settings", icon: Settings },
-          { id: "control-plane", label: "Control Plane", icon: Shield, href: "/admin" },
+          { id: "control-plane", label: "Control Plane", icon: Shield, href: "/control-plane" },
         ],
       },
     ],

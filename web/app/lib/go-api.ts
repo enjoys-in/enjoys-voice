@@ -10,7 +10,7 @@
  */
 import { getGoApiBase } from "./runtime-config";
 import { cachedGet, invalidateCache } from "./request-cache";
-import type { IvrFlow, IvrFlowSummary } from "../admin/ivr/ivr.types";
+import type { IvrFlow, IvrFlowSummary } from "../control-plane/ivr/ivr.types";
 import type { CallRecord } from "../types";
 
 export interface GoEnvelope<T> {
@@ -282,6 +282,32 @@ function toVoicemailRecord(v: GoVoicemail): VoicemailRecord {
     transcript: v.transcript || undefined,
     transcriptStatus: status === "pending" || status === "done" || status === "failed" ? status : undefined,
   };
+}
+
+/** A cloud PSTN provider and where it terminates SIP calls (absent when off). */
+export interface CloudTrunk {
+  name: string;
+  enabled: boolean;
+  sip?: { host: string; port: number; transport: string; callerId?: string };
+}
+
+/** A test call: answerUrl serves the call's script, or instructions inline it (TwiML / NCCO). */
+export interface CloudTrunkCall {
+  to: string;
+  from?: string;
+  answerUrl?: string;
+  instructions?: string;
+}
+
+export interface CloudTrunkSms {
+  to: string;
+  from?: string;
+  text: string;
+}
+
+export interface CloudTrunkResult {
+  id: string;
+  status: string;
 }
 
 /** Phone → Browser forwarding: calls to `number` (else the account mobile) go to `target`. */
@@ -1294,6 +1320,25 @@ export const goApi = {
   },
   getSystemConfig(): Promise<Record<string, string | number | boolean>> {
     return rawGoRequest(`/system/config`);
+  },
+
+  // Cloud PSTN providers (admin). Turned on with server env, so read-only here.
+  cloudTrunks: {
+    list(): Promise<CloudTrunk[]> {
+      return rawGoRequest<CloudTrunk[]>(`/cloud-trunks`);
+    },
+    testCall(provider: string, body: CloudTrunkCall): Promise<CloudTrunkResult> {
+      return rawGoRequest<CloudTrunkResult>(`/cloud-trunks/${encodeURIComponent(provider)}/originate`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+    },
+    sendSms(provider: string, body: CloudTrunkSms): Promise<CloudTrunkResult> {
+      return rawGoRequest<CloudTrunkResult>(`/cloud-trunks/${encodeURIComponent(provider)}/sms`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+    },
   },
   getMetrics(): Promise<LiveMetrics> {
     return rawGoRequest<LiveMetrics>(`/metrics`);

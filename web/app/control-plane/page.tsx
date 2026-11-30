@@ -21,6 +21,7 @@ import {
   Waypoints,
   Webhook,
   Bot,
+  Cloud,
 } from "lucide-react";
 import { WorkspaceShell, type NavGroup } from "../components/layout/WorkspaceShell";
 import { StatusBadge } from "../components/ui/saas-kit";
@@ -42,6 +43,7 @@ import { HoursTab } from "./components/HoursTab";
 import { RoutingTab } from "./components/RoutingTab";
 import { WebhooksTab } from "./components/WebhooksTab";
 import { AiAgentsTab } from "./components/AiAgentsTab";
+import { CloudTrunksTab } from "./components/CloudTrunksTab";
 import { VoicemailScreen } from "../components/screens/VoicemailScreen";
 import type { CallRecord } from "../types";
 
@@ -54,6 +56,7 @@ type Tab =
   | "customization"
   | "rates"
   | "trunks"
+  | "cloudtrunks"
   | "queues"
   | "hours"
   | "apikeys"
@@ -139,12 +142,13 @@ export default function AdminPage() {
       {
         title: "Voice & Routing",
         items: [
-          { id: "ivr-link", label: "IVR Studio", icon: PhoneIncoming, href: "/admin/ivr" },
+          { id: "ivr-link", label: "IVR Studio", icon: PhoneIncoming, href: "/control-plane/ivr" },
           { id: "routing", label: "Call Routing", icon: Waypoints },
           { id: "aiagents", label: "AI Agents", icon: Bot },
           { id: "queues", label: "Queues", icon: Headphones },
           { id: "hours", label: "Working Hours", icon: Clock },
           { id: "trunks", label: "Trunks", icon: Radio },
+          { id: "cloudtrunks", label: "Cloud Trunks", icon: Cloud },
         ],
       },
       {
@@ -220,6 +224,7 @@ export default function AdminPage() {
         {tab === "customization" && <CustomizationTab />}
         {tab === "rates" && <RatesTab />}
         {tab === "trunks" && <TrunksTab />}
+        {tab === "cloudtrunks" && <CloudTrunksTab />}
         {tab === "queues" && <QueuesTab />}
         {tab === "hours" && <HoursTab users={users} />}
         {tab === "apikeys" && <ApiKeysTab />}

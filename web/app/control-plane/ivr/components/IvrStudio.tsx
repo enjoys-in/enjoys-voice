@@ -1,6 +1,6 @@
 /**
  * Reusable IVR Studio — manages flow list + full-canvas visual builder.
- * Embedded directly inside the main SaaS workspace AND the /admin/ivr route.
+ * Embedded directly inside the main SaaS workspace AND the /control-plane/ivr route.
  */
 "use client";
 

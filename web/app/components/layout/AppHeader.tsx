@@ -20,7 +20,7 @@ export function AppHeader({ onQuickDial }: { onQuickDial?: () => void }) {
         </Button>
       )}
       <Link
-        href="/admin"
+        href="/control-plane"
         className={buttonVariants({ variant: "outline", size: "sm" })}
         title={user.isAdmin ? "Open Control Plane" : "Open your Control Plane"}
       >

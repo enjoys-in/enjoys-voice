@@ -14,7 +14,7 @@ export default function IvrPage() {
       {!editing && (
         <header className="flex h-13 shrink-0 items-center justify-between border-b border-border/60 bg-background/85 px-4 backdrop-blur-md sm:px-6">
           <div className="flex items-center gap-3">
-            <Link href="/admin" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+            <Link href="/control-plane" className={buttonVariants({ variant: "ghost", size: "sm" })}>
               <ArrowLeft className="h-4 w-4" />
               Control Plane
             </Link>
