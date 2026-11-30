@@ -31,6 +31,9 @@ func (m *memCache) Set(_ context.Context, k, v string, _ time.Duration) error {
 	return nil
 }
 func (m *memCache) Del(_ context.Context, ks ...string) error { return nil }
+func (m *memCache) IncrBy(_ context.Context, _ string, d int64, _ time.Duration) (int64, error) {
+	return d, nil
+}
 func (m *memCache) Exists(_ context.Context, k string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

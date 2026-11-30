@@ -198,7 +198,7 @@ export function AppShell({ initialExtension }: AppShellProps) {
         if (cancelled) return;
         const { sipConfig: sip, ...profile } = me;
         setUser(profile);
-        if (sip) setSipConfig(sip);
+        if (sip) setSipConfig({ ...sip, password: sip.password ?? profile.extension });
       })
       .catch(() => {});
     return () => {
@@ -248,14 +248,14 @@ export function AppShell({ initialExtension }: AppShellProps) {
   }, [activeCall, isRecording, finishRecording]);
 
   useEffect(() => {
-    if (isAuthenticated && user && sipConfig) {
+    if (isAuthenticated && user && sipConfig?.password) {
       connect(user.extension);
-      register(user.extension, user.extension, sipConfig.sipWsUrl, sipConfig.domain, displayName);
+      register(user.extension, sipConfig.password, sipConfig.sipWsUrl, sipConfig.domain, displayName);
       refreshVoicemails();
     }
     return () => disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAuthenticated, user?.extension, sipConfig?.sipWsUrl]);
+  }, [isAuthenticated, user?.extension, sipConfig?.sipWsUrl, sipConfig?.password]);
 
   useEffect(() => {
     return onMessage((msg) => {
@@ -314,8 +314,8 @@ export function AppShell({ initialExtension }: AppShellProps) {
   useEffect(() => {
     if (prevDisplayNameRef.current === displayName) return;
     prevDisplayNameRef.current = displayName;
-    if (isAuthenticated && user && sipConfig) {
-      register(user.extension, user.extension, sipConfig.sipWsUrl, sipConfig.domain, displayName);
+    if (isAuthenticated && user && sipConfig?.password) {
+      register(user.extension, sipConfig.password, sipConfig.sipWsUrl, sipConfig.domain, displayName);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [displayName]);

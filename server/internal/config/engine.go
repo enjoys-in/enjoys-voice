@@ -26,7 +26,8 @@ type EngineConfig struct {
 	LogLevel     string
 	LogFormat    string
 
-	IVR IVRConfig
+	IVR       IVRConfig
+	Registrar RegistrarConfig
 }
 
 type IVRConfig struct {
@@ -54,6 +55,22 @@ type IVRConfig struct {
 	AIStreamEnabled bool
 	AIStreamAddress string
 	AIStreamToken   string
+}
+
+type RegistrarConfig struct {
+	// Enabled routes REGISTER to the engine's registrar.
+	Enabled     bool
+	RequireAuth bool
+	Realm       string
+	SecretKey   string
+
+	RateLimit   int
+	RateWindow  time.Duration
+	BanAfter    int
+	BanWindow   time.Duration
+	BanDuration time.Duration
+	FirewallCmd string
+	TrustedIPs  []string
 }
 
 func LoadEngine() EngineConfig {
@@ -99,6 +116,19 @@ func LoadEngine() EngineConfig {
 			AIStreamEnabled:     getEnvBool("MEDIA_STREAM_ENABLED", false),
 			AIStreamAddress:     net.JoinHostPort(listenHost, getEnv("MEDIA_STREAM_WS_PORT", "3004")),
 			AIStreamToken:       getEnv("MEDIA_STREAM_AUTH_TOKEN", ""),
+		},
+		Registrar: RegistrarConfig{
+			Enabled:     getEnvBool("ENGINE_REGISTRAR", false),
+			RequireAuth: !strings.EqualFold(getEnv("ENGINE_SIP_AUTH", "required"), "off"),
+			Realm:       getEnv("SIP_DOMAIN", getEnv("DOMAIN", "localhost")),
+			SecretKey:   getEnv("SIP_SECRET_KEY", ""),
+			RateLimit:   getEnvInt("SIP_RATE_LIMIT", 30),
+			RateWindow:  time.Duration(getEnvInt("SIP_RATE_WINDOW_MS", 60000)) * time.Millisecond,
+			BanAfter:    getEnvInt("SIP_BAN_THRESHOLD", 10),
+			BanWindow:   time.Duration(getEnvInt("SIP_BAN_WINDOW_MS", 600000)) * time.Millisecond,
+			BanDuration: time.Duration(getEnvInt("SIP_BAN_DURATION_MS", 3600000)) * time.Millisecond,
+			FirewallCmd: getEnv("SIP_FIREWALL_CMD", ""),
+			TrustedIPs:  getEnvList("SIP_TRUSTED_IPS"),
 		},
 	}
 }

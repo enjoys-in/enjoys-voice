@@ -100,6 +100,7 @@ func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool
 			// Current-session profile / validator (UI calls this on boot).
 			protected.GET("/auth/me", h.Auth.Me)
 			protected.PATCH("/auth/me", h.Auth.UpdateMe)
+			protected.POST("/auth/me/sip-password", h.Auth.RotateSipPassword)
 
 			protected.GET("/lookup/:phone", h.User.Lookup)
 

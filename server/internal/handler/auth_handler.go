@@ -15,11 +15,12 @@ import (
 )
 
 type AuthHandler struct {
-	authSvc service.AuthService
-	otpSvc  service.OTPService
-	tokens  *token.Manager
-	sip     config.SipConfig
-	cookie  config.CookieConfig
+	authSvc  service.AuthService
+	otpSvc   service.OTPService
+	tokens   *token.Manager
+	sip      config.SipConfig
+	cookie   config.CookieConfig
+	sipCreds service.SipCredentialService
 }
 
 func NewAuthHandler(as service.AuthService, os service.OTPService, tm *token.Manager, sip config.SipConfig, cookie config.CookieConfig) *AuthHandler {
@@ -90,7 +91,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	}
 
 	h.setAuthCookies(c, pair)
-	response.Success(c, "Login successful", h.authPayload(user, pair))
+	response.Success(c, "Login successful", h.authPayload(c, user, pair))
 }
 
 func (h *AuthHandler) Signup(c *gin.Context) {
@@ -113,7 +114,7 @@ func (h *AuthHandler) Signup(c *gin.Context) {
 	}
 
 	h.setAuthCookies(c, pair)
-	response.Created(c, "Account created", h.authPayload(user, pair))
+	response.Created(c, "Account created", h.authPayload(c, user, pair))
 }
 
 // RequestOTP sends a one-time verification code over SMS. For signup the number
@@ -162,7 +163,7 @@ func (h *AuthHandler) SignupVerify(c *gin.Context) {
 	}
 
 	h.setAuthCookies(c, pair)
-	response.Created(c, "Account created", h.authPayload(user, pair))
+	response.Created(c, "Account created", h.authPayload(c, user, pair))
 }
 
 // LoginOTP completes passwordless mobile+OTP login, issuing tokens on a valid
@@ -187,7 +188,7 @@ func (h *AuthHandler) LoginOTP(c *gin.Context) {
 	}
 
 	h.setAuthCookies(c, pair)
-	response.Success(c, "Login successful", h.authPayload(user, pair))
+	response.Success(c, "Login successful", h.authPayload(c, user, pair))
 }
 
 // mapOTPError translates OTP service sentinels to HTTP statuses.
@@ -271,12 +272,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		"username":  user.Username,
 		"mobile":    user.Mobile,
 		"isAdmin":   middleware.IsAdmin(c),
-		"sipConfig": gin.H{
-			"wsUrl":        h.sip.WsURL(),
-			"sipWsUrl":     h.sip.SipWsURL(),
-			"domain":       h.sip.Domain,
-			"trunkEnabled": h.sip.TrunkEnabled,
-		},
+		"sipConfig": h.sipConfig(c, user.Extension),
 	})
 }
 
@@ -358,7 +354,7 @@ func sameSite(mode string) http.SameSite {
 }
 
 // authPayload builds the login/signup response: tokens, user and SIP config.
-func (h *AuthHandler) authPayload(user *models.User, pair *token.Pair) gin.H {
+func (h *AuthHandler) authPayload(c *gin.Context, user *models.User, pair *token.Pair) gin.H {
 	return gin.H{
 		"token":        pair.AccessToken,
 		"refreshToken": pair.RefreshToken,
@@ -369,11 +365,6 @@ func (h *AuthHandler) authPayload(user *models.User, pair *token.Pair) gin.H {
 			"username":  user.Username,
 			"mobile":    user.Mobile,
 		},
-		"sipConfig": gin.H{
-			"wsUrl":        h.sip.WsURL(),
-			"sipWsUrl":     h.sip.SipWsURL(),
-			"domain":       h.sip.Domain,
-			"trunkEnabled": h.sip.TrunkEnabled,
-		},
+		"sipConfig": h.sipConfig(c, user.Extension),
 	}
 }

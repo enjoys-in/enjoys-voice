@@ -18,6 +18,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
 	"github.com/enjoys-in/enjoys-voice/api/internal/router"
 	"github.com/enjoys-in/enjoys-voice/api/internal/service"
+	"github.com/enjoys-in/enjoys-voice/api/internal/sipsecret"
 	"github.com/enjoys-in/enjoys-voice/api/internal/token"
 	"github.com/enjoys-in/enjoys-voice/api/internal/tts"
 	"github.com/enjoys-in/enjoys-voice/api/internal/twilio"
@@ -181,6 +182,12 @@ func main() {
 		Tts:            handler.NewTtsHandler(ttsSvc),
 		Transcript:     handler.NewTranscriptHandler(transcriptSvc),
 	}
+
+	sipBox, err := sipsecret.New(sipsecret.Key(os.Getenv("SIP_SECRET_KEY"), cfg.JWTSecret))
+	if err != nil {
+		log.Fatalf("Failed to set up SIP credentials: %v", err)
+	}
+	handlers.Auth.WithSipCredentials(service.NewSipCredentialService(repository.NewSipCredentialRepository(db), sipBox))
 
 	// ─── Ensure upload dir ───────────────────────────────
 	if err := os.MkdirAll(cfg.UploadDir, 0755); err != nil {

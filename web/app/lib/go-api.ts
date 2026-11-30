@@ -199,6 +199,7 @@ export interface AuthSipConfig {
   sipWsUrl: string;
   domain: string;
   trunkEnabled: boolean;
+  password?: string;
 }
 
 export interface AuthResult {

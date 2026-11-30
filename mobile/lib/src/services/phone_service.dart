@@ -12,7 +12,7 @@ import '../models/call.dart';
 ///
 /// Registration mirrors the web client exactly:
 ///   transport = sipConfig.sipWsUrl, realm = sipConfig.domain,
-///   authorizationUser = extension, password = extension (yes, same value),
+///   authorizationUser = extension, password = sipConfig.password,
 ///   AOR = sip:<extension>@<domain>, displayName = user name.
 class PhoneService extends ChangeNotifier implements SipUaHelperListener {
   PhoneService() {
@@ -55,7 +55,7 @@ class PhoneService extends ChangeNotifier implements SipUaHelperListener {
       ..transportType = TransportType.WS
       ..uri = 'sip:${user.extension}@${config.effectiveDomain}'
       ..authorizationUser = user.extension
-      ..password = user.extension // password == extension (matches web client)
+      ..password = config.password.isNotEmpty ? config.password : user.extension
       ..displayName = user.name.isNotEmpty ? user.name : user.extension
       ..userAgent = 'EnjoysVoice-Mobile/1.0'
       ..dtmfMode = DtmfMode.RFC2833

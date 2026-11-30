@@ -162,4 +162,5 @@ export interface SipConfig {
   wsUrl: string;
   sipWsUrl: string;
   domain: string;
+  password?: string;
 }

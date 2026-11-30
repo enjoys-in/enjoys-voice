@@ -54,6 +54,13 @@ func main() {
 	if ecfg.IVR.Enabled {
 		e.Route("INVITE", newIVR(ecfg, db, valkey, log, e.Media).HandleInvite)
 	}
+	if ecfg.Registrar.Enabled {
+		reg, err := newRegistrar(ecfg, cfg.JWTSecret, db, valkey, log)
+		if err != nil {
+			fatal(log, "registrar", err)
+		}
+		e.Route("REGISTER", reg.Handle)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

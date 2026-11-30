@@ -68,6 +68,7 @@ export function LoginScreen() {
         wsUrl: data.sipConfig.wsUrl,
         sipWsUrl: data.sipConfig.sipWsUrl,
         domain: data.sipConfig.domain,
+        password: data.sipConfig.password ?? data.user.extension,
       },
     );
   };
