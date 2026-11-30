@@ -75,6 +75,18 @@ describe('RedisFailureStore', () => {
     expect(await limiter.isLocked('+15550001')).toBe(true);
   });
 
+  test('after a failure it skips Redis for a while instead of retrying every call', async () => {
+    let attempts = 0;
+    const store = new RedisFailureStore('sip:abuse', () => { attempts++; return Promise.reject(new Error('down')); }, 1500, 30);
+    await store.isLocked('203.0.113.9');
+    await store.isLocked('203.0.113.9');
+    await store.incr('203.0.113.9', 60_000);
+    expect(attempts).toBe(1);
+    await new Promise((r) => setTimeout(r, 50));
+    await store.isLocked('203.0.113.9');
+    expect(attempts).toBe(2);
+  });
+
   test('falls back to memory when Redis hangs, without stalling', async () => {
     const store = new RedisFailureStore('conf:pin', () => new Promise(() => {}), 20);
     const started = Date.now();

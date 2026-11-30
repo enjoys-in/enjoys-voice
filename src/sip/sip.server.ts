@@ -5,7 +5,7 @@ import type { WidgetTokenClaims } from '@/core';
 import { SipStatus, CallStatus, CallDirection, UnreachableReason, CallNotifyEvent, CallNotifyReason } from '@/core/types';
 import { DatabaseService, TrunkService, AuditService, DialPlanService, RouteType } from '@/services';
 import type { DialResult, ConferenceService, QueueService, RoutingRuleRecord } from '@/services';
-import { PushService } from '@/services';
+import { PushService, RedisFailureStore } from '@/services';
 import type { RegistrationStore } from '@/services/registration';
 import type { RoutingOrchestrator } from '@/modules/routing';
 import { IVRSystem } from './ivr.system';
@@ -78,6 +78,7 @@ export class SipServer {
       banMs: config.sip.banDurationMs,
       firewallCmd: config.sip.firewallCmd,
       isTrusted: (ip) => this.trunk.isFromTrunk(ip) || config.sip.trustedIps.includes(ip),
+      store: new RedisFailureStore('sip:abuse'),
     });
   }
 
@@ -184,12 +185,12 @@ export class SipServer {
       try {
         const ip = req.source_address;
         // Banned source → refuse instantly, before any rate accounting or lookup.
-        if (this.abuse.isBanned(ip)) {
+        if (await this.abuse.isBanned(ip)) {
           res.send(SipStatus.Forbidden);
           return;
         }
         if (!this.checkSipRate(ip)) {
-          this.abuse.recordOffense(ip, 'register_flood');
+          void this.abuse.recordOffense(ip, 'register_flood');
           res.send(SipStatus.RateLimited);
           return;
         }
@@ -212,7 +213,7 @@ export class SipServer {
         if (!user) {
           console.log(`❌ SIP REGISTER: Unknown user "${username}" (available: ${this.db.getUsers().map(u => u.extension).join(',')})`);
           // Credential scanning — count it toward an IP ban.
-          this.abuse.recordOffense(ip, 'unknown_register');
+          void this.abuse.recordOffense(ip, 'unknown_register');
           res.send(SipStatus.Forbidden);
           return;
         }
@@ -237,7 +238,7 @@ export class SipServer {
           res.send(SipStatus.OK, { headers: { 'Contact': contact, 'Expires': expires.toString() } });
           // A valid registration clears this IP's offense tally so a real user
           // behind a shared NAT isn't punished for a scanner on the same address.
-          this.abuse.recordSuccess(ip);
+          void this.abuse.recordSuccess(ip);
 
           // Refresh this user's blocking/forwarding/PSTN detail from Postgres so
           // routing reflects any dashboard changes. Fire-and-forget: the 200 OK
@@ -263,12 +264,12 @@ export class SipServer {
       try {
         // Banned source → refuse instantly, before any rate accounting, routing,
         // DB lookup, or call-history write.
-        if (this.abuse.isBanned(ip)) {
+        if (await this.abuse.isBanned(ip)) {
           res.send(SipStatus.Forbidden);
           return;
         }
         if (!this.checkSipRate(ip)) {
-          this.abuse.recordOffense(ip, 'invite_flood');
+          void this.abuse.recordOffense(ip, 'invite_flood');
           res.send(SipStatus.RateLimited);
           return;
         }
@@ -320,7 +321,7 @@ export class SipServer {
           route = { ...route, type: RouteType.IVR };
         }
         if (!fromTrunk && !widgetClaims && !this.isInviteLegitimate(route, callingNumber)) {
-          this.abuse.recordOffense(ip, `unroutable:${route.type}`);
+          void this.abuse.recordOffense(ip, `unroutable:${route.type}`);
           console.warn(`🚫 Rejected INVITE ${callingNumber} → ${calledNumber} (${route.type}, src ${ip}) — not routable/spoofed`);
           this.audit.log('call_blocked', callingNumber, {
             to: calledNumber, reason: 'unroutable_or_spoofed', route: route.type,

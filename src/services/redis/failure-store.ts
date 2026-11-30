@@ -2,22 +2,26 @@ import { MemoryFailureStore, type FailureStore } from '@/core/failure-limiter';
 import { getRedis, type RedisConnection } from './client';
 
 const REDIS_TIMEOUT_MS = 1500;
+/** After a Redis failure, go straight to memory for this long instead of waiting on every request. */
+const RETRY_AFTER_MS = 30_000;
 const MAX_KEY_LENGTH = 64;
 
 /**
  * Failure counts in Redis so every server shares them and they survive a
  * restart. `INCR` + `PEXPIRE` run in one MULTI, so concurrent failures from
  * several servers count correctly. If Redis is down or slow the in-memory
- * store takes over, so a check never stalls a call.
+ * store takes over (and Redis is retried after a pause), so a check never
+ * stalls a call or a SIP request.
  */
 export class RedisFailureStore implements FailureStore {
   private readonly fallback = new MemoryFailureStore();
-  private warned = false;
+  private unavailableUntil = 0;
 
   constructor(
     private readonly prefix: string,
     private readonly connect: () => Promise<RedisConnection> = getRedis,
     private readonly timeoutMs = REDIS_TIMEOUT_MS,
+    private readonly retryAfterMs = RETRY_AFTER_MS,
   ) {}
 
   incr(key: string, windowMs: number): Promise<number> {
@@ -63,19 +67,16 @@ export class RedisFailureStore implements FailureStore {
   }
 
   private async run<T>(op: (redis: RedisConnection) => Promise<T>, fallback: () => Promise<T>): Promise<T> {
+    if (Date.now() < this.unavailableUntil) return fallback();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('timed out')), this.timeoutMs);
       });
-      const result = await Promise.race([this.connect().then(op), timeout]);
-      this.warned = false;
-      return result;
+      return await Promise.race([this.connect().then(op), timeout]);
     } catch (err: any) {
-      if (!this.warned) {
-        console.warn(`⚠️ Redis failure store (${this.prefix}) unavailable, using memory: ${err?.message}`);
-        this.warned = true;
-      }
+      console.warn(`⚠️ Redis failure store (${this.prefix}) unavailable, using memory for ${this.retryAfterMs / 1000}s: ${err?.message}`);
+      this.unavailableUntil = Date.now() + this.retryAfterMs;
       return fallback();
     } finally {
       clearTimeout(timer);
