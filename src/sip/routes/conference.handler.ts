@@ -1,7 +1,7 @@
 import { config } from '@/core';
 import type { CallContext, RouteHandler, RouteServices } from './types';
 import type { DialResult } from '@/services';
-import { RouteType } from '@/services';
+import { RouteType, conferenceRoomName } from '@/services';
 import { SipStatus } from '@/core/types';
 
 /**
@@ -47,6 +47,12 @@ export class ConferenceHandler implements RouteHandler {
     const room = services.conference.getRoom(roomId)
       ?? services.conference.ensureRoom(roomId, caller, callerName);
 
+    if (room.locked && room.participants.get(caller)?.state !== 'joined') {
+      console.warn(`🔒 Conference locked: ${caller} → ${roomId}`);
+      ctx.res.send(SipStatus.Forbidden, 'Conference Locked');
+      return true;
+    }
+
     // Enforce the per-room member cap (-1 = unlimited).
     if (config.conference.maxMembers >= 0) {
       const joined = Array.from(room.participants.values()).filter((p) => p.state === 'joined').length;
@@ -61,9 +67,8 @@ export class ConferenceHandler implements RouteHandler {
     services.db.updateCall(ctx.callId, { to: `conf:${roomId}`, direction: 'outbound' });
     console.log(`📞 Conference: ${caller} (${callerName}) joining room ${roomId}`);
 
-    const roomName = `conf-${roomId}`;
-    const ok = await services.ivr.joinConference(ctx.req, ctx.res, roomName, {
-      onJoined: () => services.conference.markJoined(roomId, caller, callerName),
+    const ok = await services.ivr.joinConference(ctx.req, ctx.res, conferenceRoomName(roomId), {
+      onJoined: (memberId) => services.conference.markJoined(roomId, caller, callerName, memberId),
       onLeft: () => services.conference.markLeft(roomId, caller),
     });
 

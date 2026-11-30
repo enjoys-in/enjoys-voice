@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { config, IVRCallState, Department, SAY_ONCE_PREFIX, type Voicemail } from '@/core';
 import { streamingConfig } from '@/trunk/streaming/config';
-import { DatabaseService, PromptCache, VoicemailTranscriber } from '@/services';
+import { DatabaseService, PromptCache, VoicemailTranscriber, type ConferenceMedia } from '@/services';
 import { runFlow, type FlowRunnerContext, type FlowRunnerHandlers, type FlowResult } from './ivr/flow-runner';
 import { collectDigits } from './ivr/dtmf';
 import { createConnectors, type Connectors } from './ivr/connectors';
@@ -19,7 +19,7 @@ const DEFAULT_DEPARTMENTS: Department[] = [
   { id: 'care', name: 'Customer Care', nameHi: 'ग्राहक सेवा', agents: ['1001', '1002', '1003'], queueName: 'care_queue', maxWait: 180, priority: 1 },
 ];
 
-export class IVRSystem {
+export class IVRSystem implements ConferenceMedia {
   private mrf: InstanceType<typeof Mrf>;
   private ms: Mrf.MediaServer | null = null;
   private departments: Department[];
@@ -528,7 +528,7 @@ export class IVRSystem {
     req: any,
     res: any,
     roomName: string,
-    hooks?: { onJoined?: () => void; onLeft?: () => void },
+    hooks?: { onJoined?: (memberId: string) => void; onLeft?: () => void },
   ): Promise<boolean> {
     if (!(await this.ensureConnected())) {
       if (!res.finalResponseSent) res.send(480, 'Temporarily Unavailable');
@@ -562,8 +562,8 @@ export class IVRSystem {
       dialog.on('destroy', () => { notifyLeft(); teardown(); });
       endpoint.on('destroy', () => { notifyLeft(); });
 
-      await endpoint.join(roomName, { profile: config.conference.profile });
-      try { hooks?.onJoined?.(); } catch { /* noop */ }
+      const { memberId } = await endpoint.join(roomName, { profile: config.conference.profile });
+      try { hooks?.onJoined?.(String(memberId)); } catch { /* noop */ }
       console.log(`✅ Conf: ${req.callingNumber || 'caller'} joined ${roomName} (channel=${endpoint.uuid})`);
       return true;
     } catch (err: any) {
@@ -1234,6 +1234,19 @@ export class IVRSystem {
     }
     console.log(`🎤 IVR: audio stream started (${params.mode}) [${params.callId ?? uuid}]`);
     return true;
+  }
+
+  async conferenceCommand(roomName: string, args: string): Promise<boolean> {
+    const reply = await this.fsApi(`conference ${roomName} ${args}`);
+    if (reply.startsWith('-ERR') || /not found|no active conferences/i.test(reply)) {
+      console.warn(`⚠️ Conference ${roomName} "${args}" failed: ${reply.trim()}`);
+      return false;
+    }
+    return true;
+  }
+
+  conferenceRecordingPath(roomId: string): string {
+    return `${config.ivr.recordingsDir}/conference/${roomId}/${Date.now()}.wav`;
   }
 
   /** Run a FreeSWITCH API command over the inbound ESL connection; '-ERR …' on failure or timeout. */

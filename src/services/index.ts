@@ -4,8 +4,10 @@ export { AuditService } from './audit.service';
 export { CallMetricsService } from './metrics.service';
 export type { MetricsSnapshot } from './metrics.service';
 export { DialPlanService, RouteType, findSipPeer } from './dialplan.service';
-export { ConferenceService } from './conference.service';
+export { ConferenceService, conferenceRoomName, parseConferenceControl } from './conference.service';
 export type {
+  ConferenceControl,
+  ConferenceMedia,
   ConferenceRoom,
   ConferenceParticipant,
   ConferenceParticipantState,

@@ -59,6 +59,7 @@ export interface ConferenceParticipant {
   name: string;
   state: "invited" | "ringing" | "joined" | "left";
   muted: boolean;
+  deaf: boolean;
   isHost: boolean;
 }
 
@@ -67,8 +68,18 @@ export interface ConferenceRoom {
   roomId: string;
   name: string;
   hostExtension: string;
+  locked: boolean;
+  recording: boolean;
   participants: ConferenceParticipant[];
 }
+
+/** Room/member control sent to the server (permissions are enforced there). */
+export type ConferenceControl =
+  | { action: "mute"; target: string; muted: boolean }
+  | { action: "deaf"; target: string; deaf: boolean }
+  | { action: "kick"; target: string }
+  | { action: "lock"; locked: boolean }
+  | { action: "record"; recording: boolean };
 
 /** An incoming invitation to join a conference room. */
 export interface ConferenceInvite {

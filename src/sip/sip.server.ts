@@ -160,6 +160,7 @@ export class SipServer {
     console.log('🔄 IVR: Connecting to FreeSWITCH...');
     this.ivr = new IVRSystem(this.srf, this.db, undefined, this.routing);
     if (this.notifyFn) this.ivr.setNotifier(this.notifyFn);
+    this.conference.attachMedia(this.ivr);
     const ok = await this.ivr.initialize();
     if (ok) {
       console.log('🎙️ IVR: Ready');

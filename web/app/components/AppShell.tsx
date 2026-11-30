@@ -40,7 +40,7 @@ import { useBrowserBridge } from "../hooks/useBrowserBridge";
 import { useIncomingCallAlerts } from "../hooks/useIncomingCallAlerts";
 import { goApi } from "../lib/go-api";
 import { APP_VERSION } from "../lib/app-meta";
-import { CallStatus } from "../types";
+import { CallStatus, type ConferenceControl } from "../types";
 
 const IvrStudio = lazy(() =>
   import("../admin/ivr/components/IvrStudio").then((m) => ({ default: m.IvrStudio })),
@@ -153,6 +153,16 @@ export function AppShell({ initialExtension }: AppShellProps) {
       }
     },
     [onStartConference, wsSend],
+  );
+
+  const onConferenceControl = useCallback(
+    (control: ConferenceControl) => {
+      const room = useConferenceStore.getState().room;
+      if (!room) return;
+      useConferenceStore.getState().setError(null);
+      wsSend({ type: "conference", roomId: room.roomId, ...control });
+    },
+    [wsSend],
   );
 
   const onAcceptConferenceInvite = useCallback(() => {
@@ -274,6 +284,8 @@ export function AppShell({ initialExtension }: AppShellProps) {
       } else if (msg.event === "closed") {
         if (store.room?.roomId === msg.roomId) store.setRoom(null);
         if (store.invite?.roomId === msg.roomId) store.setInvite(null);
+      } else if (msg.event === "error") {
+        store.setError(msg.message);
       }
     });
   }, [onMessage, joinConference, hangUp]);
@@ -379,6 +391,8 @@ export function AppShell({ initialExtension }: AppShellProps) {
           onToggleRecording={callIsBridge ? () => {} : handleToggleRecording}
           isRecording={callIsBridge ? false : isRecording}
           onAddParticipant={callIsBridge ? undefined : onAddParticipant}
+          onConferenceControl={onConferenceControl}
+          selfExtension={user?.extension}
         />
       )}
 

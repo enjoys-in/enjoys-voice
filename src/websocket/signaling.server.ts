@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { config, verifyAccessToken, parseCookies } from '@/core';
 import type { JwtClaims } from '@/core';
-import { DatabaseService } from '@/services';
+import { DatabaseService, parseConferenceControl } from '@/services';
 import type { MetricsSnapshot, AuditEntry, ConferenceService, QueueService } from '@/services';
 
 interface WsClient {
@@ -500,6 +500,8 @@ export class SignalingServer {
    *  - leave   {roomId}                    → caller leaves (also covered by the
    *            SIP BYE, but lets a pre-join invitee bow out).
    *  - roster  {roomId}                    → re-send the current roster.
+   *  - mute / deaf / kick / lock / record  → room and member controls
+   *            (permissions enforced by ConferenceService.control).
    */
   private handleConference(client: WsClient, msg: any): void {
     if (!client.authenticated) {
@@ -575,6 +577,23 @@ export class SignalingServer {
         this.send(client.ws, snapshot
           ? { type: 'conference_event', event: 'roster', roomId, room: snapshot }
           : { type: 'conference_event', event: 'closed', roomId });
+        break;
+      }
+
+      case 'mute':
+      case 'deaf':
+      case 'kick':
+      case 'lock':
+      case 'record': {
+        const control = parseConferenceControl(msg);
+        const roomId = String(msg.roomId ?? '').trim();
+        if (!control || !roomId) {
+          this.send(client.ws, { type: 'conference_event', event: 'error', message: 'Invalid conference control' });
+          return;
+        }
+        void this.conference.control(roomId, client.extension, control).then((error) => {
+          if (error) this.send(client.ws, { type: 'conference_event', event: 'error', message: error });
+        });
         break;
       }
 

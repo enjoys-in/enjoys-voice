@@ -18,8 +18,12 @@ export interface ConferenceParticipant {
   /** Epoch ms the participant's leg actually joined the room. */
   joinedAt?: number;
   muted: boolean;
+  /** Can't hear the room. */
+  deaf: boolean;
   /** True for the participant that created the room. */
   isHost: boolean;
+  /** FreeSWITCH conference member id, set once the leg is mixed in. */
+  memberId?: string;
 }
 
 export interface ConferenceRoom {
@@ -29,6 +33,10 @@ export interface ConferenceRoom {
   hostExtension: string;
   createdAt: number;
   participants: Map<string, ConferenceParticipant>;
+  /** No new members may join while locked. */
+  locked: boolean;
+  /** FreeSWITCH path of the active room recording, if any. */
+  recordingFile?: string;
 }
 
 /** Serializable participant shape pushed to clients over WebSocket. */
@@ -37,6 +45,7 @@ export interface ConferenceRosterEntry {
   name: string;
   state: ConferenceParticipantState;
   muted: boolean;
+  deaf: boolean;
   isHost: boolean;
 }
 
@@ -45,8 +54,41 @@ export interface ConferenceSnapshot {
   roomId: string;
   name: string;
   hostExtension: string;
+  locked: boolean;
+  recording: boolean;
   participants: ConferenceRosterEntry[];
 }
+
+/** Runs `conference <room> <args>` on the media server; resolves false on failure. */
+export interface ConferenceMedia {
+  conferenceCommand(roomName: string, args: string): Promise<boolean>;
+  /** FreeSWITCH path to record a room to. */
+  conferenceRecordingPath(roomId: string): string;
+}
+
+export type ConferenceControl =
+  | { action: 'mute'; target: string; muted: boolean }
+  | { action: 'deaf'; target: string; deaf: boolean }
+  | { action: 'kick'; target: string }
+  | { action: 'lock'; locked: boolean }
+  | { action: 'record'; recording: boolean };
+
+/** Validate an untrusted control message (e.g. from the signaling socket). */
+export function parseConferenceControl(msg: any): ConferenceControl | null {
+  const target = String(msg?.target ?? '').trim();
+  const flag = (v: unknown) => (typeof v === 'boolean' ? v : null);
+  switch (msg?.action) {
+    case 'mute': return target && flag(msg.muted) !== null ? { action: 'mute', target, muted: msg.muted } : null;
+    case 'deaf': return target && flag(msg.deaf) !== null ? { action: 'deaf', target, deaf: msg.deaf } : null;
+    case 'kick': return target ? { action: 'kick', target } : null;
+    case 'lock': return flag(msg.locked) !== null ? { action: 'lock', locked: msg.locked } : null;
+    case 'record': return flag(msg.recording) !== null ? { action: 'record', recording: msg.recording } : null;
+    default: return null;
+  }
+}
+
+/** FreeSWITCH conference name for a room id. */
+export const conferenceRoomName = (roomId: string) => `conf-${roomId}`;
 
 /**
  * In-memory registry of active multi-party conference rooms.
@@ -64,6 +106,12 @@ export interface ConferenceSnapshot {
  */
 export class ConferenceService extends EventEmitter {
   private rooms = new Map<string, ConferenceRoom>();
+  private media: ConferenceMedia | null = null;
+
+  /** Attach the media server that applies member/room controls. */
+  attachMedia(media: ConferenceMedia): void {
+    this.media = media;
+  }
 
   /** Generate a short, URL/SIP-safe room id (lowercase base36). */
   private generateId(): string {
@@ -82,9 +130,10 @@ export class ConferenceService extends EventEmitter {
       hostExtension: hostExt,
       createdAt: Date.now(),
       participants: new Map(),
+      locked: false,
     };
     room.participants.set(hostExt, {
-      extension: hostExt, name: hostName || hostExt, state: 'invited', muted: false, isHost: true,
+      extension: hostExt, name: hostName || hostExt, state: 'invited', muted: false, deaf: false, isHost: true,
     });
     this.rooms.set(room.id, room);
     this.emit('updated', room.id);
@@ -105,6 +154,7 @@ export class ConferenceService extends EventEmitter {
       hostExtension: callerExt,
       createdAt: Date.now(),
       participants: new Map(),
+      locked: false,
     };
     this.rooms.set(roomId, room);
     this.emit('updated', roomId);
@@ -138,6 +188,7 @@ export class ConferenceService extends EventEmitter {
       name: name || ext,
       state: 'invited',
       muted: existing?.muted ?? false,
+      deaf: existing?.deaf ?? false,
       isHost: existing?.isHost ?? false,
     });
     this.emit('updated', roomId);
@@ -151,7 +202,7 @@ export class ConferenceService extends EventEmitter {
   }
 
   /** Mark a participant as actively mixed into the room (called from the media path). */
-  markJoined(roomId: string, ext: string, name: string): void {
+  markJoined(roomId: string, ext: string, name: string, memberId?: string): void {
     const room = this.rooms.get(roomId);
     if (!room) return;
     const existing = room.participants.get(ext);
@@ -160,8 +211,10 @@ export class ConferenceService extends EventEmitter {
       name: name || existing?.name || ext,
       state: 'joined',
       joinedAt: Date.now(),
-      muted: existing?.muted ?? false,
+      muted: false,
+      deaf: false,
       isHost: existing?.isHost ?? room.participants.size === 0,
+      memberId,
     });
     this.emit('updated', roomId);
   }
@@ -184,6 +237,7 @@ export class ConferenceService extends EventEmitter {
       this.emit('closed', roomId);
       return;
     }
+    if (room.hostExtension === ext) this.promoteHost(room);
     this.emit('updated', roomId);
   }
 
@@ -192,11 +246,79 @@ export class ConferenceService extends EventEmitter {
     if (this.rooms.delete(roomId)) this.emit('closed', roomId);
   }
 
-  setMuted(roomId: string, ext: string, muted: boolean): void {
-    const p = this.rooms.get(roomId)?.participants.get(ext);
-    if (!p) return;
-    p.muted = muted;
+  /** Whether a new member may enter right now (the room isn't locked). */
+  isLocked(roomId: string): boolean {
+    return this.rooms.get(roomId)?.locked ?? false;
+  }
+
+  /**
+   * Apply a room/member control on behalf of `actor`. Any member may mute or
+   * unmute themselves; the host may also mute (never unmute) others, and alone
+   * may deafen, remove, lock and record. Returns an error message, or null.
+   */
+  async control(roomId: string, actor: string, c: ConferenceControl): Promise<string | null> {
+    const room = this.rooms.get(roomId);
+    if (!room || !room.participants.has(actor)) return 'Not a member of this room';
+    if (!this.media) return 'Conference controls are unavailable';
+    const isHost = room.hostExtension === actor;
+    const name = conferenceRoomName(room.id);
+
+    switch (c.action) {
+      case 'mute': {
+        if (c.target !== actor && !(isHost && c.muted)) return 'Only the host can mute others, and only members can unmute themselves';
+        const member = this.joinedMember(room, c.target);
+        if (!member) return 'That member is not in the room';
+        if (!(await this.media.conferenceCommand(name, `${c.muted ? 'mute' : 'unmute'} ${member.memberId}`))) return 'Mute failed';
+        member.muted = c.muted;
+        break;
+      }
+      case 'deaf': {
+        if (!isHost) return 'Only the host can do that';
+        const member = this.joinedMember(room, c.target);
+        if (!member) return 'That member is not in the room';
+        if (!(await this.media.conferenceCommand(name, `${c.deaf ? 'deaf' : 'undeaf'} ${member.memberId}`))) return 'Deafen failed';
+        member.deaf = c.deaf;
+        break;
+      }
+      case 'kick': {
+        if (!isHost || c.target === actor) return 'Only the host can remove others';
+        const member = this.joinedMember(room, c.target);
+        if (!member) return 'That member is not in the room';
+        if (!(await this.media.conferenceCommand(name, `hup ${member.memberId}`))) return 'Remove failed';
+        return null;
+      }
+      case 'lock': {
+        if (!isHost) return 'Only the host can do that';
+        if (!(await this.media.conferenceCommand(name, c.locked ? 'lock' : 'unlock'))) return 'Lock failed';
+        room.locked = c.locked;
+        break;
+      }
+      case 'record': {
+        if (!isHost) return 'Only the host can do that';
+        if (c.recording === !!room.recordingFile) return null;
+        const file = c.recording ? this.media.conferenceRecordingPath(room.id) : room.recordingFile!;
+        if (!(await this.media.conferenceCommand(name, `recording ${c.recording ? 'start' : 'stop'} ${file}`))) return 'Recording failed';
+        room.recordingFile = c.recording ? file : undefined;
+        break;
+      }
+    }
     this.emit('updated', roomId);
+    return null;
+  }
+
+  private joinedMember(room: ConferenceRoom, ext: string): ConferenceParticipant | undefined {
+    const p = room.participants.get(ext);
+    return p?.state === 'joined' && p.memberId && /^\d+$/.test(p.memberId) ? p : undefined;
+  }
+
+  /** Hand the host role to the longest-joined member when the host leaves. */
+  private promoteHost(room: ConferenceRoom): void {
+    const next = Array.from(room.participants.values())
+      .filter((p) => p.state === 'joined')
+      .sort((a, b) => (a.joinedAt ?? 0) - (b.joinedAt ?? 0))[0];
+    if (!next) return;
+    next.isHost = true;
+    room.hostExtension = next.extension;
   }
 
   /** Public, serializable view of a room for pushing to clients. */
@@ -207,11 +329,14 @@ export class ConferenceService extends EventEmitter {
       roomId: room.id,
       name: room.name,
       hostExtension: room.hostExtension,
+      locked: room.locked,
+      recording: !!room.recordingFile,
       participants: Array.from(room.participants.values()).map((p) => ({
         extension: p.extension,
         name: p.name,
         state: p.state,
         muted: p.muted,
+        deaf: p.deaf,
         isHost: p.isHost,
       })),
     };

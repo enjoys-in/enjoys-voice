@@ -1,0 +1,96 @@
+import { describe, expect, test } from 'bun:test';
+import { ConferenceService, parseConferenceControl } from '@/services/conference.service';
+
+function setup(opts: { fail?: boolean } = {}) {
+  const commands: string[] = [];
+  const svc = new ConferenceService();
+  svc.attachMedia({
+    conferenceCommand: async (room, args) => {
+      commands.push(`${room} ${args}`);
+      return !opts.fail;
+    },
+    conferenceRecordingPath: (id) => `/rec/conference/${id}/1.wav`,
+  });
+  const room = svc.createRoom('1001', 'Alice');
+  svc.addInvite(room.id, '1002', 'Bob');
+  svc.addInvite(room.id, '1003', 'Carol');
+  svc.markJoined(room.id, '1001', 'Alice', '1');
+  svc.markJoined(room.id, '1002', 'Bob', '2');
+  return { svc, roomId: room.id, name: `conf-${room.id}`, commands };
+}
+
+describe('ConferenceService.control', () => {
+  test('host mutes a member in FreeSWITCH and the roster reflects it', async () => {
+    const { svc, roomId, name, commands } = setup();
+    expect(await svc.control(roomId, '1001', { action: 'mute', target: '1002', muted: true })).toBeNull();
+    expect(commands).toEqual([`${name} mute 2`]);
+    expect(svc.snapshot(roomId)!.participants.find((p) => p.extension === '1002')!.muted).toBe(true);
+  });
+
+  test('only the member can unmute themselves', async () => {
+    const { svc, roomId, commands } = setup();
+    await svc.control(roomId, '1001', { action: 'mute', target: '1002', muted: true });
+    expect(await svc.control(roomId, '1001', { action: 'mute', target: '1002', muted: false })).not.toBeNull();
+    expect(await svc.control(roomId, '1002', { action: 'mute', target: '1002', muted: false })).toBeNull();
+    expect(commands.at(-1)).toEndWith('unmute 2');
+  });
+
+  test('non-hosts cannot deafen, remove, lock or record', async () => {
+    const { svc, roomId, commands } = setup();
+    for (const c of [
+      { action: 'deaf', target: '1001', deaf: true },
+      { action: 'kick', target: '1001' },
+      { action: 'lock', locked: true },
+      { action: 'record', recording: true },
+    ] as const) {
+      expect(await svc.control(roomId, '1002', c)).not.toBeNull();
+    }
+    expect(commands).toEqual([]);
+  });
+
+  test('outsiders and members who have not joined are rejected', async () => {
+    const { svc, roomId } = setup();
+    expect(await svc.control(roomId, '9999', { action: 'lock', locked: true })).not.toBeNull();
+    expect(await svc.control(roomId, '1001', { action: 'mute', target: '1003', muted: true })).not.toBeNull();
+  });
+
+  test('kick hangs up the member; lock and record toggle room state', async () => {
+    const { svc, roomId, name, commands } = setup();
+    await svc.control(roomId, '1001', { action: 'kick', target: '1002' });
+    await svc.control(roomId, '1001', { action: 'lock', locked: true });
+    await svc.control(roomId, '1001', { action: 'record', recording: true });
+    await svc.control(roomId, '1001', { action: 'record', recording: false });
+    expect(commands).toEqual([
+      `${name} hup 2`,
+      `${name} lock`,
+      `${name} recording start /rec/conference/${roomId}/1.wav`,
+      `${name} recording stop /rec/conference/${roomId}/1.wav`,
+    ]);
+    expect(svc.isLocked(roomId)).toBe(true);
+    expect(svc.snapshot(roomId)!.recording).toBe(false);
+  });
+
+  test('a failed media command leaves the roster unchanged', async () => {
+    const { svc, roomId } = setup({ fail: true });
+    expect(await svc.control(roomId, '1001', { action: 'lock', locked: true })).not.toBeNull();
+    expect(svc.isLocked(roomId)).toBe(false);
+  });
+
+  test('the longest-joined member becomes host when the host leaves', () => {
+    const { svc, roomId } = setup();
+    svc.markLeft(roomId, '1001');
+    const snap = svc.snapshot(roomId)!;
+    expect(snap.hostExtension).toBe('1002');
+    expect(snap.participants.find((p) => p.extension === '1002')!.isHost).toBe(true);
+  });
+});
+
+describe('parseConferenceControl', () => {
+  test('accepts well-formed controls and rejects the rest', () => {
+    expect(parseConferenceControl({ action: 'mute', target: '1002', muted: true })).toEqual({ action: 'mute', target: '1002', muted: true });
+    expect(parseConferenceControl({ action: 'mute', target: '1002', muted: 'yes' })).toBeNull();
+    expect(parseConferenceControl({ action: 'kick' })).toBeNull();
+    expect(parseConferenceControl({ action: 'lock', locked: false })).toEqual({ action: 'lock', locked: false });
+    expect(parseConferenceControl({ action: 'drop_table' })).toBeNull();
+  });
+});
