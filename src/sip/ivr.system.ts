@@ -953,7 +953,7 @@ export class IVRSystem {
     const handlers: FlowRunnerHandlers = {
       play: (file) => this.playSafe(endpoint, file),
       collect: (prompt, opts) => this.promptAndCollect(endpoint, prompt, opts),
-      collectDigits: (prompt, opts) => collectDigits(endpoint, prompt, opts),
+      collectDigits: async (prompt, opts) => collectDigits(endpoint, await this.prompts.resolve(prompt), opts),
       voicemail: async (mailbox, opts) => {
         await this.captureVoicemail(endpoint, mailbox, state.callerNumber, fromName, opts);
       },
