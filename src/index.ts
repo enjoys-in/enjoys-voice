@@ -103,7 +103,10 @@ class Application {
     // Shared multi-party conference registry. The SIP path writes join/leave
     // from the media leg; the signaling server reads the roster and sends
     // invites. A single instance is shared by both so they stay in lock-step.
-    this.conference = new ConferenceService();
+    this.conference = new ConferenceService({
+      pinMaxFailures: config.conference.pinMaxFailures,
+      pinLockoutMs: config.conference.pinLockoutMs,
+    });
     // Shared call-queue / ACD registry. The SIP path drives caller/agent state
     // from the media leg; the signaling server reads snapshots and toggles
     // agent availability. Agent presence is resolved from the registration

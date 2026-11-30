@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events';
 import crypto from 'crypto';
+import { FailureLimiter } from '@/core/failure-limiter';
 
 /**
  * State of a single participant within a conference room.
@@ -66,6 +67,12 @@ export const PIN_LENGTH = 6;
 
 export type AdmitResult = 'ok' | 'not_found' | 'not_invited' | 'locked' | 'full';
 
+/** Phone-caller admission; `blocked` = too many wrong entries from that number. */
+export type GuestAdmission = 'ok' | 'invalid' | 'locked' | 'full' | 'blocked';
+
+export const PIN_MAX_FAILURES = 5;
+export const PIN_LOCKOUT_MS = 15 * 60_000;
+
 /** Serializable participant shape pushed to clients over WebSocket. */
 export interface ConferenceRosterEntry {
   extension: string;
@@ -116,6 +123,9 @@ export function parseConferenceControl(msg: any): ConferenceControl | null {
   }
 }
 
+/** Withheld caller IDs share one bucket, so hiding the number doesn't reset the count. */
+const guestKey = (caller: string) => caller.trim() || 'unknown';
+
 function pinMatches(expected: string, given: string): boolean {
   const a = Buffer.from(expected);
   const b = Buffer.from(given);
@@ -148,10 +158,18 @@ export class ConferenceService extends EventEmitter {
   private media: ConferenceMedia | null = null;
   private inviteTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly inviteTtlMs: number;
+  /** Wrong room/PIN entries per caller number, so phone callers can't keep guessing. */
+  private readonly pinGuard: FailureLimiter;
 
-  constructor(opts: { inviteTtlMs?: number } = {}) {
+  constructor(opts: { inviteTtlMs?: number; pinMaxFailures?: number; pinLockoutMs?: number } = {}) {
     super();
     this.inviteTtlMs = opts.inviteTtlMs ?? INVITE_TTL_MS;
+    const lockoutMs = opts.pinLockoutMs ?? PIN_LOCKOUT_MS;
+    this.pinGuard = new FailureLimiter({
+      maxFailures: opts.pinMaxFailures ?? PIN_MAX_FAILURES,
+      windowMs: lockoutMs,
+      lockoutMs,
+    });
   }
 
   /** Attach the media server that applies member/room controls. */
@@ -211,13 +229,29 @@ export class ConferenceService extends EventEmitter {
     return 'ok';
   }
 
-  /** Whether a phone caller with this room id + PIN may enter (an unknown room reads as a wrong PIN). */
-  admitGuest(roomId: string, pin: string, maxMembers: number): 'ok' | 'invalid' | 'locked' | 'full' {
-    const room = this.rooms.get(roomId);
-    if (!room || !pinMatches(room.pin, pin)) return 'invalid';
+  /**
+   * Whether a phone caller with this room id + PIN may enter. An unknown room
+   * reads as a wrong PIN, and too many wrong entries lock the caller's number
+   * out (`blocked`) for a while, whatever room they try.
+   */
+  admitGuest(req: { roomId: string; pin: string; caller: string; maxMembers: number }): GuestAdmission {
+    const caller = guestKey(req.caller);
+    if (this.pinGuard.isLocked(caller)) return 'blocked';
+    const room = this.rooms.get(req.roomId);
+    if (!room || !pinMatches(room.pin, req.pin)) {
+      if (!this.pinGuard.fail(caller)) return 'invalid';
+      console.warn(`🚫 Conference PIN: ${caller} locked out after repeated wrong entries`);
+      return 'blocked';
+    }
+    this.pinGuard.succeed(caller);
     if (room.locked) return 'locked';
-    if (maxMembers >= 0 && this.joinedCount(room) >= maxMembers) return 'full';
+    if (req.maxMembers >= 0 && this.joinedCount(room) >= req.maxMembers) return 'full';
     return 'ok';
+  }
+
+  /** True while a caller number is locked out of PIN entry. */
+  guestBlocked(caller: string): boolean {
+    return this.pinGuard.isLocked(guestKey(caller));
   }
 
   /** Add an admitted phone caller as connecting; markJoined/markLeft take it from there. */

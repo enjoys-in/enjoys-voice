@@ -18,7 +18,7 @@ const flow: IvrFlowGraph = {
   ],
 };
 
-function harness(entries: string[], admit: (room: string, pin: string) => GuestAdmission) {
+function harness(entries: string[], admit: (room: string, pin: string) => GuestAdmission, blocked = false) {
   const played: string[] = [];
   const joined: string[] = [];
   const queue = [...entries];
@@ -34,7 +34,7 @@ function harness(entries: string[], admit: (room: string, pin: string) => GuestA
   const run = () =>
     runFlow(flow, { callId: 'c', callerNumber: '+15550001', dialedNumber: '5000' }, media, {
       connectors: { run: async () => ({ ok: true }) },
-      conferences: { admitGuest: admit },
+      conferences: { admitGuest: admit, callerBlocked: () => blocked },
     });
   return { run, played, joined };
 }
@@ -59,6 +59,19 @@ describe('conference_join node', () => {
     expect(h.played).toContain('say:This conference is locked.');
   });
 
+  test('a locked-out caller is told to try later without being asked for digits', async () => {
+    const h = harness(['482913', '650211'], () => 'ok', true);
+    expect(await h.run()).toBe('voicemail');
+    expect(h.played).toEqual(['say:Too many incorrect attempts. Please try again later.']);
+    expect(h.joined).toEqual([]);
+  });
+
+  test('getting locked out mid-call stops the retries', async () => {
+    const h = harness(['111111', '000000', '222222', '000000'], () => 'blocked');
+    expect(await h.run()).toBe('voicemail');
+    expect(h.played).toEqual(['say:Too many incorrect attempts. Please try again later.']);
+  });
+
   test('falls through when conferencing is unavailable', async () => {
     const result = await runFlow(flow, { callId: 'c', callerNumber: '1', dialedNumber: '5000' }, {
       play: async () => {}, collect: async () => '', collectDigits: async () => '',
@@ -69,12 +82,48 @@ describe('conference_join node', () => {
 });
 
 describe('ConferenceService.admitGuest', () => {
+  const wrong = (pin: string) => (pin === '999999' ? '000000' : '999999');
+
   test('checks the PIN and treats an unknown room the same as a wrong PIN', () => {
     const svc = new ConferenceService();
     const room = svc.createRoom('1001', 'Alice');
-    expect(svc.admitGuest(room.id, room.pin, -1)).toBe('ok');
-    expect(svc.admitGuest(room.id, '999999' === room.pin ? '000000' : '999999', -1)).toBe('invalid');
-    expect(svc.admitGuest('000000', room.pin, -1)).toBe('invalid');
+    const admit = (roomId: string, pin: string) => svc.admitGuest({ roomId, pin, caller: '+15550001', maxMembers: -1 });
+    expect(admit(room.id, room.pin)).toBe('ok');
+    expect(admit(room.id, wrong(room.pin))).toBe('invalid');
+    expect(admit('000000', room.pin)).toBe('invalid');
+    svc.closeRoom(room.id);
+  });
+
+  test('too many wrong entries lock that number out, even with the right PIN, but not others', () => {
+    const svc = new ConferenceService({ pinMaxFailures: 3 });
+    const room = svc.createRoom('1001', 'Alice');
+    const admit = (pin: string, caller = '+15550001') => svc.admitGuest({ roomId: room.id, pin, caller, maxMembers: -1 });
+    expect(admit(wrong(room.pin))).toBe('invalid');
+    expect(admit(wrong(room.pin))).toBe('invalid');
+    expect(admit(wrong(room.pin))).toBe('blocked');
+    expect(admit(room.pin)).toBe('blocked');
+    expect(svc.guestBlocked('+15550001')).toBe(true);
+    expect(admit(room.pin, '+15550002')).toBe('ok');
+    svc.closeRoom(room.id);
+  });
+
+  test('a correct entry clears earlier mistakes', () => {
+    const svc = new ConferenceService({ pinMaxFailures: 2 });
+    const room = svc.createRoom('1001', 'Alice');
+    const admit = (pin: string) => svc.admitGuest({ roomId: room.id, pin, caller: '+15550001', maxMembers: -1 });
+    expect(admit(wrong(room.pin))).toBe('invalid');
+    expect(admit(room.pin)).toBe('ok');
+    expect(admit(wrong(room.pin))).toBe('invalid');
+    svc.closeRoom(room.id);
+  });
+
+  test('the lockout expires', async () => {
+    const svc = new ConferenceService({ pinMaxFailures: 1, pinLockoutMs: 20 });
+    const room = svc.createRoom('1001', 'Alice');
+    expect(svc.admitGuest({ roomId: room.id, pin: wrong(room.pin), caller: '', maxMembers: -1 })).toBe('blocked');
+    expect(svc.guestBlocked('')).toBe(true);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(svc.guestBlocked('')).toBe(false);
     svc.closeRoom(room.id);
   });
 

@@ -4,7 +4,13 @@ import { defineNode, end, next } from './node.types';
 
 const ROOM_PROMPT = 'say:Please enter the conference room number, followed by the pound key.';
 const PIN_PROMPT = 'say:Please enter the conference PIN, followed by the pound key.';
+const BLOCKED = 'say:Too many incorrect attempts. Please try again later.';
 const MAX_TRIES = 5;
+const REFUSED = {
+  locked: 'say:This conference is locked.',
+  full: 'say:This conference is full.',
+  blocked: BLOCKED,
+} as const;
 
 /**
  * Asks a phone caller for a room number and PIN, then puts them in that
@@ -18,6 +24,11 @@ export const conferenceJoinNode = defineNode<ConferenceJoinNodeData>({
     const rooms = ctx.services.conferences;
     if (!rooms || !ctx.media.joinConference) {
       console.warn(`⚠️ IVR conference_join: conferencing unavailable [${ctx.call.callId}]`);
+      return failed;
+    }
+
+    if (rooms.callerBlocked()) {
+      await ctx.media.play(BLOCKED);
       return failed;
     }
 
@@ -36,7 +47,7 @@ export const conferenceJoinNode = defineNode<ConferenceJoinNodeData>({
         return ctx.media.isHungUp() ? end('hangup') : failed;
       }
       if (admission !== 'invalid') {
-        await ctx.media.play(admission === 'locked' ? 'say:This conference is locked.' : 'say:This conference is full.');
+        await ctx.media.play(REFUSED[admission]);
         return failed;
       }
 

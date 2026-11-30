@@ -986,7 +986,10 @@ export class IVRSystem implements ConferenceMedia {
         schedule: this.routing,
         flows: { load: (extension) => this.db.getIvrFlow(extension) },
         conferences: conferences && {
-          admitGuest: (roomId, pin) => conferences.admitGuest(roomId, pin, config.conference.maxMembers),
+          admitGuest: (roomId, pin) => conferences.admitGuest({
+            roomId, pin, caller: state.callerNumber, maxMembers: config.conference.maxMembers,
+          }),
+          callerBlocked: () => conferences.guestBlocked(state.callerNumber),
         },
       });
     } finally {

@@ -231,6 +231,10 @@ export interface AppConfig {
     profile: string;
     // Hard cap on members per room (-1 = unlimited).
     maxMembers: number;
+    // Phone callers joining by PIN: wrong entries allowed per caller number
+    // before that number is locked out, and for how long.
+    pinMaxFailures: number;
+    pinLockoutMs: number;
   };
   queue: {
     // Call queues / ACD (Automatic Call Distribution). A caller dials
@@ -590,6 +594,8 @@ export const config: AppConfig = {
     enabled: process.env.CONFERENCE_ENABLED !== 'false',
     profile: (process.env.CONFERENCE_PROFILE || 'default').trim(),
     maxMembers: parseInt(process.env.CONFERENCE_MAX_MEMBERS || '16'),
+    pinMaxFailures: Math.max(1, parseInt(process.env.CONFERENCE_PIN_MAX_FAILURES || '5')),
+    pinLockoutMs: Math.max(1, parseInt(process.env.CONFERENCE_PIN_LOCKOUT_MIN || '15')) * 60_000,
   },
   queue: {
     enabled: process.env.QUEUE_ENABLED !== 'false',

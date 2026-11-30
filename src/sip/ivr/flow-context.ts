@@ -41,13 +41,15 @@ export interface FlowRunnerHandlers {
   isHungUp(): boolean;
 }
 
-/** Why a phone caller may or may not enter a conference room. */
-export type GuestAdmission = 'ok' | 'invalid' | 'locked' | 'full';
+/** Why a phone caller may or may not enter a conference room; `blocked` = too many wrong entries. */
+export type GuestAdmission = 'ok' | 'invalid' | 'locked' | 'full' | 'blocked';
 
-/** Our conference rooms, as seen by phone callers. */
+/** Our conference rooms, as seen by the current phone caller. */
 export interface ConferenceRooms {
   /** Check a room number + PIN; an unknown room and a wrong PIN both read as `invalid`. */
   admitGuest(roomId: string, pin: string): GuestAdmission;
+  /** True while this caller is locked out after too many wrong entries. */
+  callerBlocked(): boolean;
 }
 
 export type BusinessHoursStatus = 'open' | 'closed' | 'holiday';

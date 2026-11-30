@@ -1,5 +1,7 @@
 export { config } from './config';
 export { TtlCache } from './ttl-cache';
+export { FailureLimiter } from './failure-limiter';
+export type { FailureLimiterOptions } from './failure-limiter';
 export type { AppConfig, SipPeer } from './config';
 export { verifyAccessToken, parseCookies } from './jwt';
 export type { JwtClaims } from './jwt';
