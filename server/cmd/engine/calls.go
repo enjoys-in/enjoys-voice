@@ -13,6 +13,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dispatch"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/extension"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/pstn"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/schedule"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
@@ -29,9 +30,11 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 	users := store.NewUserDirectory(db)
 	registrations := store.NewRegistrations(valkey)
 	hours := schedule.New(service.NewScheduleService(repository.NewScheduleRepository(db)), scheduleCacheTTL)
+	subscribers := store.NewSubscribers(db, cfg.Billing.CallerIDVerifyTTL)
+	plan := dialplan.New(cfg.Routing.EmergencyNumbers, dialplan.ParsePeers(cfg.Routing.SipPeers))
 
 	r := dispatch.New(dispatch.Deps{
-		Plan:          dialplan.New(cfg.Routing.EmergencyNumbers, dialplan.ParsePeers(cfg.Routing.SipPeers)),
+		Plan:          plan,
 		Auth:          sec.auth,
 		Guard:         sec.guard,
 		Trunks:        dispatch.ParseSources(cfg.Routing.TrunkSources),
@@ -39,6 +42,7 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 		Registrations: registrations,
 		Flows:         store.NewFlows(db, valkey),
 		Rules:         store.NewRoutingRules(db, cfg.Routing.RuleCacheTTL),
+		Inbound:       subscribers,
 		Calls:         calls,
 		Log:           log,
 	})
@@ -48,6 +52,25 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 		ivrSvc.Answer(ctx, ivr.Call{ID: c.ID, Caller: c.Caller, Dialed: c.Dialed}, c.Route.Target, req, res)
 	})
 
+	t := cfg.Trunk
+	out := pstn.New(pstn.Deps{
+		SIP: sip,
+		Trunk: pstn.Trunk{Name: t.Name, Host: t.Host, Port: t.Port, Transport: t.Transport,
+			Username: t.Username, Password: t.Password, CallerNumber: t.CallerNumber, Prefix: t.Prefix},
+		Plan:          plan,
+		Domain:        cfg.SIP.Realm,
+		Billing:       pstn.Billing{Prepaid: cfg.Billing.Prepaid, BlockUnrated: cfg.Billing.BlockUnrated},
+		Registrations: registrations,
+		Subscribers:   subscribers,
+		Rates:         store.NewRateBook(db, cfg.Billing.RatesTTL),
+		Ledger:        store.NewLedger(db),
+		Calls:         calls,
+		Log:           log,
+	})
+	r.Handle(dialplan.External, out.Handle)
+	r.Handle(dialplan.Emergency, out.HandleEmergency)
+	r.Handle(dialplan.SipURI, out.HandlePeer)
+
 	ext := extension.New(extension.Deps{
 		SIP:           sip,
 		Media:         ivrSvc,
@@ -55,6 +78,7 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 		Registrations: registrations,
 		Profiles:      store.NewProfiles(db),
 		Hours:         hours,
+		Mobiles:       mobiles{subscribers, out},
 		Calls:         calls,
 		RingTimeout:   cfg.Routing.RingTimeout,
 		Log:           log,
@@ -62,4 +86,11 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 	r.Handle(dialplan.Internal, ext.Handle)
 	r.Handle(dialplan.Voicemail, ext.HandleVoicemail)
 	return r
+}
+
+// mobiles rings a user's own number: looked up in the directory, dialled
+// through the trunk.
+type mobiles struct {
+	*store.Subscribers
+	*pstn.Service
 }

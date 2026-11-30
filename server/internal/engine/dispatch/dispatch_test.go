@@ -192,3 +192,33 @@ func answer(t *testing.T, chal, pass string) string {
 	}
 	return cred.String()
 }
+
+type inbound map[string]string
+
+func (m inbound) InboundTarget(_ context.Context, n string) (string, error) { return m[n], nil }
+
+func TestRouteInbound(t *testing.T) {
+	r := newRouter(false)
+	r.Inbound = inbound{"+919876543210": "1002", "+919000000000": "5000", "+918000000000": "+14155550100"}
+	cases := map[string]dialplan.Type{"+919876543210": dialplan.Internal, "+919000000000": dialplan.IVR}
+	for dialed, want := range cases {
+		call := &Call{Dialed: dialed, FromTrunk: true}
+		if !r.routeInbound(context.Background(), call, r.Log) || call.Route.Type != want || call.Route.Original != dialed {
+			t.Errorf("%s: %+v", dialed, call.Route)
+		}
+	}
+	for _, dialed := range []string{"+918000000000", "+911111111111"} {
+		if r.routeInbound(context.Background(), &Call{Dialed: dialed, FromTrunk: true}, r.Log) {
+			t.Errorf("%s must not route", dialed)
+		}
+	}
+}
+
+func TestDirection(t *testing.T) {
+	out := &Call{Route: dialplan.Route{Type: dialplan.External}}
+	in := &Call{Route: dialplan.Route{Type: dialplan.External}, FromTrunk: true}
+	ext := &Call{Route: dialplan.Route{Type: dialplan.Internal}}
+	if direction(out) != "outbound" || direction(in) != "inbound" || direction(ext) != "inbound" {
+		t.Fatal("direction")
+	}
+}

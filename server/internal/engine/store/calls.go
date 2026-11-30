@@ -35,6 +35,12 @@ func (c *Calls) SetStatus(ctx context.Context, callID, status string) error {
 	return c.db.WithContext(ctx).Exec(`UPDATE call_records SET status = ? WHERE call_id = ?`, status, callID).Error
 }
 
+// Bill records the price of an ended call.
+func (c *Calls) Bill(ctx context.Context, callID string, cost float64, currency, prefix string, billedSecs int) error {
+	return c.db.WithContext(ctx).Exec(`UPDATE call_records SET cost = ?, currency = ?, rate_prefix = ?, billed_secs = ? WHERE call_id = ?`,
+		cost, currency, prefix, billedSecs, callID).Error
+}
+
 func (c *Calls) End(ctx context.Context, callID, status string, endedAt time.Time) error {
 	return c.db.WithContext(ctx).Exec(`
 		UPDATE call_records

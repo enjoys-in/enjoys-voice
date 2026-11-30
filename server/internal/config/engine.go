@@ -32,7 +32,29 @@ type EngineConfig struct {
 
 	SIP     SIPConfig
 	Routing RoutingConfig
+	Trunk   EngineTrunkConfig
+	Billing EngineBillingConfig
 	IVR     IVRConfig
+}
+
+// EngineTrunkConfig is the PSTN trunk; no host means no trunk.
+type EngineTrunkConfig struct {
+	Name         string
+	Host         string
+	Port         int
+	Transport    string
+	Username     string
+	Password     string
+	CallerNumber string
+	Prefix       string
+}
+
+type EngineBillingConfig struct {
+	Prepaid      bool
+	BlockUnrated bool
+	RatesTTL     time.Duration
+	// CallerIDVerifyTTL is how long a verified caller ID may be presented.
+	CallerIDVerifyTTL time.Duration
 }
 
 // SIPConfig secures REGISTER and INVITE: digest authentication against
@@ -134,6 +156,22 @@ func LoadEngine() EngineConfig {
 			TrunkSources:     append(getEnvList("TRUNK_HOST"), getEnvList("TRUNK_INBOUND_IPS")...),
 			RuleCacheTTL:     getEnvDuration("ENGINE_RULE_CACHE_TTL", 15*time.Second),
 			RingTimeout:      getEnvDuration("ENGINE_RING_TIMEOUT", 15*time.Second),
+		},
+		Trunk: EngineTrunkConfig{
+			Name:         getEnv("TRUNK_NAME", "custom"),
+			Host:         getEnv("TRUNK_HOST", ""),
+			Port:         getEnvInt("TRUNK_PORT", 5060),
+			Transport:    strings.ToLower(getEnv("TRUNK_TRANSPORT", "udp")),
+			Username:     getEnv("TRUNK_USERNAME", ""),
+			Password:     getEnv("TRUNK_PASSWORD", ""),
+			CallerNumber: getEnv("TRUNK_CALLER_NUMBER", ""),
+			Prefix:       getEnv("TRUNK_PREFIX", ""),
+		},
+		Billing: EngineBillingConfig{
+			Prepaid:           getEnvBool("BILLING_PREPAID_ENABLED", false),
+			BlockUnrated:      getEnvBool("BILLING_BLOCK_UNRATED", false),
+			RatesTTL:          getEnvDuration("ENGINE_RATES_TTL", time.Minute),
+			CallerIDVerifyTTL: time.Duration(getEnvInt("CALLER_ID_VERIFY_TTL_DAYS", 90)) * 24 * time.Hour,
 		},
 		IVR: IVRConfig{
 			TTSEngine:           getEnv("TTS_ENGINE", "tts_commandline"),

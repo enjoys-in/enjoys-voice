@@ -69,6 +69,13 @@ type BusinessHours interface {
 	Status(ctx context.Context, now time.Time) (ivr.BusinessHours, error)
 }
 
+// Mobiles rings a user's own phone number through the trunk; CallMobile
+// reports false, leaving the caller untouched, when it cannot.
+type Mobiles interface {
+	Mobile(ctx context.Context, ext string) (string, error)
+	CallMobile(ctx context.Context, call *dispatch.Call, req *drachtio.Request, number, failStatus string) bool
+}
+
 type Calls interface {
 	SetStatus(ctx context.Context, callID, status string) error
 	End(ctx context.Context, callID, status string, endedAt time.Time) error
@@ -81,6 +88,7 @@ type Deps struct {
 	Registrations Registrations
 	Profiles      Profiles
 	Hours         BusinessHours
+	Mobiles       Mobiles
 	Calls         Calls
 	RingTimeout   time.Duration
 	Log           *slog.Logger
@@ -213,9 +221,12 @@ func (s *Service) forwardOr(ctx context.Context, call *dispatch.Call, req *drach
 }
 
 // unreachable is the fallback when the callee's device cannot take the
-// call: forward-on-unavailable, then voicemail (only when offline), then a
-// spoken announcement.
+// call: their mobile, forward-on-unavailable, then voicemail (only when
+// offline), then a spoken announcement.
 func (s *Service) unreachable(ctx context.Context, call *dispatch.Call, req *drachtio.Request, res *drachtio.Response, target string, why reason, log *slog.Logger) {
+	if s.callMobile(ctx, call, req, target, "unreachable") {
+		return
+	}
 	if fwd, err := s.Profiles.Forwarding(ctx, target); err == nil && fwd.Unavailable != "" {
 		s.forward(ctx, call, req, res, fwd.Unavailable, log)
 		return
@@ -249,6 +260,9 @@ func (s *Service) forward(ctx context.Context, call *dispatch.Call, req *drachti
 	reg, err := s.Registrations.Get(ctx, to)
 	if err != nil || reg == nil {
 		log.Info("forward target not registered", "err", err)
+		if s.callMobile(ctx, call, req, to, "failed") {
+			return
+		}
 		_ = res.Send(480, "", nil)
 		s.end(call.ID, "missed")
 		return
@@ -317,6 +331,19 @@ func (s *Service) connected(ctx context.Context, call *dispatch.Call, uas, uac *
 	_ = uac.Destroy(tctx, nil)
 	log.Info("call ended")
 	s.end(call.ID, "ended")
+}
+
+// callMobile tries the user's own phone. Calls that came in from the trunk
+// are never sent back out to it.
+func (s *Service) callMobile(ctx context.Context, call *dispatch.Call, req *drachtio.Request, ext, failStatus string) bool {
+	if s.Mobiles == nil || call.FromTrunk {
+		return false
+	}
+	mobile, err := s.Mobiles.Mobile(ctx, ext)
+	if err != nil || mobile == "" {
+		return false
+	}
+	return s.Mobiles.CallMobile(ctx, call, req, mobile, failStatus)
 }
 
 func (s *Service) prompt(ctx context.Context, key string) string {

@@ -52,6 +52,11 @@ type Rules interface {
 	Match(ctx context.Context, number string) (*models.RoutingRule, error)
 }
 
+// Inbound maps a number dialled from the trunk to the extension it reaches.
+type Inbound interface {
+	InboundTarget(ctx context.Context, number string) (string, error)
+}
+
 type Calls interface {
 	Start(ctx context.Context, s store.CallStart, status string) error
 	End(ctx context.Context, callID, status string, endedAt time.Time) error
@@ -68,6 +73,7 @@ type Deps struct {
 	Registrations Registrations
 	Flows         Flows
 	Rules         Rules
+	Inbound       Inbound
 	Calls         Calls
 	Log           *slog.Logger
 }
@@ -126,7 +132,7 @@ func (r *Router) HandleInvite(ctx context.Context, req *drachtio.Request, res *d
 	call.Route = route
 	call.CallerName = r.callerName(ctx, req, call.Caller)
 	log = log.With("call_id", call.ID)
-	start := store.CallStart{ID: call.ID, From: call.Caller, To: call.Dialed, FromName: call.CallerName, Direction: "inbound", StartedAt: time.Now()}
+	start := store.CallStart{ID: call.ID, From: call.Caller, To: call.Dialed, FromName: call.CallerName, Direction: direction(call), StartedAt: time.Now()}
 	if call.CallerName != call.Caller {
 		start.FromExt = call.Caller
 	}
@@ -135,6 +141,12 @@ func (r *Router) HandleInvite(ctx context.Context, req *drachtio.Request, res *d
 	}
 
 	r.applyRule(ctx, call, log)
+	if call.FromTrunk && call.Rule == nil && !r.routeInbound(ctx, call, log) {
+		log.Info("no user for inbound number")
+		_ = res.Send(480, "", nil)
+		r.end(call.ID, "missed")
+		return
+	}
 	log.Info("call routed", "route", call.Route.Type, "target", call.Route.Target)
 
 	h := r.handlers[call.Route.Type]
@@ -238,6 +250,39 @@ func (r *Router) applyRule(ctx context.Context, call *Call, log *slog.Logger) {
 	}
 	call.Route, call.Rule = route, rule
 	log.Info("routing rule applied", "rule", rule.ID, "owner", rule.OwnerExtension, "destination", rule.DestinationType)
+}
+
+// routeInbound sends a call from the trunk to the user who owns the dialled
+// number, reporting false when nobody does.
+func (r *Router) routeInbound(ctx context.Context, call *Call, log *slog.Logger) bool {
+	if r.Inbound == nil {
+		return false
+	}
+	target, err := r.Inbound.InboundTarget(ctx, call.Dialed)
+	if err != nil {
+		log.Warn("inbound number lookup failed", "err", err)
+	}
+	if target == "" {
+		return false
+	}
+	route := r.Plan.Resolve(target)
+	if route.Type != dialplan.Internal && route.Type != dialplan.IVR {
+		log.Warn("inbound number maps to a non-local target", "target", target)
+		return false
+	}
+	route.Original = call.Dialed
+	call.Route = route
+	return true
+}
+
+func direction(c *Call) string {
+	switch c.Route.Type {
+	case dialplan.External, dialplan.SipURI, dialplan.Emergency:
+		if !c.FromTrunk {
+			return "outbound"
+		}
+	}
+	return "inbound"
 }
 
 func (r *Router) callerName(ctx context.Context, req *drachtio.Request, caller string) string {
