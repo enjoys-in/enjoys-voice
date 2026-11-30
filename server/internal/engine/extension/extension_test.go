@@ -44,7 +44,9 @@ func (d *fakeDir) Get(_ context.Context, ext string) (*store.Registration, error
 	return d.regs[ext], nil
 }
 func (d *fakeDir) DND(_ context.Context, ext string) (bool, error) { return d.dnd[ext], nil }
-func (d *fakeDir) Voicemail(_ context.Context, ext string) (bool, error) { return d.voicemail[ext], nil }
+func (d *fakeDir) Voicemail(_ context.Context, ext string) (bool, error) {
+	return d.voicemail[ext], nil
+}
 func (d *fakeDir) Forwarding(context.Context, string) (store.Forwarding, error) {
 	return store.Forwarding{}, nil
 }
@@ -172,6 +174,64 @@ func TestDeclinedGoesToVoicemailOnlyWhenTheCalleeTakesIt(t *testing.T) {
 		if c["c1"] != tc.status || m.announced != tc.announced || (m.mailbox == "1002") != tc.toMailbox {
 			t.Errorf("%s: status %q announced %q mailbox %q", tc.name, c["c1"], m.announced, m.mailbox)
 		}
+	}
+}
+
+type fakeAnchored struct {
+	done   chan struct{}
+	hungUp bool
+}
+
+func (a *fakeAnchored) Done() <-chan struct{}  { return a.done }
+func (a *fakeAnchored) Hangup(context.Context) { a.hungUp = true }
+
+type fakeAnchor struct {
+	call  *fakeAnchored
+	err   error
+	tried bool
+}
+
+func (f *fakeAnchor) Connect(context.Context, *dispatch.Call, *drachtio.Request, string, time.Duration) (AnchoredCall, bool, error) {
+	f.tried = true
+	if f.err != nil {
+		return nil, false, f.err
+	}
+	return f.call, false, nil
+}
+
+func ringWith(anchor *fakeAnchor, m *fakeMedia) (calls, *Service) {
+	s, _, c := setup(ivr.Open, m)
+	s.Anchor = anchor
+	s.SIP = func() *drachtio.Client { return nil }
+	reg := &store.Registration{Contact: "<sip:1002@abc.invalid;transport=ws>"}
+	s.ring(context.Background(), call(), &drachtio.Request{}, nil, "1002", reg, s.Log)
+	return c, s
+}
+
+func TestAnchoredCallIsHeldUntilHangup(t *testing.T) {
+	ac := &fakeAnchored{done: make(chan struct{})}
+	close(ac.done)
+	c, _ := ringWith(&fakeAnchor{call: ac}, &fakeMedia{})
+	if c["c1"] != "ended" || !ac.hungUp {
+		t.Fatalf("status %q hung up %v", c["c1"], ac.hungUp)
+	}
+}
+
+func TestAnchoredDeclineTakesTheBusyPath(t *testing.T) {
+	m := &fakeMedia{}
+	c, _ := ringWith(&fakeAnchor{err: &drachtio.SipError{Status: 603}}, m)
+	if c["c1"] != "missed" || m.announced != ivr.SayPrefix+announcements[busy] {
+		t.Fatalf("status %q announced %q", c["c1"], m.announced)
+	}
+}
+
+func TestUnavailableAnchorFallsBackToRingingDirectly(t *testing.T) {
+	m := &fakeMedia{}
+	anchor := &fakeAnchor{err: ErrAnchorUnavailable}
+	c, _ := ringWith(anchor, m)
+	// The direct ring then fails (no SIP client in tests), proving it was tried.
+	if !anchor.tried || c["c1"] != "unreachable" || m.announced != ivr.SayPrefix+announcements[offline] {
+		t.Fatalf("tried %v status %q announced %q", anchor.tried, c["c1"], m.announced)
 	}
 }
 

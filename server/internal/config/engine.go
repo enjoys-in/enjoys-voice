@@ -111,6 +111,9 @@ type RoutingConfig struct {
 	RingTimeout time.Duration
 	// BlockedRing is how long a blocked caller hears ringing before busy.
 	BlockedRing time.Duration
+	// AnchorInternal puts extension-to-extension media on FreeSWITCH (for
+	// hold, transfer, recording) instead of directly between the devices.
+	AnchorInternal bool
 }
 
 type IVRConfig struct {
@@ -187,6 +190,7 @@ func LoadEngine() EngineConfig {
 			RuleCacheTTL:     getEnvDuration("ENGINE_RULE_CACHE_TTL", 15*time.Second),
 			RingTimeout:      getEnvDuration("ENGINE_RING_TIMEOUT", 15*time.Second),
 			BlockedRing:      getEnvDuration("ENGINE_BLOCKED_RING", 6*time.Second),
+			AnchorInternal:   getEnvBool("ANCHOR_INTERNAL_CALLS", false),
 		},
 		Conferences: ConferencesConfig{
 			Enabled:        getEnv("CONFERENCE_ENABLED", "true") != "false",

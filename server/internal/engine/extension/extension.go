@@ -103,7 +103,10 @@ type Deps struct {
 	RingTimeout   time.Duration
 	// BlockedRing is how long a blocked caller hears ringing before busy.
 	BlockedRing time.Duration
-	Log         *slog.Logger
+	// Anchor puts internal calls' media on FreeSWITCH; nil rings the callee
+	// directly (media flows between the two devices).
+	Anchor Anchor
+	Log    *slog.Logger
 }
 
 type Service struct {
@@ -184,12 +187,31 @@ func (s *Service) ring(ctx context.Context, call *dispatch.Call, req *drachtio.R
 
 	log.Info("ringing extension", "contact", reg.Contact)
 	s.notify(call, events.Ringing, events.Data{"target": target})
-	uas, uac, timedOut, err := s.bridge(ctx, call, req, target, contactURI(reg.Contact), true, s.RingTimeout)
+	uri := contactURI(reg.Contact)
+	if s.Anchor != nil {
+		ac, timedOut, err := s.Anchor.Connect(ctx, call, req, uri, s.RingTimeout)
+		switch {
+		case err == nil:
+			log.Info("media anchored through FreeSWITCH")
+			s.hold(ctx, call, target, ac.Done(), ac.Hangup, log)
+			return
+		case !errors.Is(err, ErrAnchorUnavailable):
+			s.ringFailed(ctx, call, req, res, target, timedOut, err, log)
+			return
+		}
+		log.Warn("media anchoring unavailable, ringing directly")
+	}
+	uas, uac, timedOut, err := s.bridge(ctx, call, req, target, uri, true, s.RingTimeout)
 	if err == nil {
 		s.connected(ctx, call, target, uas, uac, log)
 		return
 	}
+	s.ringFailed(ctx, call, req, res, target, timedOut, err, log)
+}
 
+// ringFailed handles a callee that didn't take the call: caller cancel, no
+// answer, busy / declined, unreachable, or an unexpected failure.
+func (s *Service) ringFailed(ctx context.Context, call *dispatch.Call, req *drachtio.Request, res *drachtio.Response, target string, timedOut bool, err error, log *slog.Logger) {
 	status := sipStatus(err)
 	switch {
 	case req.IsCanceled():
@@ -392,22 +414,39 @@ func (s *Service) bridge(ctx context.Context, call *dispatch.Call, req *drachtio
 	return uas, uac, expired.Load(), err
 }
 
-// connected holds the call until either leg hangs up or the engine stops.
+// connected holds a direct (B2BUA) call until either leg hangs up or the
+// engine stops.
 func (s *Service) connected(ctx context.Context, call *dispatch.Call, target string, uas, uac *drachtio.Dialog, log *slog.Logger) {
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-uas.Done():
+		case <-uac.Done():
+		case <-ctx.Done():
+		}
+		close(done)
+	}()
+	s.hold(ctx, call, target, done, func(tctx context.Context) {
+		_ = uas.Destroy(tctx, nil)
+		_ = uac.Destroy(tctx, nil)
+	}, log)
+}
+
+// hold marks a call answered, waits until done closes (or the engine stops),
+// then hangs it up and logs it as ended.
+func (s *Service) hold(ctx context.Context, call *dispatch.Call, target string, done <-chan struct{}, hangup func(context.Context), log *slog.Logger) {
 	log.Info("call connected")
 	s.notify(call, events.Answered, events.Data{"target": target})
 	if err := s.Calls.SetStatus(ctx, call.ID, "answered"); err != nil {
 		log.Warn("call log failed", "err", err)
 	}
 	select {
-	case <-uas.Done():
-	case <-uac.Done():
+	case <-done:
 	case <-ctx.Done():
 	}
 	tctx, cancel := context.WithTimeout(context.Background(), teardownTimeout)
 	defer cancel()
-	_ = uas.Destroy(tctx, nil)
-	_ = uac.Destroy(tctx, nil)
+	hangup(tctx)
 	log.Info("call ended")
 	s.end(call.ID, "ended")
 }
