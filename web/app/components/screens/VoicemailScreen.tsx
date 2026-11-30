@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "../ui/EmptyState";
 import { ListScreenSkeleton } from "./ScreenSkeletons";
 import { useAuthStore, useVoicemailStore } from "../../stores";
-import { api, type VoicemailRecord } from "../../lib/api";
+import { goApi, type VoicemailRecord } from "../../lib/go-api";
 import { getCachedVoicemailUrl, invalidateCachedVoicemail } from "../../lib/voicemail-cache";
 import { formatPhone } from "../../lib/phone";
 
@@ -87,13 +87,13 @@ export function VoicemailScreen({ onCall }: VoicemailScreenProps) {
 
       // Mark as read locally + on the server (independent of playback).
       markRead(id);
-      api.markVoicemailRead(ext, id).catch(() => {});
+      goApi.markVoicemailRead(ext, id).catch(() => {});
 
       // First play fetches + caches the recording; later plays are served from
       // Cache Storage with no backend hit. Bail if the user toggled away while
       // it was still loading.
       void (async () => {
-        const url = await getCachedVoicemailUrl(api.voicemailAudioUrl(ext, id));
+        const url = await getCachedVoicemailUrl(goApi.voicemailAudioUrl(ext, id));
         if (pendingIdRef.current !== id) {
           if (url.startsWith("blob:")) URL.revokeObjectURL(url);
           return;
@@ -123,10 +123,10 @@ export function VoicemailScreen({ onCall }: VoicemailScreenProps) {
         setPlayingId(null);
       }
       // Evict the cached recording from the browser too — it's gone for good.
-      void invalidateCachedVoicemail(api.voicemailAudioUrl(ext, id));
+      void invalidateCachedVoicemail(goApi.voicemailAudioUrl(ext, id));
       remove(id);
       try {
-        await api.deleteVoicemail(ext, id);
+        await goApi.deleteVoicemail(ext, id);
       } catch {
         /* ignore */
       }

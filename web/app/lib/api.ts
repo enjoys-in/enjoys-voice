@@ -77,24 +77,6 @@ export interface ConfigResponse {
   ivrEntry: string;
 }
 
-export interface VoicemailRecord {
-  id: string;
-  mailbox: string;
-  from: string;
-  fromName: string;
-  file: string;
-  duration?: number;
-  createdAt: string;
-  read: boolean;
-  transcript?: string;
-  transcriptStatus?: "pending" | "done" | "failed";
-}
-
-export interface VoicemailListResponse {
-  voicemails: VoicemailRecord[];
-  unread: number;
-}
-
 export interface SuccessResponse {
   success: boolean;
 }
@@ -220,23 +202,4 @@ export const api = {
 
   // Config
   getConfig: () => request<ConfigResponse>("/config"),
-
-  // Voicemail
-  getVoicemails: (ext: string) =>
-    request<VoicemailListResponse>(`/voicemails/${ext}`),
-
-  markVoicemailRead: (ext: string, id: string) =>
-    request<{ success: boolean; unread: number }>(
-      `/voicemails/${ext}/${id}/read`,
-      { method: "POST" }
-    ),
-
-  deleteVoicemail: (ext: string, id: string) =>
-    request<SuccessResponse>(`/voicemails/${ext}/${id}`, {
-      method: "DELETE",
-    }),
-
-  // Direct (non-JSON) URL for streaming a voicemail recording.
-  voicemailAudioUrl: (ext: string, id: string) =>
-    `${getApiBase()}/api/n/voicemails/${ext}/${id}/audio`,
 } as const;

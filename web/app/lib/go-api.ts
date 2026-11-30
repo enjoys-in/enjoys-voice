@@ -210,6 +210,52 @@ export interface AuthResult {
   sipConfig: AuthSipConfig;
 }
 
+export interface VoicemailRecord {
+  id: string;
+  mailbox: string;
+  from: string;
+  fromName: string;
+  file: string;
+  duration?: number;
+  createdAt: string;
+  read: boolean;
+  transcript?: string;
+  transcriptStatus?: "pending" | "done" | "failed";
+}
+
+export interface VoicemailListResponse {
+  voicemails: VoicemailRecord[];
+  unread: number;
+}
+
+interface GoVoicemail {
+  id: number;
+  extension: string;
+  from: string;
+  filename: string;
+  duration: number;
+  read: boolean;
+  transcript: string;
+  transcript_status: string;
+  created_at: string;
+}
+
+function toVoicemailRecord(v: GoVoicemail): VoicemailRecord {
+  const status = v.transcript_status;
+  return {
+    id: String(v.id),
+    mailbox: v.extension,
+    from: v.from,
+    fromName: "",
+    file: v.filename,
+    duration: v.duration,
+    createdAt: v.created_at,
+    read: v.read,
+    transcript: v.transcript || undefined,
+    transcriptStatus: status === "pending" || status === "done" || status === "failed" ? status : undefined,
+  };
+}
+
 export interface PstnForward {
   enabled: boolean;
   target: string;
@@ -1206,6 +1252,27 @@ export const goApi = {
   },
   getCallsByUser(ext: string): Promise<CallRecord[]> {
     return goRequest<CallRecord[]>(`/calls/${encodeURIComponent(ext)}`);
+  },
+
+  async getVoicemails(ext: string): Promise<VoicemailListResponse> {
+    const res = await rawGoRequest<{ voicemails: GoVoicemail[]; unread: number }>(
+      `/voicemails/${encodeURIComponent(ext)}`
+    );
+    return { voicemails: (res.voicemails ?? []).map(toVoicemailRecord), unread: res.unread };
+  },
+  markVoicemailRead(ext: string, id: string): Promise<{ unread: number }> {
+    return goRequest(`/voicemails/${encodeURIComponent(ext)}/${encodeURIComponent(id)}/read`, {
+      method: "POST",
+    });
+  },
+  deleteVoicemail(ext: string, id: string): Promise<{ unread: number }> {
+    return goRequest(`/voicemails/${encodeURIComponent(ext)}/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  },
+  // Direct URL for the recording (fetched with auth by voicemail-cache).
+  voicemailAudioUrl(ext: string, id: string): string {
+    return `${getGoApiBase()}/api/g/voicemails/${encodeURIComponent(ext)}/${encodeURIComponent(id)}/audio`;
   },
   // Clear a user's call history (the "clear recents" action). Purges the shared
   // call_records rows owned by this extension on the server.
