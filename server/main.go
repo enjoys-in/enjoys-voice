@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 	_ "time/tzdata"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/audio"
@@ -111,6 +113,7 @@ func main() {
 	ttsDir := filepath.Join(cfg.IvrDir, "tts")
 	kokoro := tts.NewKokoro(cfg.Tts.KokoroURL, cfg.Tts.KokoroModel, cfg.Tts.Timeout)
 	ttsSvc := service.NewTtsService(kokoro, transcoder, valkey, ttsDir, cfg.Tts.Voice)
+	ttsSvc.StartJanitor(context.Background(), time.Hour)
 
 	// ─── Services ────────────────────────────────────────
 	authSvc := service.NewAuthService(userRepo, settingsRepo, valkey)

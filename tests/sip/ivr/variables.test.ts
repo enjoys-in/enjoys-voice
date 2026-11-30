@@ -38,7 +38,7 @@ describe('flow variables', () => {
       [{ source: 's', target: 'v' }, { source: 'v', target: 'p' }],
     );
     expect(r.result).toBe('completed');
-    expect(r.played).toEqual(['say:Hi gold member 1001. Unknown: .']);
+    expect(r.played).toEqual(['say-once:Hi gold member 1001. Unknown: .']);
   });
 
   test('custom condition reads a collected variable', async () => {

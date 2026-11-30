@@ -7,6 +7,7 @@ import type { ConditionNodeData, IvrGraphEdge, IvrGraphNode, MenuNodeData, Promp
  */
 const SAFE_AUDIO_FILE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
 
+
 export function findStart(nodes: IvrGraphNode[]): IvrGraphNode | undefined {
   return nodes.find((n) => nodeKind(n) === 'start');
 }

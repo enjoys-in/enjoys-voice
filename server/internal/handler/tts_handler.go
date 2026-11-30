@@ -20,8 +20,9 @@ func NewTtsHandler(ts service.TtsService) *TtsHandler {
 }
 
 type ttsRenderRequest struct {
-	Text  string `json:"text" binding:"required"`
-	Voice string `json:"voice"`
+	Text      string `json:"text" binding:"required"`
+	Voice     string `json:"voice"`
+	Ephemeral bool   `json:"ephemeral"`
 }
 
 // Render returns the IVR-sound-dir relative path of the cached prompt,
@@ -33,7 +34,7 @@ func (h *TtsHandler) Render(c *gin.Context) {
 		return
 	}
 
-	file, err := h.ttsSvc.Render(c.Request.Context(), req.Text, req.Voice)
+	file, err := h.ttsSvc.Render(c.Request.Context(), req.Text, req.Voice, req.Ephemeral)
 	switch {
 	case err == nil:
 		response.OK(c, gin.H{"file": file})

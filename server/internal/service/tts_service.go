@@ -29,9 +29,19 @@ const (
 	maxTtsChars     = 1000
 	ttsRenderBudget = 60 * time.Second
 	ttsSubdir       = "tts"
+
+	// Cache-entry lifetimes. The Node engine renews ttsStaticTTL on every play
+	// (keep in sync with src/services/tts/prompt-cache.ts); ephemeral renders
+	// are per-call ${var} prompts. The janitor deletes files whose entry expired.
+	ttsStaticTTL    = 30 * 24 * time.Hour
+	ttsEphemeralTTL = time.Hour
+	ttsSweepGrace   = 10 * time.Minute
 )
 
-var ttsVoicePattern = regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,64}$`)
+var (
+	ttsVoicePattern = regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,64}$`)
+	ttsHashPattern  = regexp.MustCompile(`^[0-9a-f]{32}$`)
+)
 
 type ttsService struct {
 	synth      tts.Synthesizer
@@ -48,7 +58,7 @@ func NewTtsService(synth tts.Synthesizer, transcoder *audio.Transcoder, c cache.
 	return &ttsService{synth: synth, transcoder: transcoder, cache: c, dir: dir, voice: voice}
 }
 
-func (s *ttsService) Render(ctx context.Context, text, voice string) (string, error) {
+func (s *ttsService) Render(ctx context.Context, text, voice string, ephemeral bool) (string, error) {
 	text = normalizeSpeech(text)
 	if text == "" {
 		return "", ErrTtsEmptyText
@@ -77,7 +87,7 @@ func (s *ttsService) Render(ctx context.Context, text, voice string) (string, er
 				return nil, err
 			}
 		}
-		_ = s.cache.Set(context.WithoutCancel(ctx), cache.TtsKey(hash), rel, 0)
+		s.remember(context.WithoutCancel(ctx), hash, rel, ephemeral)
 		return nil, nil
 	})
 	if err != nil {
@@ -96,11 +106,71 @@ func (s *ttsService) PrewarmGraph(graph models.JSONB) {
 	}
 	go func() {
 		for _, text := range texts {
-			if _, err := s.Render(context.Background(), text, ""); err != nil {
+			if _, err := s.Render(context.Background(), text, "", false); err != nil {
 				log.Printf("tts prewarm: %v", err)
 			}
 		}
 	}()
+}
+
+// remember indexes a rendered file. An ephemeral render never shortens the
+// lifetime of an entry a static prompt already holds.
+func (s *ttsService) remember(ctx context.Context, hash, rel string, ephemeral bool) {
+	key := cache.TtsKey(hash)
+	if ephemeral {
+		if exists, _ := s.cache.Exists(ctx, key); exists {
+			return
+		}
+		_ = s.cache.Set(ctx, key, rel, ttsEphemeralTTL)
+		return
+	}
+	_ = s.cache.Set(ctx, key, rel, ttsStaticTTL)
+}
+
+// StartJanitor periodically removes rendered files whose cache entry expired,
+// plus stale temp files, until ctx is cancelled.
+func (s *ttsService) StartJanitor(ctx context.Context, every time.Duration) {
+	go func() {
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if removed := s.sweep(ctx); removed > 0 {
+					log.Printf("tts janitor: removed %d expired file(s)", removed)
+				}
+			}
+		}
+	}()
+}
+
+func (s *ttsService) sweep(ctx context.Context) int {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return 0
+	}
+	cutoff := time.Now().Add(-ttsSweepGrace)
+	removed := 0
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil || e.IsDir() || info.ModTime().After(cutoff) {
+			continue
+		}
+		name := e.Name()
+		if hash, ok := strings.CutSuffix(name, ".wav"); ok && ttsHashPattern.MatchString(hash) {
+			if exists, err := s.cache.Exists(ctx, cache.TtsKey(hash)); err != nil || exists {
+				continue
+			}
+		} else if !strings.HasPrefix(name, ".raw-") && !strings.HasSuffix(name, ".part") {
+			continue
+		}
+		if os.Remove(filepath.Join(s.dir, name)) == nil {
+			removed++
+		}
+	}
+	return removed
 }
 
 func (s *ttsService) synthesize(ctx context.Context, text, voice, dst string) error {

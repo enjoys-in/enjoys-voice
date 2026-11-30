@@ -238,8 +238,11 @@ type IvrService interface {
 }
 
 type TtsService interface {
-	Render(ctx context.Context, text, voice string) (string, error)
+	// Render returns the IVR-sound-dir relative path of the cached prompt.
+	// Ephemeral renders (per-call ${var} text) expire after an hour.
+	Render(ctx context.Context, text, voice string, ephemeral bool) (string, error)
 	PrewarmGraph(graph models.JSONB)
+	StartJanitor(ctx context.Context, every time.Duration)
 }
 
 type AuditService interface {

@@ -1068,6 +1068,7 @@ export class IVRSystem {
 
     if (!(await this.ensureConnected())) {
       console.warn(`⚠️ IVR: media server unavailable; rejecting [${callId}] with 503`);
+      this.activeCalls.delete(callId);
       res.send(503);
       this.db.updateCall(callId, { status: 'failed' });
       return;
@@ -1081,6 +1082,7 @@ export class IVRSystem {
       console.log(`   ↩️ IVR: FS will dial back to ${config.freeswitch.listenAddress}:${config.freeswitch.listenPort} (X-esl-outbound) [${callId}]`);
 
       ({ endpoint, dialog } = await this.ms!.connectCaller(req, res));
+      this.releaseOnHangup(callId, endpoint, dialog);
 
       console.log(`✅ IVR: media connected, channel=${endpoint.uuid} [${callId}]`);
 
@@ -1186,6 +1188,20 @@ export class IVRSystem {
       try { await endpoint?.destroy?.(); } catch { /* noop */ }
       console.log(`🔚 IVR: call ended after error [${callId}]`);
     }
+  }
+
+  /**
+   * Drop the call's state once either leg ends — including calls parked on hold
+   * after a transfer, which no code path tears down — and free the media
+   * channel when the caller hangs up.
+   */
+  private releaseOnHangup(callId: string, endpoint: Mrf.Endpoint, dialog: Srf.Dialog): void {
+    const release = () => this.activeCalls.delete(callId);
+    endpoint.once('destroy', release);
+    dialog.once('destroy', () => {
+      release();
+      endpoint.destroy().catch(() => { /* already gone */ });
+    });
   }
 
   async transferCall(callId: string, targetExtension: string, attended: boolean): Promise<boolean> {

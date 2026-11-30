@@ -24,6 +24,7 @@ export class SipServer {
   private dialPlan = new DialPlanService();
   /** SIP rate limiter: tracks REGISTER/INVITE per IP */
   private sipRateMap = new Map<string, { count: number; resetAt: number }>();
+  private nextRateSweep = 0;
   private readonly SIP_RATE_LIMIT = config.sip.rateLimit; // per window per IP (env SIP_RATE_LIMIT)
   private readonly SIP_RATE_WINDOW = config.sip.rateWindowMs;
   /** Abuse guard: bans source IPs that repeatedly flood/scan/spoof. */
@@ -93,6 +94,7 @@ export class SipServer {
   /** Check SIP rate limit per source IP. Returns true if allowed. */
   private checkSipRate(ip: string): boolean {
     const now = Date.now();
+    if (now >= this.nextRateSweep) this.sweepSipRate(now);
     const entry = this.sipRateMap.get(ip);
     if (!entry || now > entry.resetAt) {
       this.sipRateMap.set(ip, { count: 1, resetAt: now + this.SIP_RATE_WINDOW });
@@ -100,6 +102,14 @@ export class SipServer {
     }
     entry.count++;
     return entry.count <= this.SIP_RATE_LIMIT;
+  }
+
+  /** Drop expired windows so IPs that stop sending (scanners) don't accumulate. */
+  private sweepSipRate(now: number): void {
+    for (const [ip, entry] of this.sipRateMap) {
+      if (now > entry.resetAt) this.sipRateMap.delete(ip);
+    }
+    this.nextRateSweep = now + this.SIP_RATE_WINDOW;
   }
 
   async start(): Promise<void> {

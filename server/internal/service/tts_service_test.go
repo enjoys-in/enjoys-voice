@@ -30,6 +30,7 @@ func (f *fakeSynth) Synthesize(context.Context, string, string) ([]byte, error) 
 type memCache struct {
 	mu   sync.Mutex
 	data map[string]string
+	ttl  map[string]time.Duration
 }
 
 func (m *memCache) Get(_ context.Context, k string) (string, error) {
@@ -38,15 +39,32 @@ func (m *memCache) Get(_ context.Context, k string) (string, error) {
 	return m.data[k], nil
 }
 
-func (m *memCache) Set(_ context.Context, k, v string, _ time.Duration) error {
+func (m *memCache) Set(_ context.Context, k, v string, ttl time.Duration) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.data[k] = v
+	if m.ttl == nil {
+		m.ttl = map[string]time.Duration{}
+	}
+	m.ttl[k] = ttl
 	return nil
 }
 
-func (m *memCache) Del(context.Context, ...string) error         { return nil }
-func (m *memCache) Exists(context.Context, string) (bool, error) { return false, nil }
+func (m *memCache) Del(_ context.Context, keys ...string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, k := range keys {
+		delete(m.data, k)
+	}
+	return nil
+}
+
+func (m *memCache) Exists(_ context.Context, k string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.data[k]
+	return ok, nil
+}
 
 // The Node engine (src/services/tts/prompt-cache.ts) must produce the same value.
 func TestTtsHashMatchesNodeEngine(t *testing.T) {
@@ -62,11 +80,11 @@ func TestRenderCachesAndReusesFile(t *testing.T) {
 	kv := &memCache{data: map[string]string{}}
 	svc := NewTtsService(synth, audio.NewTranscoder(""), kv, dir, "af_heart")
 
-	first, err := svc.Render(context.Background(), "  Welcome   to Enjoys Voice. ", "")
+	first, err := svc.Render(context.Background(), "  Welcome   to Enjoys Voice. ", "", false)
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
-	second, err := svc.Render(context.Background(), "Welcome to Enjoys Voice.", "af_heart")
+	second, err := svc.Render(context.Background(), "Welcome to Enjoys Voice.", "af_heart", false)
 	if err != nil {
 		t.Fatalf("render again: %v", err)
 	}
@@ -94,7 +112,7 @@ func TestRenderRejectsBadInput(t *testing.T) {
 		"bad voice": {"hello", "../etc"},
 	}
 	for name, tc := range cases {
-		if _, err := svc.Render(context.Background(), tc.text, tc.voice); err == nil {
+		if _, err := svc.Render(context.Background(), tc.text, tc.voice, false); err == nil {
 			t.Errorf("%s: expected error", name)
 		}
 	}
@@ -110,5 +128,62 @@ func TestSpeechTextsCollectsTtsPrompts(t *testing.T) {
 	got := speechTexts(graph)
 	if len(got) != 2 || got[0] != "Hi there" || got[1] != "Press 1" {
 		t.Fatalf("speechTexts = %v", got)
+	}
+}
+
+func TestRenderLifetimes(t *testing.T) {
+	kv := &memCache{data: map[string]string{}}
+	svc := NewTtsService(&fakeSynth{}, audio.NewTranscoder(""), kv, t.TempDir(), "af_heart")
+	ctx := context.Background()
+
+	if _, err := svc.Render(ctx, "Your balance is 42", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := kv.ttl[cache.TtsKey(cache.TtsHash("af_heart", "Your balance is 42"))]; got != ttsEphemeralTTL {
+		t.Fatalf("ephemeral ttl = %v", got)
+	}
+
+	if _, err := svc.Render(ctx, "Welcome", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Render(ctx, "Welcome", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := kv.ttl[cache.TtsKey(cache.TtsHash("af_heart", "Welcome"))]; got != ttsStaticTTL {
+		t.Fatalf("ephemeral render downgraded a static entry to %v", got)
+	}
+}
+
+func TestSweepRemovesExpiredFilesOnly(t *testing.T) {
+	dir := t.TempDir()
+	kv := &memCache{data: map[string]string{}}
+	svc := NewTtsService(&fakeSynth{}, audio.NewTranscoder(""), kv, dir, "af_heart").(*ttsService)
+	ctx := context.Background()
+
+	live := cache.TtsHash("af_heart", "live")
+	expired := cache.TtsHash("af_heart", "expired")
+	fresh := cache.TtsHash("af_heart", "fresh")
+	kv.data[cache.TtsKey(live)] = "tts/" + live + ".wav"
+
+	old := time.Now().Add(-2 * ttsSweepGrace)
+	for _, name := range []string{live + ".wav", expired + ".wav", ".raw-123.wav", "notes.txt"} {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Chtimes(p, old, old)
+	}
+	if err := os.WriteFile(filepath.Join(dir, fresh+".wav"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if removed := svc.sweep(ctx); removed != 2 {
+		t.Fatalf("removed = %d, want 2", removed)
+	}
+	for name, want := range map[string]bool{live + ".wav": true, expired + ".wav": false, ".raw-123.wav": false, "notes.txt": true, fresh + ".wav": true} {
+		_, err := os.Stat(filepath.Join(dir, name))
+		if (err == nil) != want {
+			t.Errorf("%s exists=%v, want %v", name, err == nil, want)
+		}
 	}
 }

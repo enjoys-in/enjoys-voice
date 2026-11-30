@@ -1,5 +1,6 @@
 import type { IvrFlowGraph, IvrGraphEdge, Prompt } from './flow.types';
 import type { Connectors } from './connectors';
+import { SAY_ONCE_PREFIX } from '@/core';
 import { edgeFrom, renderPrompt, substituteVars } from './helpers';
 
 export interface FlowRunnerContext {
@@ -21,6 +22,7 @@ export interface CollectDigitsOptions {
 
 /** Media primitives supplied by the IVR system (FreeSWITCH lives behind these). */
 export interface FlowRunnerHandlers {
+  /** Play a file, `say:` text or `say-once:` (per-call) text. */
   play(file: string): Promise<void>;
   /** Play a prompt and collect ONE DTMF digit (barge-in); '' on no/invalid input. */
   collect(
@@ -129,10 +131,14 @@ export class FlowContext {
     return substituteVars(template, escaped);
   }
 
-  /** Render a prompt; ${var} in TTS text is filled in (unknown vars become empty). */
+  /**
+   * Render a prompt; ${var} in TTS text is filled in (unknown vars become empty)
+   * and marked `say-once:` so per-call values aren't cached long-term.
+   */
   prompt(prompt?: Prompt): string | null {
     if (prompt?.mode === 'tts' && prompt.text?.includes('${')) {
-      return renderPrompt({ ...prompt, text: substituteVars(prompt.text, this.vars, '') });
+      const rendered = renderPrompt({ ...prompt, text: substituteVars(prompt.text, this.vars, '') });
+      return rendered && SAY_ONCE_PREFIX + rendered.slice('say:'.length);
     }
     return renderPrompt(prompt);
   }
