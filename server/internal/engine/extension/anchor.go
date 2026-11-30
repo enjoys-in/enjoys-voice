@@ -3,6 +3,7 @@ package extension
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync/atomic"
 	"time"
 
@@ -39,6 +40,8 @@ type Anchor interface {
 type MediaAnchor struct {
 	SIP   func() *drachtio.Client
 	Media func() *mrf.MediaServer
+	// Log is optional; slog.Default() is used when nil.
+	Log *slog.Logger
 }
 
 func (a *MediaAnchor) Connect(ctx context.Context, call *dispatch.Call, req *drachtio.Request, uri string, timeout time.Duration) (AnchoredCall, bool, error) {
@@ -79,6 +82,12 @@ func (a *MediaAnchor) Connect(ctx context.Context, call *dispatch.Call, req *dra
 		ac.Hangup(context.Background())
 		return nil, false, anchorFailed("bridge", err)
 	}
+	log := a.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	relayReinvites(caller, endpointOffer(callerEP.Modify), log)
+	relayReinvites(callee, endpointOffer(calleeEP.Modify), log)
 	return ac, false, nil
 }
 

@@ -417,6 +417,8 @@ func (s *Service) bridge(ctx context.Context, call *dispatch.Call, req *drachtio
 // connected holds a direct (B2BUA) call until either leg hangs up or the
 // engine stops.
 func (s *Service) connected(ctx context.Context, call *dispatch.Call, target string, uas, uac *drachtio.Dialog, log *slog.Logger) {
+	relayReinvites(uas, uac.Modify, log)
+	relayReinvites(uac, uas.Modify, log)
 	done := make(chan struct{})
 	go func() {
 		select {
