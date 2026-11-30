@@ -462,7 +462,7 @@ export function AppShell({ initialExtension }: AppShellProps) {
       )}
 
       {visitedTabs.has("routing") && (
-        <div className={activeTab === "routing" ? "mx-auto max-w-5xl p-4 sm:p-6" : "hidden"}>
+        <div className={activeTab === "routing" ? "w-full p-4 sm:p-6" : "hidden"}>
           <Suspense fallback={<ListScreenSkeleton />}>
             <RoutingTab />
           </Suspense>
@@ -470,7 +470,7 @@ export function AppShell({ initialExtension }: AppShellProps) {
       )}
 
       {visitedTabs.has("aiagents") && (
-        <div className={activeTab === "aiagents" ? "mx-auto max-w-5xl p-4 sm:p-6" : "hidden"}>
+        <div className={activeTab === "aiagents" ? "w-full p-4 sm:p-6" : "hidden"}>
           <Suspense fallback={<ListScreenSkeleton />}>
             <AiAgentsTab />
           </Suspense>

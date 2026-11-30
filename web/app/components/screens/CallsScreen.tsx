@@ -146,7 +146,7 @@ export function CallsScreen({ onCall }: CallsScreenProps) {
 
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-3xl flex-col p-4 sm:p-6">
+    <div className="flex h-full w-full flex-col p-4 sm:p-6">
       {/* Header */}
       <div className="pb-4 flex items-center justify-between">
         <div>

@@ -114,7 +114,7 @@ export function FlowList({
   };
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
+    <div className="w-full space-y-6 p-4 sm:p-6">
       <PageHeader
         icon={Workflow}
         title="IVR Menu Studio"

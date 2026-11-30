@@ -200,7 +200,7 @@ export default function AdminPage() {
         </Link>
       }
     >
-      <div className="mx-auto max-w-6xl p-4 sm:p-6">
+      <div className="w-full p-4 sm:p-6">
         {tab === "overview" && (
           <OverviewTab
             health={health}

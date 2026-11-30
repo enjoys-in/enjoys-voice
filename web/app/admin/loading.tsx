@@ -12,7 +12,7 @@ export default function AdminLoading() {
         </div>
       </aside>
       <main className="flex-1 overflow-hidden p-6">
-        <div className="mx-auto max-w-6xl space-y-6">
+        <div className="w-full space-y-6">
           <Skeleton className="h-9 w-52" />
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {Array.from({ length: 4 }).map((_, i) => (
