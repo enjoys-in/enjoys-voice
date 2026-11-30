@@ -25,6 +25,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/schedule"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/teams"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/webhooks"
 	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
 	"github.com/enjoys-in/enjoys-voice/api/internal/service"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
@@ -36,7 +37,8 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 	log *slog.Logger, e *engine.Engine) *dispatch.Router {
 	sip, media := e.SIP, e.Media
 	pub := events.NewPublisher(rdb, log)
-	calls := trackedCalls{store.NewCalls(db), metrics.New(rdb, log)}
+	hooks := webhooks.New(store.NewWebhooks(db), rdb, cfg.Webhooks.AllowPrivate, log)
+	calls := trackedCalls{store.NewCalls(db), metrics.New(rdb, log), hooks}
 	users := store.NewUserDirectory(db)
 	registrations := store.NewRegistrations(valkey)
 	hours := schedule.New(service.NewScheduleService(repository.NewScheduleRepository(db)), scheduleCacheTTL)
@@ -56,6 +58,7 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 		Inbound:       subscribers,
 		Widgets:       sec.widgets,
 		Calls:         calls,
+		Routed:        func(callID string) { hooks.Fire(callID, webhooks.Routed) },
 		Log:           log,
 	})
 
@@ -108,7 +111,7 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 		Profiles:      profiles,
 		Hours:         hours,
 		Mobiles:       mobiles{subscribers, out},
-		Events:        pub,
+		Events:        hookedEvents{pub, hooks},
 		Calls:         calls,
 		RingTimeout:   cfg.Routing.RingTimeout,
 		BlockedRing:   cfg.Routing.BlockedRing,

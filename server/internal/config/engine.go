@@ -38,9 +38,17 @@ type EngineConfig struct {
 	Teams       TeamsConfig
 	Conferences ConferencesConfig
 	Push        PushConfig
+	Webhooks    WebhooksConfig
 	Trunk       EngineTrunkConfig
 	Billing     EngineBillingConfig
 	IVR         IVRConfig
+}
+
+// WebhooksConfig drives delivery of users' call webhooks.
+type WebhooksConfig struct {
+	// AllowPrivate lets webhooks reach loopback and private addresses (local
+	// testing); otherwise only public hosts are delivered to.
+	AllowPrivate bool
 }
 
 // PushConfig wakes the mobile app for incoming calls through FCM.
@@ -215,6 +223,9 @@ func LoadEngine() EngineConfig {
 			CredentialsFile: getEnv("FCM_SERVICE_ACCOUNT_FILE", getEnv("GOOGLE_APPLICATION_CREDENTIALS", "")),
 			Always:          getEnvBool("PUSH_ALWAYS", false),
 			WakeWait:        time.Duration(getEnvInt("PUSH_WAKE_WAIT_MS", 10000)) * time.Millisecond,
+		},
+		Webhooks: WebhooksConfig{
+			AllowPrivate: getEnvBool("WEBHOOK_ALLOW_PRIVATE", false),
 		},
 		Conferences: ConferencesConfig{
 			Enabled:        getEnv("CONFERENCE_ENABLED", "true") != "false",

@@ -81,7 +81,9 @@ type Deps struct {
 	Inbound       Inbound
 	Widgets       *WidgetVerifier
 	Calls         Calls
-	Log           *slog.Logger
+	// Routed, when set, hears of calls a routing rule redirected.
+	Routed func(callID string)
+	Log    *slog.Logger
 }
 
 type Router struct {
@@ -270,6 +272,9 @@ func (r *Router) applyRule(ctx context.Context, call *Call, log *slog.Logger) {
 	}
 	call.Route, call.Rule = route, rule
 	log.Info("routing rule applied", "rule", rule.ID, "owner", rule.OwnerExtension, "destination", rule.DestinationType)
+	if r.Routed != nil {
+		r.Routed(call.ID)
+	}
 }
 
 // routeInbound sends a call from the trunk to the user who owns the dialled
