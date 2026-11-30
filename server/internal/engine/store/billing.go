@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"sync"
 	"time"
 
@@ -112,16 +113,51 @@ func (s *Subscribers) Get(ctx context.Context, ext string) (Subscriber, error) {
 	return sub, err
 }
 
-// Mobile is the user's own phone number, "" if none.
+// Mobile is the phone to ring when the user's apps can't take a call: the
+// number they set for the Browser → Phone fallback, else their account
+// mobile. It is "" while the fallback is off.
 func (s *Subscribers) Mobile(ctx context.Context, ext string) (string, error) {
-	var mobile string
-	err := s.db.WithContext(ctx).Raw(`SELECT COALESCE(mobile, '') FROM users WHERE extension = ? LIMIT 1`, ext).Scan(&mobile).Error
-	return mobile, err
+	var row struct {
+		Enabled bool
+		Number  string
+		Code    string
+		Account string
+	}
+	err := s.db.WithContext(ctx).Raw(`
+		SELECT COALESCE(s.pstn_enabled, FALSE) AS enabled, COALESCE(s.pstn_mobile, '') AS number,
+		       COALESCE(s.pstn_country_code, '') AS code, COALESCE(u.mobile, '') AS account
+		  FROM users u LEFT JOIN user_settings s ON s.extension = u.extension
+		 WHERE u.extension = ? LIMIT 1`, ext).Scan(&row).Error
+	if err != nil || !row.Enabled {
+		return "", err
+	}
+	if n := strings.TrimSpace(row.Number); n != "" {
+		return withCountryCode(n, row.Code), nil
+	}
+	return row.Account, nil
 }
 
-// InboundTarget finds where a PSTN call to number goes: the extension (or
-// configured target) of the user whose mobile it is and who enabled PSTN
-// forwarding. Numbers match on their last ten digits, as in Node.
+// withCountryCode makes a local number international; numbers already
+// starting with + are kept.
+func withCountryCode(number, code string) string {
+	if strings.HasPrefix(number, "+") {
+		return number
+	}
+	digits := strings.TrimLeft(lastDigits(number, len(number)), "0")
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return digits
+	}
+	if !strings.HasPrefix(code, "+") {
+		code = "+" + code
+	}
+	return code + digits
+}
+
+// InboundTarget finds where a PSTN call to number goes: the forwarding target
+// (else the extension) of the user who turned on Phone → Browser forwarding
+// for that number, or for their account mobile when they set no number.
+// Numbers match on their last ten digits, as in Node.
 func (s *Subscribers) InboundTarget(ctx context.Context, number string) (string, error) {
 	key := lastDigits(number, 10)
 	if key == "" {
@@ -132,10 +168,14 @@ func (s *Subscribers) InboundTarget(ctx context.Context, number string) (string,
 		Mobile    string
 		Target    string
 	}
+	like := "%" + key[len(key)-4:]
 	err := s.db.WithContext(ctx).Raw(`
-		SELECT u.extension, u.mobile, COALESCE(s.pstn_mobile, '') AS target
+		SELECT u.extension,
+		       COALESCE(NULLIF(s.pstn_forward_number, ''), u.mobile, '') AS mobile,
+		       COALESCE(s.pstn_forward_target, '') AS target
 		  FROM users u JOIN user_settings s ON s.extension = u.extension
-		 WHERE s.pstn_enabled = TRUE AND u.mobile LIKE ?`, "%"+key[len(key)-4:]).Scan(&rows).Error
+		 WHERE s.pstn_forward_enabled = TRUE
+		   AND COALESCE(NULLIF(s.pstn_forward_number, ''), u.mobile, '') LIKE ?`, like).Scan(&rows).Error
 	if err != nil {
 		return "", err
 	}

@@ -155,6 +155,8 @@ export interface UserSettings {
   pstnCountryCode?: string;
   pstnForwardToBrowser: boolean;
   pstnForwardTarget?: string;
+  /** The phone number forwarded to the browser; empty means the account mobile. */
+  pstnForwardNumber?: string;
   recordingEnabled: boolean;
   voicemailEnabled: boolean;
   dnd: boolean;

@@ -7,6 +7,7 @@ import type { SessionDescriptionHandlerOptions } from "sip.js/lib/platform/web";
 import { useCallStore } from "../stores";
 import { useContactStore } from "../stores";
 import { getCachedSoundUrl } from "../lib/sound-cache";
+import { toneFor } from "../lib/user-sounds";
 import { getIceServers } from "../lib/ice-config";
 import { toSipNumber } from "../lib/phone";
 import { CallDirection, CallStatus, SoundFile, Tone } from "../types";
@@ -58,7 +59,9 @@ export function useSipPhone() {
       existing.src = '';
       toneAudioRef.current = null;
     }
-    const url = await getCachedSoundUrl(src);
+    const path = toneFor(src);
+    if (!path) return;
+    const url = await getCachedSoundUrl(path);
     // If stopTone or another playTone was called while we awaited, bail out
     if (toneIdRef.current !== id) return;
     const audio = new Audio(url);

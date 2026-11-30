@@ -299,6 +299,19 @@ export function AppShell({ initialExtension }: AppShellProps) {
     if (isRecording && ended) void finishRecording();
   }, [activeCall, isRecording, finishRecording]);
 
+  // "Record all calls": start recording once per call when it connects; a
+  // manual stop isn't undone.
+  const autoRecordedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!settings.recordingEnabled || !activeCall || activeCall.status !== CallStatus.Connected) return;
+    if (isRecording || autoRecordedRef.current === activeCall.callId) return;
+    autoRecordedRef.current = activeCall.callId;
+    if (startRecording()) {
+      recordingCallRef.current = { callId: activeCall.callId, peer: activeCall.peerExtension };
+      wsSend({ type: "recording", action: "start", callId: activeCall.callId, peer: activeCall.peerExtension });
+    }
+  }, [settings.recordingEnabled, activeCall, isRecording, startRecording, wsSend]);
+
   useEffect(() => {
     if (isAuthenticated && user && sipConfig?.password) {
       connect(user.extension);

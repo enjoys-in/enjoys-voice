@@ -1,3 +1,5 @@
+import { getGoApiBase } from "./runtime-config";
+
 // v2 drops entries cached empty by v1 (they played as nothing: blob range errors).
 const CACHE_NAME = "sounds-v2";
 const STALE_CACHES = ["sounds-v1"];
@@ -63,6 +65,18 @@ export async function invalidateCachedSound(path: string): Promise<void> {
   } catch {
     // silent
   }
+}
+
+const BUILT_IN_SOUNDS = new Set(["ringtone.wav", "caller_tune.wav", "ringback.wav", "busy_tone.wav"]);
+
+/**
+ * Where a ringtone / caller tune setting plays from: built-in sounds ship with
+ * the app, uploaded ones are served by the Go API. Null for "none".
+ */
+export function soundUrl(name: string): string | null {
+  if (!name || name === "none") return null;
+  if (name.startsWith("/") || name.startsWith("blob:") || /^https?:/.test(name)) return name;
+  return BUILT_IN_SOUNDS.has(name) ? `/sounds/${name}` : `${getGoApiBase()}/sounds/${encodeURIComponent(name)}`;
 }
 
 /**

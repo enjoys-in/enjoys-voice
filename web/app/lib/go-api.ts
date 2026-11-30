@@ -284,9 +284,11 @@ function toVoicemailRecord(v: GoVoicemail): VoicemailRecord {
   };
 }
 
+/** Phone → Browser forwarding: calls to `number` (else the account mobile) go to `target`. */
 export interface PstnForward {
   enabled: boolean;
   target: string;
+  number?: string;
 }
 
 /**
@@ -1023,7 +1025,7 @@ export const goApi = {
 
   // Per-user settings (sounds / DTMF / recording / voicemail / DND).
   getSettings(ext: string): Promise<GoSettings> {
-    return goRequest<GoSettings>(`/settings/${encodeURIComponent(ext)}`);
+    return rawGoRequest<GoSettings>(`/settings/${encodeURIComponent(ext)}`);
   },
   updateSettings(ext: string, payload: GoSettingsInput): Promise<GoSettings> {
     return goRequest<GoSettings>(`/settings/${encodeURIComponent(ext)}`, {

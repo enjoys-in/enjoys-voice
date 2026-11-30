@@ -53,8 +53,9 @@ func (h *SettingsHandler) GetPstnForward(c *gin.Context) {
 }
 
 type pstnForwardRequest struct {
-	Enabled bool   `json:"enabled"`
-	Target  string `json:"target"`
+	Enabled bool    `json:"enabled"`
+	Target  string  `json:"target"`
+	Number  *string `json:"number"`
 }
 
 // SetPstnForward → POST /pstn-forward/:ext
@@ -66,7 +67,7 @@ func (h *SettingsHandler) SetPstnForward(c *gin.Context) {
 		return
 	}
 
-	pstn, err := h.settingsSvc.SetPstnForward(c.Request.Context(), ext, req.Enabled, req.Target)
+	pstn, err := h.settingsSvc.SetPstnForward(c.Request.Context(), ext, req.Enabled, req.Target, req.Number)
 	if err != nil {
 		response.Internal(c, err.Error())
 		return

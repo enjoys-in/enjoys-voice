@@ -35,7 +35,7 @@ import { PhoneInput } from "../ui/PhoneInput";
 import { useAuthStore, useSettingsStore } from "../../stores";
 import { useSettingsSync } from "../../hooks/useSettingsSync";
 import { useSystemPolicies } from "../../hooks/useBranding";
-import { getCachedSoundUrl, invalidateSoundCache } from "../../lib/sound-cache";
+import { getCachedSoundUrl, invalidateSoundCache, soundUrl } from "../../lib/sound-cache";
 import { goApi, type GoSound } from "../../lib/go-api";
 import { CallerIdPanel } from "./CallerIdPanel";
 import { BalancePanel } from "./BalancePanel";
@@ -118,8 +118,8 @@ function SoundPickerRow({
 
 export function SettingsScreen() {
   const { user, logout } = useAuthStore();
-  const { settings, setSettings, setForwarding, addBlockedNumber, removeBlockedNumber } = useSettingsStore();
-  const { saveForwarding, blockNumber, unblockNumber, savePstnForward, saveDnd } = useSettingsSync();
+  const { settings, setSettings, setForwarding, addBlockedNumber, removeBlockedNumber, saveError } = useSettingsStore();
+  const { saveSettings, saveForwarding, blockNumber, unblockNumber, savePstnForward } = useSettingsSync();
   const { allowUserDnd } = useSystemPolicies();
   const [playingId, setPlayingId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -184,7 +184,9 @@ export function SettingsScreen() {
       setPlayingId(null);
       return;
     }
-    const src = file.startsWith("blob:") ? file : await getCachedSoundUrl(`/sounds/${file}`);
+    const path = soundUrl(file);
+    if (!path) return;
+    const src = await getCachedSoundUrl(path);
     const audio = new Audio(src);
     audio.onended = () => setPlayingId(null);
     void audio.play();
@@ -217,10 +219,10 @@ export function SettingsScreen() {
         const entry: SoundEntry = { id: filename, name: file.name.replace(/\.[^.]+$/, ""), soundId: id };
         if (type === "callerTune") {
           setCustomCallerTunes((p) => [...p, entry]);
-          setSettings({ callerTune: filename });
+          saveSettings({ callerTune: filename });
         } else {
           setCustomRingtones((p) => [...p, entry]);
-          setSettings({ ringtone: filename });
+          saveSettings({ ringtone: filename });
         }
         invalidateSoundCache();
       } catch {
@@ -242,10 +244,10 @@ export function SettingsScreen() {
       await goApi.deleteSound(entry.soundId);
       if (type === "callerTune") {
         setCustomCallerTunes((p) => p.filter((t) => t.id !== current));
-        setSettings({ callerTune: "caller_tune.wav" });
+        saveSettings({ callerTune: "caller_tune.wav" });
       } else {
         setCustomRingtones((p) => p.filter((t) => t.id !== current));
-        setSettings({ ringtone: "ringtone.wav" });
+        saveSettings({ ringtone: "ringtone.wav" });
       }
       invalidateSoundCache();
     } catch {
@@ -276,6 +278,12 @@ export function SettingsScreen() {
           />
         }
       />
+
+      {saveError && (
+        <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          {saveError}
+        </p>
+      )}
 
       {activeTab === "general" && (
         <div className="space-y-4">
@@ -332,7 +340,7 @@ export function SettingsScreen() {
                     label="Do Not Disturb"
                     hint="Silence incoming calls and route straight to voicemail."
                     checked={settings.dnd}
-                    onChange={(v) => { setSettings({ dnd: v }); saveDnd(v); }}
+                    onChange={(v) => saveSettings({ dnd: v })}
                   />
                 </div>
               </CardContent>
@@ -341,9 +349,9 @@ export function SettingsScreen() {
 
           <SectionCard title="Audio & Sounds" icon={Volume2}>
             <div className="space-y-3">
-              <ToggleRow label="Enable UI & call sounds" checked={settings.soundsEnabled} onChange={(v) => setSettings({ soundsEnabled: v })} />
+              <ToggleRow label="Enable UI & call sounds" checked={settings.soundsEnabled} onChange={(v) => saveSettings({ soundsEnabled: v })} />
               <Separator className="opacity-40" />
-              <ToggleRow label="DTMF keypad tones" checked={settings.dtmfEnabled} onChange={(v) => setSettings({ dtmfEnabled: v })} />
+              <ToggleRow label="DTMF keypad tones" checked={settings.dtmfEnabled} onChange={(v) => saveSettings({ dtmfEnabled: v })} />
               <Separator className="opacity-40" />
               <div className="grid gap-4 sm:grid-cols-2">
                 <SoundPickerRow
@@ -354,7 +362,7 @@ export function SettingsScreen() {
                   customOptions={customCallerTunes}
                   playingId={playingId}
                   busy={uploadingTune}
-                  onChange={(v) => setSettings({ callerTune: v })}
+                  onChange={(v) => saveSettings({ callerTune: v })}
                   onPlay={() => void playPreview(settings.callerTune)}
                   onUpload={() => handleUpload("callerTune")}
                   onDelete={() => void handleDeleteSound("callerTune")}
@@ -367,7 +375,7 @@ export function SettingsScreen() {
                   customOptions={customRingtones}
                   playingId={playingId}
                   busy={uploadingTune}
-                  onChange={(v) => setSettings({ ringtone: v })}
+                  onChange={(v) => saveSettings({ ringtone: v })}
                   onPlay={() => void playPreview(settings.ringtone)}
                   onUpload={() => handleUpload("ringtone")}
                   onDelete={() => void handleDeleteSound("ringtone")}
@@ -463,14 +471,14 @@ export function SettingsScreen() {
                 label="Record all calls"
                 hint="Saved recordings appear in the Control Plane."
                 checked={settings.recordingEnabled}
-                onChange={(v) => setSettings({ recordingEnabled: v })}
+                onChange={(v) => saveSettings({ recordingEnabled: v })}
               />
               <Separator className="opacity-40" />
               <ToggleRow
                 label="Enable voicemail"
                 hint="Allow unanswered calls to leave audio messages."
                 checked={settings.voicemailEnabled}
-                onChange={(v) => setSettings({ voicemailEnabled: v })}
+                onChange={(v) => saveSettings({ voicemailEnabled: v })}
               />
             </div>
           </SectionCard>
@@ -483,17 +491,17 @@ export function SettingsScreen() {
             <div className="space-y-3">
               <ToggleRow
                 label="Enable PSTN fallback"
-                hint="Route calls to unavailable extensions to a mobile number via SIP trunk."
+                hint="When your apps can't take a call, ring this number through the SIP trunk."
                 checked={settings.pstnEnabled}
-                onChange={(v) => setSettings({ pstnEnabled: v })}
+                onChange={(v) => saveSettings({ pstnEnabled: v })}
               />
               {settings.pstnEnabled && (
-                <FormField label="Mobile for PSTN routing">
+                <FormField label="Mobile for PSTN routing" hint="Leave empty to use your account mobile.">
                   <PhoneInput
                     value={settings.pstnMobile || ""}
                     countryCode={settings.pstnCountryCode || "+91"}
-                    onValueChange={(v) => setSettings({ pstnMobile: v })}
-                    onCountryCodeChange={(v) => setSettings({ pstnCountryCode: v })}
+                    onValueChange={(v) => saveSettings({ pstnMobile: v }, { typing: true })}
+                    onCountryCodeChange={(v) => saveSettings({ pstnCountryCode: v })}
                   />
                 </FormField>
               )}
@@ -509,16 +517,20 @@ export function SettingsScreen() {
                 label="Forward incoming PSTN calls"
                 hint="Send calls from your phone number to your browser, another extension, or an IVR menu."
                 checked={settings.pstnForwardToBrowser}
-                onChange={(v) => { setSettings({ pstnForwardToBrowser: v }); savePstnForward(v, settings.pstnForwardTarget); }}
+                onChange={(v) => { setSettings({ pstnForwardToBrowser: v }); savePstnForward(); }}
               />
               {settings.pstnForwardToBrowser && (
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <FormField label="Your DID / phone number">
-                    <PhoneInput
-                      value={settings.pstnMobile || ""}
-                      countryCode={settings.pstnCountryCode || "+91"}
-                      onValueChange={(v) => setSettings({ pstnMobile: v })}
-                      onCountryCodeChange={(v) => setSettings({ pstnCountryCode: v })}
+                  <FormField label="Your DID / phone number" hint="With country code. Leave empty to use your account mobile.">
+                    <Input
+                      placeholder="+919876543210"
+                      className="font-mono"
+                      inputMode="tel"
+                      value={settings.pstnForwardNumber || ""}
+                      onChange={(e) => {
+                        setSettings({ pstnForwardNumber: e.target.value });
+                        savePstnForward({ typing: true });
+                      }}
                     />
                   </FormField>
                   <FormField label="Forward target (extension or IVR)" hint="e.g. 5000 for demo IVR">
@@ -527,9 +539,8 @@ export function SettingsScreen() {
                       className="font-mono"
                       value={settings.pstnForwardTarget || ""}
                       onChange={(e) => {
-                        const target = e.target.value;
-                        setSettings({ pstnForwardTarget: target });
-                        savePstnForward(settings.pstnForwardToBrowser, target);
+                        setSettings({ pstnForwardTarget: e.target.value });
+                        savePstnForward({ typing: true });
                       }}
                     />
                   </FormField>

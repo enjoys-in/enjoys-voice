@@ -28,7 +28,7 @@ type SettingsService interface {
 	Get(ctx context.Context, ext string) (*models.SettingsResponse, error)
 	Update(ctx context.Context, ext string, input *SettingsInput) (*models.SettingsResponse, error)
 	GetPstnForward(ctx context.Context, ext string) (*PstnForward, error)
-	SetPstnForward(ctx context.Context, ext string, enabled bool, target string) (*PstnForward, error)
+	SetPstnForward(ctx context.Context, ext string, enabled bool, target string, number *string) (*PstnForward, error)
 	WarmCache(ctx context.Context, ext string) error
 }
 
@@ -325,9 +325,12 @@ type VoicemailService interface {
 }
 
 // PstnForward is the flat PSTN call-forwarding view derived from UserSettings.
+// PstnForward is the Phone → Browser forwarding: calls to Number (else the
+// account mobile) go to Target (else the user's extension).
 type PstnForward struct {
 	Enabled bool   `json:"enabled"`
 	Target  string `json:"target"`
+	Number  string `json:"number"`
 }
 
 // SettingsInput is the payload for updating settings
