@@ -961,7 +961,11 @@ export class IVRSystem {
       isHungUp: () => hungUp,
     };
     try {
-      return await runFlow(flow, ctx, handlers, { connectors: this.connectors, schedule: this.routing });
+      return await runFlow(flow, ctx, handlers, {
+        connectors: this.connectors,
+        schedule: this.routing,
+        flows: { load: (extension) => this.db.getIvrFlow(extension) },
+      });
     } finally {
       endpoint.removeListener('destroy', onHangup);
     }

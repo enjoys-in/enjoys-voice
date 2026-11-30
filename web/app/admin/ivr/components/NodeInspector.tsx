@@ -25,6 +25,7 @@ import {
 import { cn } from "@/lib/utils";
 import { goApi, type GoConnector, type GoAiAgent } from "../../../lib/go-api";
 import { useBuilderStore } from "../store/builder.store";
+import { ivrApi } from "../ivr.api";
 import { NODE_META, OPERATOR_LABELS, VARIABLE_LABELS } from "../ivr.constants";
 import {
   CONDITION_OPERATORS,
@@ -36,6 +37,8 @@ import {
   type CollectNodeData,
   type DtmfDigit,
   type EmailNodeData,
+  type GotoFlowNodeData,
+  type IvrFlowSummary,
   type IvrNode,
   type MeetingJoinNodeData,
   type SetVariableNodeData,
@@ -291,6 +294,9 @@ function NodeFields({
     case "set_variable":
       return <SetVariableFields data={data} patch={patch} />;
 
+    case "goto_flow":
+      return <GotoFlowFields data={data} patch={patch} />;
+
     case "business_hours":
       return (
         <InfoBanner tone="info">
@@ -496,6 +502,35 @@ function SetVariableFields({ data, patch }: { data: SetVariableNodeData; patch: 
           <Plus className="h-3.5 w-3.5" /> Add variable
         </Button>
       </div>
+    </>
+  );
+}
+
+function GotoFlowFields({ data, patch }: { data: GotoFlowNodeData; patch: (next: Record<string, unknown>) => void }) {
+  const currentExt = useBuilderStore((s) => s.extension);
+  const [flows, setFlows] = useState<IvrFlowSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    ivrApi.listFlows().then(setFlows).catch(() => {}).finally(() => setLoading(false));
+  }, []);
+
+  const targets = flows.filter((f) => f.extension && f.extension !== currentExt);
+
+  return (
+    <>
+      <InfoBanner tone="info">
+        Hands the call to another flow&apos;s start, keeping collected variables. Takes <b>if unavailable</b> when the
+        flow is missing or disabled.
+      </InfoBanner>
+      <SelectField
+        label="Target flow"
+        value={data.extension}
+        disabled={loading || targets.length === 0}
+        placeholder={loading ? "Loading…" : targets.length === 0 ? "No other flows" : "Pick flow"}
+        options={targets.map((f) => ({ value: f.extension, label: `${f.name} (${f.extension})${f.enabled ? "" : " — disabled"}` }))}
+        onChange={(extension) => patch({ extension })}
+      />
     </>
   );
 }

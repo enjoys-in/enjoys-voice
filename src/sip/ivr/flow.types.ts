@@ -27,6 +27,7 @@ export type IvrNodeKind =
   | 'collect'
   | 'set_variable'
   | 'business_hours'
+  | 'goto_flow'
   | 'hangup';
 
 /** What the caller hears: synthesized speech or a pre-uploaded audio file. */
@@ -204,6 +205,13 @@ export interface BusinessHoursNodeData {
   label?: string;
 }
 
+/** Continues the call in another enabled flow (by entry extension); `unavailable` if it can't. */
+export interface GotoFlowNodeData {
+  kind: 'goto_flow';
+  label?: string;
+  extension?: string;
+}
+
 export type IvrNodeData =
   | StartNodeData
   | MenuNodeData
@@ -217,6 +225,7 @@ export type IvrNodeData =
   | CollectNodeData
   | SetVariableNodeData
   | BusinessHoursNodeData
+  | GotoFlowNodeData
   | HangupNodeData;
 
 /** A graph node as persisted (React Flow shape — only the fields we need). */

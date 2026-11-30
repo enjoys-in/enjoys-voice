@@ -42,9 +42,15 @@ export interface BusinessSchedule {
   businessHoursStatus(now?: Date): Promise<BusinessHoursStatus>;
 }
 
+/** Looks up another enabled flow by its entry extension (Go to flow). */
+export interface FlowLoader {
+  load(extension: string): Promise<IvrFlowGraph | undefined>;
+}
+
 /** Non-media integrations available to nodes. */
 export interface FlowServices {
   connectors: Connectors;
+  flows?: FlowLoader;
   /** Absent when routing isn't configured; schedule-aware nodes then treat the company as open. */
   schedule?: BusinessSchedule;
 }
@@ -65,7 +71,7 @@ export class FlowContext {
   readonly vars: Record<string, string>;
 
   constructor(
-    readonly flow: IvrFlowGraph,
+    private current: IvrFlowGraph,
     readonly call: FlowRunnerContext,
     readonly media: FlowRunnerHandlers,
     readonly services: FlowServices,
@@ -78,6 +84,15 @@ export class FlowContext {
       last_digit: '',
       digits: '',
     };
+  }
+
+  get flow(): IvrFlowGraph {
+    return this.current;
+  }
+
+  /** Continue in another flow; variables carry over. */
+  enterFlow(flow: IvrFlowGraph): void {
+    this.current = flow;
   }
 
   /** Record caller input: `last_digit` is its final key, `digits` accumulates. */

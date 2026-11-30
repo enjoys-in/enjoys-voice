@@ -22,5 +22,6 @@ export const ivrNodeTypes = {
   collect: BranchNode,
   set_variable: StandardNode,
   business_hours: BranchNode,
+  goto_flow: BranchNode,
   hangup: StandardNode,
 } as unknown as NodeTypes;

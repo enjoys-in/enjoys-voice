@@ -65,6 +65,18 @@ function BranchSummary({ data }: { data: IvrNodeData }) {
       );
     case "business_hours":
       return <p className="text-[11px] text-muted-foreground">Uses the Working Hours schedule. Holiday falls back to closed if unwired.</p>;
+    case "goto_flow":
+      return (
+        <p className="truncate">
+          {data.extension ? (
+            <>
+              Continue in flow <span className="font-mono font-medium text-foreground">{data.extension}</span>
+            </>
+          ) : (
+            <span className="italic text-warning">No flow selected</span>
+          )}
+        </p>
+      );
     default:
       return null;
   }

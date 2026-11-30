@@ -55,6 +55,8 @@ export function FlowSimulator({ onClose }: { onClose: () => void }) {
         return `Bridge into ${d.joinType} meeting`;
       case "webhook":
         return d.connectorId ? `Call webhook connector #${d.connectorId}` : "No webhook connector selected";
+      case "goto_flow":
+        return d.extension ? `Continue in flow ${d.extension} (not simulated here)` : "No flow selected";
       case "business_hours":
         return "Check company schedule — pick the branch to simulate";
       case "set_variable":

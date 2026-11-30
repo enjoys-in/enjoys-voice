@@ -39,6 +39,7 @@ export const IVR_NODE_KINDS = [
   "collect",
   "set_variable",
   "business_hours",
+  "goto_flow",
   "hangup",
 ] as const;
 
@@ -294,6 +295,13 @@ export type BusinessHoursNodeData = {
   label: string;
 };
 
+/** Continues the call in another enabled flow (by entry extension); variables carry over. */
+export type GotoFlowNodeData = {
+  kind: "goto_flow";
+  label: string;
+  extension: string;
+};
+
 export type IvrNodeData =
   | StartNodeData
   | MenuNodeData
@@ -308,6 +316,7 @@ export type IvrNodeData =
   | CollectNodeData
   | SetVariableNodeData
   | BusinessHoursNodeData
+  | GotoFlowNodeData
   | HangupNodeData;
 
 // ─── React Flow node/edge aliases ───────────────────────
@@ -325,6 +334,7 @@ export type WebhookNode = Node<WebhookNodeData, "webhook">;
 export type CollectNode = Node<CollectNodeData, "collect">;
 export type SetVariableNode = Node<SetVariableNodeData, "set_variable">;
 export type BusinessHoursNode = Node<BusinessHoursNodeData, "business_hours">;
+export type GotoFlowNode = Node<GotoFlowNodeData, "goto_flow">;
 export type HangupNode = Node<HangupNodeData, "hangup">;
 
 export type IvrNode =
@@ -341,6 +351,7 @@ export type IvrNode =
   | CollectNode
   | SetVariableNode
   | BusinessHoursNode
+  | GotoFlowNode
   | HangupNode;
 
 export type IvrEdge = Edge;

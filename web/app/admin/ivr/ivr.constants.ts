@@ -18,6 +18,7 @@ import {
   KeyRound,
   Braces,
   Clock,
+  Workflow,
   PhoneOff,
   type LucideIcon,
 } from "lucide-react";
@@ -172,6 +173,15 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
     addable: true,
     output: "branches",
   },
+  goto_flow: {
+    kind: "goto_flow",
+    title: "Go to flow",
+    description: "Continue the call in another flow (shared menus); variables carry over.",
+    icon: Workflow,
+    accent: "text-blue-500 border-blue-500/40",
+    addable: true,
+    output: "branches",
+  },
   hangup: {
     kind: "hangup",
     title: "Hang up",
@@ -197,6 +207,7 @@ export const PALETTE_KINDS: IvrNodeKind[] = [
   "webhook",
   "ai_agent",
   "meeting_join",
+  "goto_flow",
   "hangup",
 ];
 
@@ -223,6 +234,7 @@ export const NODE_BRANCHES: Partial<Record<IvrNodeKind, NodeBranch[]>> = {
     { id: "closed", label: "closed", color: "#f43f5e" },
     { id: "holiday", label: "holiday", color: "#f59e0b" },
   ],
+  goto_flow: [{ id: "unavailable", label: "if unavailable", color: "#f59e0b" }],
 };
 
 // ─── Condition labels (display) ─────────────────────
@@ -373,6 +385,8 @@ export function defaultNodeData(kind: IvrNodeKind, extension = ""): IvrNodeData 
       };
     case "business_hours":
       return { kind: "business_hours", label: "Business hours" };
+    case "goto_flow":
+      return { kind: "goto_flow", label: "Go to flow", extension: "" };
     case "hangup":
       return { kind: "hangup", label: "Hang up" };
   }

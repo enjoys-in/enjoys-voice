@@ -1,8 +1,8 @@
-import type { IvrGraphNode, IvrNodeData } from '../flow.types';
+import type { IvrFlowGraph, IvrGraphNode, IvrNodeData } from '../flow.types';
 import type { FlowContext, FlowResult } from '../flow-context';
 
-/** Continue at `next` (undefined = flow completed) or stop with a result. */
-export type NodeOutcome = { next?: string } | { end: FlowResult };
+/** Continue at `next` (undefined = flow completed), stop with a result, or jump into another flow. */
+export type NodeOutcome = { next?: string } | { end: FlowResult } | { jump: IvrFlowGraph };
 
 export interface NodeExecutor<D extends IvrNodeData = IvrNodeData> {
   readonly kind: D['kind'];

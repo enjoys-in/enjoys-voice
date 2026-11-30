@@ -21,6 +21,7 @@ const HANDLE_COLORS: Record<string, string> = {
   collect: "#84cc16",
   set_variable: "#64748b",
   business_hours: "#eab308",
+  goto_flow: "#3b82f6",
   hangup: "#f43f5e",
 };
 
