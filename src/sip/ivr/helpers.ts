@@ -15,9 +15,9 @@ export function nodeKind(node: IvrGraphNode): string | undefined {
   return node?.data?.kind ?? node?.type;
 }
 
-/** Substitute ${var} placeholders; unknown vars are left intact. */
-export function substituteVars(template: string, vars: Record<string, string>): string {
-  return template.replace(/\$\{(\w+)\}/g, (_m, k: string) => (k in vars ? vars[k] : `\${${k}}`));
+/** Substitute ${var} placeholders; unknown vars are left intact unless a fallback is given. */
+export function substituteVars(template: string, vars: Record<string, string>, fallback?: string): string {
+  return template.replace(/\$\{(\w+)\}/g, (_m, k: string) => (k in vars ? vars[k] : fallback ?? `\${${k}}`));
 }
 
 /** Read a dot path (`data.items.0.name`) from parsed JSON. */
@@ -58,7 +58,7 @@ export function resolveMenuTarget(
 
 export function evaluateCondition(
   data: ConditionNodeData,
-  facts: { callerId: string; dialedNumber: string; lastDigit: string; digits: string },
+  facts: { callerId: string; dialedNumber: string; lastDigit: string; digits: string; vars?: Record<string, string> },
   now: Date = new Date(),
 ): boolean {
   let subject = '';
@@ -69,6 +69,7 @@ export function evaluateCondition(
     case 'digits': subject = facts.digits; break;
     case 'time_of_day': subject = String(now.getHours()); break;
     case 'day_of_week': subject = String(now.getDay()); break;
+    case 'custom': subject = facts.vars?.[data.customVariable ?? ''] ?? ''; break;
     default: return false;
   }
 

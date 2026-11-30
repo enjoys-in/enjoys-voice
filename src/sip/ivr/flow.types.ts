@@ -25,6 +25,7 @@ export type IvrNodeKind =
   | 'meeting_join'
   | 'webhook'
   | 'collect'
+  | 'set_variable'
   | 'hangup';
 
 /** What the caller hears: synthesized speech or a pre-uploaded audio file. */
@@ -189,6 +190,13 @@ export interface CollectNodeData {
   invalidPrompt?: Prompt;
 }
 
+/** Sets flow variables; each value is a template that may reference other ${vars}. */
+export interface SetVariableNodeData {
+  kind: 'set_variable';
+  label?: string;
+  assignments?: { variable: string; value: string }[];
+}
+
 export type IvrNodeData =
   | StartNodeData
   | MenuNodeData
@@ -200,6 +208,7 @@ export type IvrNodeData =
   | MeetingJoinNodeData
   | WebhookNodeData
   | CollectNodeData
+  | SetVariableNodeData
   | HangupNodeData;
 
 /** A graph node as persisted (React Flow shape — only the fields we need). */

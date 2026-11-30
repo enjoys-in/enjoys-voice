@@ -16,6 +16,7 @@ import {
   Video,
   Webhook,
   KeyRound,
+  Braces,
   PhoneOff,
   type LucideIcon,
 } from "lucide-react";
@@ -152,6 +153,15 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
     addable: true,
     output: "branches",
   },
+  set_variable: {
+    kind: "set_variable",
+    title: "Set variable",
+    description: "Store values (text or ${vars}) for later prompts, conditions and webhooks.",
+    icon: Braces,
+    accent: "text-slate-500 border-slate-500/40",
+    addable: true,
+    output: "next",
+  },
   hangup: {
     kind: "hangup",
     title: "Hang up",
@@ -169,6 +179,7 @@ export const PALETTE_KINDS: IvrNodeKind[] = [
   "collect",
   "play",
   "condition",
+  "set_variable",
   "transfer",
   "voicemail",
   "email",
@@ -207,7 +218,7 @@ export const VARIABLE_LABELS: Record<ConditionVariable, string> = {
   digits: "Collected digits",
   time_of_day: "Time of day",
   day_of_week: "Day of week",
-  custom: "Custom variable",
+  custom: "Flow variable",
 };
 
 export const OPERATOR_LABELS: Record<ConditionOperator, string> = {
@@ -337,6 +348,12 @@ export function defaultNodeData(kind: IvrNodeKind, extension = ""): IvrNodeData 
         tries: DEFAULT_TRIES,
         pattern: "",
         invalidPrompt: emptyPrompt("Sorry, that number was not valid."),
+      };
+    case "set_variable":
+      return {
+        kind: "set_variable",
+        label: "Set variable",
+        assignments: [{ variable: "", value: "" }],
       };
     case "hangup":
       return { kind: "hangup", label: "Hang up" };

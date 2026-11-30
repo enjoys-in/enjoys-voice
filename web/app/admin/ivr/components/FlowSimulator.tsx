@@ -55,6 +55,8 @@ export function FlowSimulator({ onClose }: { onClose: () => void }) {
         return `Bridge into ${d.joinType} meeting`;
       case "webhook":
         return d.connectorId ? `Call webhook connector #${d.connectorId}` : "No webhook connector selected";
+      case "set_variable":
+        return d.assignments.map((a) => `${a.variable || "?"} = ${a.value}`).join(", ") || "No variables set";
       case "collect":
         return `${promptText(d.prompt)} · saves ${d.minDigits}-${d.maxDigits} digits to \${${d.variable || "?"}}`;
       case "hangup":

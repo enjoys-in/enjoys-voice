@@ -38,6 +38,7 @@ import {
   type EmailNodeData,
   type IvrNode,
   type MeetingJoinNodeData,
+  type SetVariableNodeData,
   type VariableAssignment,
   type WebhookNodeData,
 } from "../ivr.types";
@@ -223,10 +224,10 @@ function NodeFields({
             onChange={(variable) => patch({ variable: variable as ConditionVariable })}
           />
           {data.variable === "custom" && (
-            <FormField label="Channel variable name">
+            <FormField label="Variable name" hint="Set by Collect input, Webhook or Set variable">
               <Input
                 value={data.customVariable ?? ""}
-                placeholder="e.g. vip_caller"
+                placeholder="e.g. account"
                 onChange={(e) => patch({ customVariable: e.target.value })}
                 className="font-mono text-sm"
               />
@@ -286,6 +287,9 @@ function NodeFields({
 
     case "collect":
       return <CollectFields data={data} patch={patch} />;
+
+    case "set_variable":
+      return <SetVariableFields data={data} patch={patch} />;
 
     case "ai_agent":
       return <AiAgentSelectFields nodeId={node.id} agentId={data.agentId} updateNodeData={updateNodeData} />;
@@ -444,6 +448,45 @@ function CollectFields({ data, patch }: { data: CollectNodeData; patch: (next: R
         value={data.invalidPrompt ?? emptyPrompt()}
         onChange={(invalidPrompt) => patch({ invalidPrompt })}
       />
+    </>
+  );
+}
+
+function SetVariableFields({ data, patch }: { data: SetVariableNodeData; patch: (next: Record<string, unknown>) => void }) {
+  const update = (next: SetVariableNodeData["assignments"]) => patch({ assignments: next });
+
+  return (
+    <>
+      <InfoBanner tone="info">
+        Values can use <code>${"{caller_id}"}</code>, <code>${"{digits}"}</code> or earlier variables. Use them in prompts,
+        conditions (Flow variable) and webhooks.
+      </InfoBanner>
+      <div className="space-y-2">
+        {data.assignments.map((a, i) => (
+          <div key={i} className="flex items-center gap-1.5">
+            <Input
+              value={a.variable}
+              placeholder="name"
+              onChange={(e) =>
+                update(data.assignments.map((x, idx) => (idx === i ? { ...x, variable: e.target.value.replace(/[^A-Za-z0-9_]/g, "") } : x)))
+              }
+              className="h-8 w-28 font-mono text-xs"
+            />
+            <Input
+              value={a.value}
+              placeholder="value or ${var}"
+              onChange={(e) => update(data.assignments.map((x, idx) => (idx === i ? { ...x, value: e.target.value } : x)))}
+              className="h-8 flex-1 font-mono text-xs"
+            />
+            <Button type="button" size="icon-sm" variant="ghost" onClick={() => update(data.assignments.filter((_, idx) => idx !== i))}>
+              <Trash2 className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        ))}
+        <Button variant="outline" size="sm" className="w-full" onClick={() => update([...data.assignments, { variable: "", value: "" }])}>
+          <Plus className="h-3.5 w-3.5" /> Add variable
+        </Button>
+      </div>
     </>
   );
 }

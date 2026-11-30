@@ -105,7 +105,11 @@ export class FlowContext {
     return substituteVars(template, escaped);
   }
 
+  /** Render a prompt; ${var} in TTS text is filled in (unknown vars become empty). */
   prompt(prompt?: Prompt): string | null {
+    if (prompt?.mode === 'tts' && prompt.text?.includes('${')) {
+      return renderPrompt({ ...prompt, text: substituteVars(prompt.text, this.vars, '') });
+    }
     return renderPrompt(prompt);
   }
 }

@@ -37,6 +37,7 @@ export const IVR_NODE_KINDS = [
   "meeting_join",
   "webhook",
   "collect",
+  "set_variable",
   "hangup",
 ] as const;
 
@@ -279,6 +280,13 @@ export type CollectNodeData = {
   invalidPrompt?: Prompt;
 };
 
+/** Sets flow variables; each value may reference other ${vars}. */
+export type SetVariableNodeData = {
+  kind: "set_variable";
+  label: string;
+  assignments: { variable: string; value: string }[];
+};
+
 export type IvrNodeData =
   | StartNodeData
   | MenuNodeData
@@ -291,6 +299,7 @@ export type IvrNodeData =
   | MeetingJoinNodeData
   | WebhookNodeData
   | CollectNodeData
+  | SetVariableNodeData
   | HangupNodeData;
 
 // ─── React Flow node/edge aliases ───────────────────────
@@ -306,6 +315,7 @@ export type AiAgentNode = Node<AiAgentNodeData, "ai_agent">;
 export type MeetingJoinNode = Node<MeetingJoinNodeData, "meeting_join">;
 export type WebhookNode = Node<WebhookNodeData, "webhook">;
 export type CollectNode = Node<CollectNodeData, "collect">;
+export type SetVariableNode = Node<SetVariableNodeData, "set_variable">;
 export type HangupNode = Node<HangupNodeData, "hangup">;
 
 export type IvrNode =
@@ -320,6 +330,7 @@ export type IvrNode =
   | MeetingJoinNode
   | WebhookNode
   | CollectNode
+  | SetVariableNode
   | HangupNode;
 
 export type IvrEdge = Edge;

@@ -10,6 +10,7 @@ export const conditionNode = defineNode<ConditionNodeData>({
       dialedNumber: ctx.call.dialedNumber,
       lastDigit: ctx.vars.last_digit,
       digits: ctx.vars.digits,
+      vars: ctx.vars,
     });
     const outs = ctx.outEdges(node.id);
     const labelled = outs.find((e) => (e.sourceHandle ?? '') === (truthy ? 'true' : 'false'));

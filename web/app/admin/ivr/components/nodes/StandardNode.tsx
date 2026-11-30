@@ -104,6 +104,20 @@ export function StandardNode({ id, data, selected }: NodeProps<IvrNode>) {
         </>
       )}
 
+      {data.kind === "set_variable" && (
+        <div className="space-y-0.5">
+          {data.assignments.length === 0 && <p className="italic text-warning">No variables set</p>}
+          {data.assignments.slice(0, 3).map((a, i) => (
+            <p key={i} className="truncate font-mono text-[11px]">
+              <span className="text-foreground">{a.variable || "?"}</span> = {a.value || "\"\""}
+            </p>
+          ))}
+          {data.assignments.length > 3 && (
+            <p className="text-[10px] text-muted-foreground/70">+{data.assignments.length - 3} more</p>
+          )}
+        </div>
+      )}
+
       {data.kind === "hangup" && (
         <p className="italic text-muted-foreground/80">Disconnects call cleanly.</p>
       )}
