@@ -209,7 +209,7 @@ func main() {
 	// ─── Router ──────────────────────────────────────────
 	r := gin.Default()
 	router.Setup(r, handlers, tokenMgr, middleware.AdminSet(cfg.AdminExtensions), cfg.InternalAPIKey)
-	mountSignal(r, cfg, tokenMgr, userRepo, callRepo, auditRepo, valkey)
+	mountSignal(r, cfg, signalDeps{db: db, tokens: tokenMgr, users: userRepo, calls: callRepo, audit: auditRepo, valkey: valkey})
 
 	// ─── Start ───────────────────────────────────────────
 	log.Printf("Enjoys Voice API starting on :%s", cfg.Port)

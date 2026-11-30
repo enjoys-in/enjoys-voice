@@ -259,14 +259,3 @@ func auditEntry(l models.AuditLog) msg {
 	}
 	return e
 }
-
-// conference is filled in by the conference part; until then rooms report
-// unavailable, as Node does without a conference service.
-func (s *Server) conference(_ context.Context, cl *client, _ inbound) {
-	cl.send(msg{"type": "conference_event", "event": "error", "message": "Conferencing unavailable"})
-}
-
-// queues is filled in by the queue part.
-func (s *Server) queues(_ context.Context, cl *client, _ inbound) {
-	cl.send(msg{"type": "queue_event", "event": "error", "message": "Queues unavailable"})
-}

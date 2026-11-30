@@ -26,9 +26,16 @@ import (
 )
 
 func main() {
+	envFile, envErr := loadEnvFile()
 	cfg := config.Load()
 	ecfg := config.LoadEngine()
 	log := newLogger(ecfg)
+	if envErr != nil {
+		fatal(log, "read "+envFile, envErr)
+	}
+	if envFile != "" {
+		log.Info("environment file loaded", "file", envFile)
+	}
 
 	db, err := gorm.Open(postgres.Open(cfg.DatabaseURL), &gorm.Config{Logger: logger.New(stdlog.New(os.Stderr, "", stdlog.LstdFlags), logger.Config{
 		SlowThreshold:             200 * time.Millisecond,

@@ -71,6 +71,9 @@ func testServer(t *testing.T) *Server {
 // connect registers a socket-less client whose outbound messages can be read.
 func connect(s *Server, ext string) *client {
 	c := newClient(nil, ext, 0, func() {})
+	if u, _ := s.deps.Users.GetByExtension(context.Background(), ext); u != nil {
+		c.name, c.username = u.Name, u.Username
+	}
 	s.hub.add(c)
 	return c
 }

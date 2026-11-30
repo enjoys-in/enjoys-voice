@@ -84,6 +84,11 @@ type Deps struct {
 	Registrations Registrations
 	Calls         Calls
 	Audit         Audit
+	// Rooms and ConfMedia run conferences; nil Rooms reports them unavailable.
+	Rooms     Rooms
+	ConfMedia ConferenceMedia
+	// Queues serves call-queue dashboards; nil reports them unavailable.
+	Queues Queues
 	// PubSub receives the feeds this server relays to browsers.
 	PubSub *redis.Client
 	Log    *slog.Logger
@@ -95,6 +100,7 @@ type Server struct {
 	hub  *hub
 	log  *slog.Logger
 	feed *feeds
+	conf *conferences
 }
 
 func New(cfg Config, deps Deps) *Server {
@@ -103,7 +109,7 @@ func New(cfg Config, deps Deps) *Server {
 		log = slog.Default()
 	}
 	log = log.With("component", "signal")
-	return &Server{cfg: cfg, deps: deps, hub: newHub(), log: log, feed: newFeeds()}
+	return &Server{cfg: cfg, deps: deps, hub: newHub(), log: log, feed: newFeeds(), conf: newConferences()}
 }
 
 // Handle upgrades an authenticated browser to the signaling socket. Identity
@@ -193,9 +199,10 @@ func (s *Server) sendRegistered(cl *client) {
 	})
 }
 
-// onConnect is the hook for per-user state to deliver on connect (pending
-// conference invites), filled in by the conference part.
-func (s *Server) onConnect(context.Context, *client) {}
+// onConnect delivers per-user state waiting for a new connection.
+func (s *Server) onConnect(ctx context.Context, cl *client) {
+	s.deliverPendingInvites(ctx, cl)
+}
 
 func orDefault(v, def string) string {
 	if v == "" {

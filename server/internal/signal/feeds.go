@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"sync"
 	"time"
+
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/acd"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/rooms"
 )
 
 // Valkey channels relayed to browsers. Publishers: the call engine (call
@@ -83,7 +86,8 @@ func (s *Server) Run(ctx context.Context) {
 	if s.deps.PubSub == nil {
 		return
 	}
-	sub := s.deps.PubSub.Subscribe(ctx, ChannelCallEvents, ChannelTranscripts, ChannelMetrics, ChannelAudit)
+	sub := s.deps.PubSub.Subscribe(ctx, ChannelCallEvents, ChannelTranscripts, ChannelMetrics, ChannelAudit,
+		rooms.EventsChannel, acd.EventsChannel)
 	defer sub.Close()
 	ch := sub.Channel()
 	for {
@@ -109,6 +113,10 @@ func (s *Server) relay(channel string, payload []byte) {
 		s.relayMetrics(payload)
 	case ChannelAudit:
 		s.relayAudit(payload)
+	case rooms.EventsChannel:
+		s.relayConference(payload)
+	case acd.EventsChannel:
+		s.relayQueue(string(payload))
 	}
 }
 
