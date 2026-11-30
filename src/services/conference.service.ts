@@ -116,6 +116,12 @@ export function parseConferenceControl(msg: any): ConferenceControl | null {
   }
 }
 
+function pinMatches(expected: string, given: string): boolean {
+  const a = Buffer.from(expected);
+  const b = Buffer.from(given);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 /** FreeSWITCH conference name for a room id. */
 export const conferenceRoomName = (roomId: string) => `conf-${roomId}`;
 
@@ -203,6 +209,23 @@ export class ConferenceService extends EventEmitter {
     if (room.locked) return 'locked';
     if (maxMembers >= 0 && this.joinedCount(room) >= maxMembers) return 'full';
     return 'ok';
+  }
+
+  /** Whether a phone caller with this room id + PIN may enter (an unknown room reads as a wrong PIN). */
+  admitGuest(roomId: string, pin: string, maxMembers: number): 'ok' | 'invalid' | 'locked' | 'full' {
+    const room = this.rooms.get(roomId);
+    if (!room || !pinMatches(room.pin, pin)) return 'invalid';
+    if (room.locked) return 'locked';
+    if (maxMembers >= 0 && this.joinedCount(room) >= maxMembers) return 'full';
+    return 'ok';
+  }
+
+  /** Add an admitted phone caller as connecting; markJoined/markLeft take it from there. */
+  addGuest(roomId: string, key: string, name: string): void {
+    const room = this.rooms.get(roomId);
+    if (!room || room.participants.get(key)?.state === 'joined') return;
+    room.participants.set(key, { extension: key, name, state: 'ringing', muted: false, deaf: false, isHost: false });
+    this.emit('updated', roomId);
   }
 
   private joinedCount(room: ConferenceRoom): number {

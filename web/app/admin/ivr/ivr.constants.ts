@@ -20,6 +20,7 @@ import {
   Clock,
   Workflow,
   PhoneOff,
+  Users,
   type LucideIcon,
 } from "lucide-react";
 
@@ -182,6 +183,15 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
     addable: true,
     output: "branches",
   },
+  conference_join: {
+    kind: "conference_join",
+    title: "Join conference",
+    description: "Let a phone caller into a conference room with its room number and PIN.",
+    icon: Users,
+    accent: "text-emerald-500 border-emerald-500/40",
+    addable: true,
+    output: "branches",
+  },
   hangup: {
     kind: "hangup",
     title: "Hang up",
@@ -207,6 +217,7 @@ export const PALETTE_KINDS: IvrNodeKind[] = [
   "webhook",
   "ai_agent",
   "meeting_join",
+  "conference_join",
   "goto_flow",
   "hangup",
 ];
@@ -236,6 +247,7 @@ export const NODE_BRANCHES: Partial<Record<IvrNodeKind, NodeBranch[]>> = {
   ],
   goto_flow: [{ id: "unavailable", label: "if unavailable", color: "#f59e0b" }],
   ai_agent: [{ id: "unavailable", label: "if unavailable", color: "#f59e0b" }],
+  conference_join: [{ id: "failed", label: "if not admitted", color: "#f43f5e" }],
 };
 
 // ─── Condition labels (display) ─────────────────────
@@ -388,6 +400,14 @@ export function defaultNodeData(kind: IvrNodeKind, extension = ""): IvrNodeData 
       return { kind: "business_hours", label: "Business hours" };
     case "goto_flow":
       return { kind: "goto_flow", label: "Go to flow", extension: "" };
+    case "conference_join":
+      return {
+        kind: "conference_join",
+        label: "Join conference",
+        roomPrompt: emptyPrompt("Please enter the conference room number, followed by the pound key."),
+        pinPrompt: emptyPrompt("Please enter the conference PIN, followed by the pound key."),
+        tries: DEFAULT_TRIES,
+      };
     case "hangup":
       return { kind: "hangup", label: "Hang up" };
   }

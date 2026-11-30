@@ -5,7 +5,10 @@ import fs from 'fs';
 import path from 'path';
 import { config, IVRCallState, Department, SAY_ONCE_PREFIX, type Voicemail } from '@/core';
 import { streamingConfig } from '@/trunk/streaming/config';
-import { DatabaseService, PromptCache, VoicemailTranscriber, type ConferenceMedia } from '@/services';
+import {
+  DatabaseService, PromptCache, VoicemailTranscriber, conferenceRoomName,
+  type ConferenceMedia, type ConferenceService,
+} from '@/services';
 import { runFlow, type FlowRunnerContext, type FlowRunnerHandlers, type FlowResult } from './ivr/flow-runner';
 import { collectDigits } from './ivr/dtmf';
 import { createConnectors, type Connectors } from './ivr/connectors';
@@ -30,6 +33,8 @@ export class IVRSystem implements ConferenceMedia {
   private reconnecting = false;
   /** Optional callback to notify a user of events (e.g. new voicemail) via WS. */
   private notifyFn?: (extension: string, event: string, data?: any) => void;
+  /** Conference rooms phone callers can join from a flow (`conference_join`). */
+  private conferences?: ConferenceService;
 
   constructor(
     private srf: InstanceType<typeof Srf>,
@@ -56,6 +61,10 @@ export class IVRSystem implements ConferenceMedia {
   /** Register a callback to push events (e.g. new voicemail) to users. */
   setNotifier(fn: (extension: string, event: string, data?: any) => void): void {
     this.notifyFn = fn;
+  }
+
+  setConferenceService(conferences: ConferenceService): void {
+    this.conferences = conferences;
   }
 
   async initialize(): Promise<boolean> {
@@ -967,13 +976,18 @@ export class IVRSystem implements ConferenceMedia {
       },
       transfer: (opts) => this.flowTransfer(endpoint, state, opts),
       aiAgent: (agentId) => this.flowAiAgent(endpoint, state, agentId, () => hungUp),
+      joinConference: (roomId) => this.flowJoinConference(endpoint, state, roomId, fromName, () => hungUp),
       isHungUp: () => hungUp,
     };
+    const conferences = this.conferences;
     try {
       return await runFlow(flow, ctx, handlers, {
         connectors: this.connectors,
         schedule: this.routing,
         flows: { load: (extension) => this.db.getIvrFlow(extension) },
+        conferences: conferences && {
+          admitGuest: (roomId, pin) => conferences.admitGuest(roomId, pin, config.conference.maxMembers),
+        },
       });
     } finally {
       endpoint.removeListener('destroy', onHangup);
@@ -1279,6 +1293,32 @@ export class IVRSystem implements ConferenceMedia {
     if (!(await this.startAudioStream(endpoint.uuid, { mode: 'ai', agentId, callId: state.callId }))) return false;
     if (!isHungUp()) await new Promise<void>((resolve) => endpoint.once('destroy', () => resolve()));
     return true;
+  }
+
+  /**
+   * IVR flow `conference_join` node: mix the (already answered) caller into a
+   * room and hold the flow until they leave. They appear in the room's roster
+   * under their number, so the host can mute or remove them like anyone else.
+   */
+  private async flowJoinConference(
+    endpoint: Mrf.Endpoint, state: IVRCallState, roomId: string, name: string, isHungUp: () => boolean,
+  ): Promise<boolean> {
+    const rooms = this.conferences;
+    if (!rooms) return false;
+    const guest = state.callerNumber || `guest-${endpoint.uuid}`;
+    rooms.addGuest(roomId, guest, name);
+    try {
+      const { memberId } = await endpoint.join(conferenceRoomName(roomId), { profile: config.conference.profile });
+      rooms.markJoined(roomId, guest, name, String(memberId));
+      console.log(`✅ IVR conference: ${guest} joined room ${roomId} [${state.callId}]`);
+      if (!isHungUp()) await new Promise<void>((resolve) => endpoint.once('destroy', () => resolve()));
+      return true;
+    } catch (err: any) {
+      console.warn(`⚠️ IVR conference join failed: ${err?.message} [${state.callId}]`);
+      return false;
+    } finally {
+      rooms.markLeft(roomId, guest);
+    }
   }
 
   async transferCall(callId: string, targetExtension: string, attended: boolean): Promise<boolean> {

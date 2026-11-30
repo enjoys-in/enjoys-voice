@@ -8,7 +8,7 @@ import type { IvrNodeKind } from "../ivr.types";
 const GROUPS: { label: string; kinds: IvrNodeKind[] }[] = [
   { label: "Routing & Logic", kinds: ["menu", "condition"] },
   { label: "Voice & Media", kinds: ["play", "voicemail"] },
-  { label: "Handoff & Actions", kinds: ["transfer", "ai_agent", "email", "meeting_join", "hangup"] },
+  { label: "Handoff & Actions", kinds: ["transfer", "ai_agent", "email", "meeting_join", "conference_join", "hangup"] },
 ];
 
 export function NodePalette() {

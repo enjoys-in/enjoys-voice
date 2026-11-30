@@ -312,6 +312,19 @@ function NodeFields({
     case "meeting_join":
       return <MeetingJoinFields data={data} patch={patch} />;
 
+    case "conference_join":
+      return (
+        <>
+          <InfoBanner tone="info">
+            Phone callers join a conference with the <b>Room</b> number and <b>PIN</b> shown to members in the
+            call screen. Wire <b>if not admitted</b> for wrong entries, locked or full rooms.
+          </InfoBanner>
+          <PromptEditor label="Room number prompt" value={data.roomPrompt} onChange={(roomPrompt) => patch({ roomPrompt })} />
+          <PromptEditor label="PIN prompt" value={data.pinPrompt} onChange={(pinPrompt) => patch({ pinPrompt })} />
+          <NumberField label="Tries" value={data.tries} min={1} max={5} onChange={(tries) => patch({ tries })} />
+        </>
+      );
+
     case "hangup":
       return <InfoBanner tone="neutral">Terminal block — disconnects the active call leg cleanly.</InfoBanner>;
   }

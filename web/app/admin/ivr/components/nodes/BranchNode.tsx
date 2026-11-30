@@ -78,6 +78,15 @@ function BranchSummary({ data }: { data: IvrNodeData }) {
           <p className="text-[10px] uppercase tracking-wider text-muted-foreground/70">AI handles the call until hangup</p>
         </>
       );
+    case "conference_join":
+      return (
+        <>
+          <PromptPreview prompt={data.roomPrompt} />
+          <p className="text-[10px] uppercase tracking-wider text-muted-foreground/70">
+            Room number + PIN · {data.tries} {data.tries === 1 ? "try" : "tries"} · stays until hangup
+          </p>
+        </>
+      );
     case "goto_flow":
       return (
         <p className="truncate">

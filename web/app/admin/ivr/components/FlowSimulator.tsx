@@ -57,6 +57,8 @@ export function FlowSimulator({ onClose }: { onClose: () => void }) {
         return d.connectorId ? `Call webhook connector #${d.connectorId}` : "No webhook connector selected";
       case "goto_flow":
         return d.extension ? `Continue in flow ${d.extension} (not simulated here)` : "No flow selected";
+      case "conference_join":
+        return `${promptText(d.roomPrompt)} · then the PIN (${d.tries} tries) — pick "if not admitted" to simulate a failure`;
       case "business_hours":
         return "Check company schedule — pick the branch to simulate";
       case "set_variable":

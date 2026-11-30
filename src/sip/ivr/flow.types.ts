@@ -29,6 +29,7 @@ export type IvrNodeKind =
   | 'business_hours'
   | 'goto_flow'
   | 'ai_agent'
+  | 'conference_join'
   | 'hangup';
 
 /** What the caller hears: synthesized speech or a pre-uploaded audio file. */
@@ -220,6 +221,19 @@ export interface AiAgentNodeData {
   agentId?: string;
 }
 
+/**
+ * Lets a phone caller into one of our conference rooms with its room number
+ * and PIN; they stay there until hangup. `failed` if they can't get in.
+ */
+export interface ConferenceJoinNodeData {
+  kind: 'conference_join';
+  label?: string;
+  roomPrompt?: Prompt;
+  pinPrompt?: Prompt;
+  /** Attempts at the room number + PIN before taking `failed` (default 3). */
+  tries?: number;
+}
+
 export type IvrNodeData =
   | StartNodeData
   | MenuNodeData
@@ -235,6 +249,7 @@ export type IvrNodeData =
   | BusinessHoursNodeData
   | GotoFlowNodeData
   | AiAgentNodeData
+  | ConferenceJoinNodeData
   | HangupNodeData;
 
 /** A graph node as persisted (React Flow shape — only the fields we need). */

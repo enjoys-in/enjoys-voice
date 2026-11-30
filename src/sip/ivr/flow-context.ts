@@ -36,7 +36,18 @@ export interface FlowRunnerHandlers {
   transfer(opts: { department?: string; extension?: string; ringSeconds?: number; isExternalSip?: boolean }): Promise<boolean>;
   /** Hand the call to an AI agent until hangup; false if the AI runtime is unavailable. */
   aiAgent?(agentId: string): Promise<boolean>;
+  /** Put the caller in a conference room until they leave; false if they couldn't be joined. */
+  joinConference?(roomId: string): Promise<boolean>;
   isHungUp(): boolean;
+}
+
+/** Why a phone caller may or may not enter a conference room. */
+export type GuestAdmission = 'ok' | 'invalid' | 'locked' | 'full';
+
+/** Our conference rooms, as seen by phone callers. */
+export interface ConferenceRooms {
+  /** Check a room number + PIN; an unknown room and a wrong PIN both read as `invalid`. */
+  admitGuest(roomId: string, pin: string): GuestAdmission;
 }
 
 export type BusinessHoursStatus = 'open' | 'closed' | 'holiday';
@@ -57,6 +68,7 @@ export interface FlowServices {
   flows?: FlowLoader;
   /** Absent when routing isn't configured; schedule-aware nodes then treat the company as open. */
   schedule?: BusinessSchedule;
+  conferences?: ConferenceRooms;
 }
 
 export type FlowResult =

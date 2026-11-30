@@ -40,6 +40,7 @@ export const IVR_NODE_KINDS = [
   "set_variable",
   "business_hours",
   "goto_flow",
+  "conference_join",
   "hangup",
 ] as const;
 
@@ -302,6 +303,19 @@ export type GotoFlowNodeData = {
   extension: string;
 };
 
+/**
+ * Lets a phone caller into one of our conference rooms with the room number and
+ * PIN shown in the call screen; they stay until hangup. `failed` if they can't.
+ */
+export type ConferenceJoinNodeData = {
+  kind: "conference_join";
+  label: string;
+  roomPrompt: Prompt;
+  pinPrompt: Prompt;
+  /** Attempts before taking `failed` (1–5). */
+  tries: number;
+};
+
 export type IvrNodeData =
   | StartNodeData
   | MenuNodeData
@@ -317,6 +331,7 @@ export type IvrNodeData =
   | SetVariableNodeData
   | BusinessHoursNodeData
   | GotoFlowNodeData
+  | ConferenceJoinNodeData
   | HangupNodeData;
 
 // ─── React Flow node/edge aliases ───────────────────────
@@ -335,6 +350,7 @@ export type CollectNode = Node<CollectNodeData, "collect">;
 export type SetVariableNode = Node<SetVariableNodeData, "set_variable">;
 export type BusinessHoursNode = Node<BusinessHoursNodeData, "business_hours">;
 export type GotoFlowNode = Node<GotoFlowNodeData, "goto_flow">;
+export type ConferenceJoinNode = Node<ConferenceJoinNodeData, "conference_join">;
 export type HangupNode = Node<HangupNodeData, "hangup">;
 
 export type IvrNode =
@@ -352,6 +368,7 @@ export type IvrNode =
   | SetVariableNode
   | BusinessHoursNode
   | GotoFlowNode
+  | ConferenceJoinNode
   | HangupNode;
 
 export type IvrEdge = Edge;
