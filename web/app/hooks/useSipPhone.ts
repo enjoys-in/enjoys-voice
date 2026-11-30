@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { UserAgent, Registerer, Inviter, SessionState, Session } from "sip.js";
 import type { SessionDescriptionHandlerOptions } from "sip.js/lib/platform/web";
 import { useCallStore } from "../stores";
@@ -385,6 +385,37 @@ export function useSipPhone() {
     sessionRef.current = null;
   }, [stopTone, endCall]);
 
+  // Mute and hold act on the live session's tracks: muted or held stops our
+  // microphone, held also silences the far end.
+  const muted = useCallStore((s) => s.muted);
+  const held = useCallStore((s) => s.held);
+  const callStatus = useCallStore((s) => s.activeCall?.status);
+  useEffect(() => {
+    const sdh = sessionRef.current?.sessionDescriptionHandler as any;
+    if (!sdh?.enableSenderTracks) return;
+    sdh.enableSenderTracks(!muted && !held);
+    sdh.enableReceiverTracks(!held);
+  }, [muted, held, callStatus]);
+
+  /**
+   * Put the call on hold or resume it with a re-INVITE (a=sendonly / sendrecv),
+   * so the other side knows. Resolves false if the other side refused.
+   */
+  const setHold = useCallback(async (hold: boolean): Promise<boolean> => {
+    const session = sessionRef.current;
+    if (!session || session.state !== SessionState.Established) return false;
+    const options = { ...session.sessionDescriptionHandlerOptionsReInvite, hold } as SessionDescriptionHandlerOptions;
+    session.sessionDescriptionHandlerOptionsReInvite = options;
+    const accepted = await new Promise<boolean>((resolve) => {
+      session
+        .invite({ requestDelegate: { onAccept: () => resolve(true), onReject: () => resolve(false) } })
+        .catch(() => resolve(false));
+    });
+    if (accepted) useCallStore.getState().setHeld(hold);
+    else session.sessionDescriptionHandlerOptionsReInvite = { ...options, hold: !hold } as SessionDescriptionHandlerOptions;
+    return accepted;
+  }, []);
+
   const sendDtmf = useCallback((digit: string) => {
     const session = sessionRef.current;
     if (session && session.state === SessionState.Established) {
@@ -481,6 +512,7 @@ export function useSipPhone() {
     joinConference,
     answer,
     hangUp,
+    setHold,
     sendDtmf,
     startRecording,
     stopRecording,

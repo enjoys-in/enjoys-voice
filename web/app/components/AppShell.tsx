@@ -110,6 +110,7 @@ export function AppShell({ initialExtension }: AppShellProps) {
     joinConference,
     hangUp,
     answer,
+    setHold,
     sendDtmf,
     isRecording,
     startRecording,
@@ -440,6 +441,7 @@ export function AppShell({ initialExtension }: AppShellProps) {
           onAnswer={callIsBridge ? bridge.answer : answer}
           onSendDtmf={callIsBridge ? () => {} : sendDtmf}
           onToggleRecording={callIsBridge ? () => {} : handleToggleRecording}
+          onSetHold={callIsBridge ? undefined : setHold}
           isRecording={callIsBridge ? false : isRecording}
           onAddParticipant={callIsBridge ? undefined : onAddParticipant}
           onConferenceControl={onConferenceControl}

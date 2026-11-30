@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Phone, PhoneOff, PhoneForwarded, Mic, MicOff, Volume2, Hash, Circle, UserPlus, Users, Crown, ChevronDown, Lock, LockOpen, Ear, EarOff, UserX, X } from "lucide-react";
+import { Phone, PhoneOff, PhoneForwarded, Mic, MicOff, Volume2, Hash, Pause, Play, Circle, UserPlus, Users, Crown, ChevronDown, Lock, LockOpen, Ear, EarOff, UserX, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useCallStore, useSettingsStore, useConferenceStore, useContactStore } from "../../stores";
 import { CallDirection, CallStatus, type ConferenceControl } from "../../types";
@@ -26,14 +26,18 @@ interface ActiveCallScreenProps {
   selfExtension?: string;
   /** Hand a 1:1 call to another user: warm (talk first) or blind (transfer now). */
   onTransfer?: (extension: string, mode: "warm" | "blind") => void;
+  /** Put a 1:1 call on hold or resume it; resolves false if refused. */
+  onSetHold?: (hold: boolean) => Promise<boolean>;
 }
 
 const DTMF_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"];
 
 export function ActiveCallScreen({
   onHangUp, onAnswer, onSendDtmf, onToggleRecording, isRecording, onAddParticipant, onConferenceControl, selfExtension, onTransfer,
+  onSetHold,
 }: ActiveCallScreenProps) {
-  const { activeCall, muted, speakerOn, toggleMute, toggleSpeaker } = useCallStore();
+  const { activeCall, muted, held, speakerOn, toggleMute, toggleSpeaker } = useCallStore();
+  const [holdPending, setHoldPending] = useState(false);
   const { settings } = useSettingsStore();
   const conferenceRoom = useConferenceStore((s) => s.room);
   const conferenceError = useConferenceStore((s) => s.error);
@@ -86,7 +90,7 @@ export function ActiveCallScreen({
     switch (activeCall.status) {
       case CallStatus.Dialing: return "Dialing...";
       case CallStatus.Ringing: return "Ringing...";
-      case CallStatus.Connected: return formatTime(elapsed);
+      case CallStatus.Connected: return held ? `On hold · ${formatTime(elapsed)}` : formatTime(elapsed);
       case CallStatus.Declined: return "Call declined";
       case CallStatus.NoAnswer: return "No answer";
       case CallStatus.Blocked: return "Number blocked";
@@ -112,6 +116,16 @@ export function ActiveCallScreen({
   const handleRecord = room ? () => onConferenceControl!({ action: "record", recording: !room.recording }) : onToggleRecording;
   const canRecord = room ? isHost : !!onToggleRecording;
   const canTransfer = !!onTransfer && !isConference && peerIsUser;
+  const canHold = !!onSetHold && !isConference;
+  const toggleHold = async () => {
+    if (!onSetHold || holdPending) return;
+    setHoldPending(true);
+    try {
+      await onSetHold(!held);
+    } finally {
+      setHoldPending(false);
+    }
+  };
   const transferReady = !!room && !!transferTarget
     && room.participants.some((p) => p.extension === transferTarget && p.state === "joined");
 
@@ -349,6 +363,19 @@ export function ActiveCallScreen({
                 >
                   <Volume2 className="h-5 w-5" />
                 </Button>
+                {canHold && (
+                  <Button
+                    size="icon"
+                    variant={held ? "default" : "secondary"}
+                    className="h-11 w-11 rounded-full"
+                    onClick={() => void toggleHold()}
+                    disabled={holdPending}
+                    aria-label={held ? "Resume call" : "Hold call"}
+                    title={held ? "Resume" : "Hold"}
+                  >
+                    {held ? <Play className="h-5 w-5" /> : <Pause className="h-5 w-5" />}
+                  </Button>
+                )}
                 {/* DTMF keypad — only for 1:1/IVR calls (not needed in a conference). */}
                 {!isConference && (
                   <Button
