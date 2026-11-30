@@ -163,7 +163,8 @@ func speechTexts(graph models.JSONB) []string {
 				continue
 			}
 			text := normalizeSpeech(p.Text)
-			if p.Mode == "tts" && text != "" && !seen[text] {
+			// ${var} prompts are filled in per call, so they can't be rendered ahead of time.
+			if p.Mode == "tts" && text != "" && !strings.Contains(text, "${") && !seen[text] {
 				seen[text] = true
 				texts = append(texts, text)
 			}

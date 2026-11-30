@@ -104,7 +104,8 @@ func TestSpeechTextsCollectsTtsPrompts(t *testing.T) {
 	graph := models.JSONB(`{"nodes":[
 		{"data":{"kind":"start","greeting":{"mode":"tts","text":"Hi there"}}},
 		{"data":{"kind":"menu","prompt":{"mode":"tts","text":"Press 1"},"invalidPrompt":{"mode":"audio","audioFile":"x.wav"}}},
-		{"data":{"kind":"play","prompt":{"mode":"tts","text":"Hi   there"}}}
+		{"data":{"kind":"play","prompt":{"mode":"tts","text":"Hi   there"}}},
+		{"data":{"kind":"play","prompt":{"mode":"tts","text":"Your balance is ${balance}"}}}
 	]}`)
 	got := speechTexts(graph)
 	if len(got) != 2 || got[0] != "Hi there" || got[1] != "Press 1" {
