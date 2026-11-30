@@ -38,6 +38,7 @@ export const IVR_NODE_KINDS = [
   "webhook",
   "collect",
   "set_variable",
+  "business_hours",
   "hangup",
 ] as const;
 
@@ -287,6 +288,12 @@ export type SetVariableNodeData = {
   assignments: { variable: string; value: string }[];
 };
 
+/** Branches open / closed / holiday on the company schedule (Working Hours tab). */
+export type BusinessHoursNodeData = {
+  kind: "business_hours";
+  label: string;
+};
+
 export type IvrNodeData =
   | StartNodeData
   | MenuNodeData
@@ -300,6 +307,7 @@ export type IvrNodeData =
   | WebhookNodeData
   | CollectNodeData
   | SetVariableNodeData
+  | BusinessHoursNodeData
   | HangupNodeData;
 
 // ─── React Flow node/edge aliases ───────────────────────
@@ -316,6 +324,7 @@ export type MeetingJoinNode = Node<MeetingJoinNodeData, "meeting_join">;
 export type WebhookNode = Node<WebhookNodeData, "webhook">;
 export type CollectNode = Node<CollectNodeData, "collect">;
 export type SetVariableNode = Node<SetVariableNodeData, "set_variable">;
+export type BusinessHoursNode = Node<BusinessHoursNodeData, "business_hours">;
 export type HangupNode = Node<HangupNodeData, "hangup">;
 
 export type IvrNode =
@@ -331,6 +340,7 @@ export type IvrNode =
   | WebhookNode
   | CollectNode
   | SetVariableNode
+  | BusinessHoursNode
   | HangupNode;
 
 export type IvrEdge = Edge;

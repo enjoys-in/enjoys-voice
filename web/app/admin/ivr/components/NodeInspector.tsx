@@ -291,6 +291,15 @@ function NodeFields({
     case "set_variable":
       return <SetVariableFields data={data} patch={patch} />;
 
+    case "business_hours":
+      return (
+        <InfoBanner tone="info">
+          Uses the company schedule from the <b>Working Hours</b> tab, including holidays. Wire <b>open</b>,{" "}
+          <b>closed</b> and optionally <b>holiday</b> (falls back to closed). The result is saved as{" "}
+          <code>${"{business_hours}"}</code>.
+        </InfoBanner>
+      );
+
     case "ai_agent":
       return <AiAgentSelectFields nodeId={node.id} agentId={data.agentId} updateNodeData={updateNodeData} />;
 

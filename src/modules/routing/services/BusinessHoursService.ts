@@ -1,11 +1,18 @@
 import type { BusinessHoursRepository } from '../contracts/BusinessHoursRepository';
 
+export type BusinessHoursStatus = 'open' | 'closed' | 'holiday';
+
 export class BusinessHoursService {
   constructor(private readonly repo: BusinessHoursRepository) {}
 
   async isOpen(now: Date): Promise<boolean> {
+    return (await this.status(now)) === 'open';
+  }
+
+  /** `holiday` = a date exception closes the whole day; no/disabled policy = always open. */
+  async status(now: Date): Promise<BusinessHoursStatus> {
     const policy = await this.repo.getPolicy();
-    if (!policy || !policy.enabled) return true;
+    if (!policy || !policy.enabled) return 'open';
 
     const minute = now.getHours() * 60 + now.getMinutes();
 
@@ -15,15 +22,15 @@ export class BusinessHoursService {
     const today = localDateKey(now);
     const exception = policy.exceptions.find((e) => e.date === today);
     if (exception) {
-      if (exception.closedAllDay) return false;
-      if (exception.startMinute == null || exception.endMinute == null) return false;
-      return minute >= exception.startMinute && minute < exception.endMinute;
+      if (exception.closedAllDay || exception.startMinute == null || exception.endMinute == null) return 'holiday';
+      return minute >= exception.startMinute && minute < exception.endMinute ? 'open' : 'closed';
     }
 
     const day = now.getDay();
-    return policy.windows.some((w) => (
+    const open = policy.windows.some((w) => (
       w.dayOfWeek === day && minute >= w.startMinute && minute < w.endMinute
     ));
+    return open ? 'open' : 'closed';
   }
 }
 

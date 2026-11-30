@@ -17,6 +17,7 @@ import {
   Webhook,
   KeyRound,
   Braces,
+  Clock,
   PhoneOff,
   type LucideIcon,
 } from "lucide-react";
@@ -162,6 +163,15 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
     addable: true,
     output: "next",
   },
+  business_hours: {
+    kind: "business_hours",
+    title: "Business hours",
+    description: "Branch on the company schedule: open, closed or holiday.",
+    icon: Clock,
+    accent: "text-yellow-500 border-yellow-500/40",
+    addable: true,
+    output: "branches",
+  },
   hangup: {
     kind: "hangup",
     title: "Hang up",
@@ -179,6 +189,7 @@ export const PALETTE_KINDS: IvrNodeKind[] = [
   "collect",
   "play",
   "condition",
+  "business_hours",
   "set_variable",
   "transfer",
   "voicemail",
@@ -206,6 +217,11 @@ export const NODE_BRANCHES: Partial<Record<IvrNodeKind, NodeBranch[]>> = {
   collect: [
     { id: "success", label: "valid", color: "#10b981" },
     { id: "invalid", label: "invalid", color: "#f43f5e" },
+  ],
+  business_hours: [
+    { id: "open", label: "open", color: "#10b981" },
+    { id: "closed", label: "closed", color: "#f43f5e" },
+    { id: "holiday", label: "holiday", color: "#f59e0b" },
   ],
 };
 
@@ -355,6 +371,8 @@ export function defaultNodeData(kind: IvrNodeKind, extension = ""): IvrNodeData 
         label: "Set variable",
         assignments: [{ variable: "", value: "" }],
       };
+    case "business_hours":
+      return { kind: "business_hours", label: "Business hours" };
     case "hangup":
       return { kind: "hangup", label: "Hang up" };
   }

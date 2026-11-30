@@ -21,5 +21,6 @@ export const ivrNodeTypes = {
   webhook: BranchNode,
   collect: BranchNode,
   set_variable: StandardNode,
+  business_hours: BranchNode,
   hangup: StandardNode,
 } as unknown as NodeTypes;

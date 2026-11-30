@@ -63,6 +63,8 @@ function BranchSummary({ data }: { data: IvrNodeData }) {
           </p>
         </>
       );
+    case "business_hours":
+      return <p className="text-[11px] text-muted-foreground">Uses the Working Hours schedule. Holiday falls back to closed if unwired.</p>;
     default:
       return null;
   }

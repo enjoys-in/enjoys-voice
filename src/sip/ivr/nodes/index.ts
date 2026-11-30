@@ -11,6 +11,7 @@ import { meetingJoinNode } from './meeting-join.node';
 import { webhookNode } from './webhook.node';
 import { collectNode } from './collect.node';
 import { setVariableNode } from './set-variable.node';
+import { businessHoursNode } from './business-hours.node';
 import { hangupNode } from './hangup.node';
 
 /** Every node kind the runtime can execute. Add a new node here. */
@@ -26,6 +27,7 @@ export const builtinNodes: NodeExecutor<any>[] = [
   webhookNode,
   collectNode,
   setVariableNode,
+  businessHoursNode,
   hangupNode,
 ];
 

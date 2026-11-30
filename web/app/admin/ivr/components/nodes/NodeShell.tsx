@@ -20,6 +20,7 @@ const HANDLE_COLORS: Record<string, string> = {
   webhook: "#f97316",
   collect: "#84cc16",
   set_variable: "#64748b",
+  business_hours: "#eab308",
   hangup: "#f43f5e",
 };
 

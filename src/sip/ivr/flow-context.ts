@@ -35,9 +35,18 @@ export interface FlowRunnerHandlers {
   isHungUp(): boolean;
 }
 
+export type BusinessHoursStatus = 'open' | 'closed' | 'holiday';
+
+/** Company schedule (implemented by the routing module's orchestrator). */
+export interface BusinessSchedule {
+  businessHoursStatus(now?: Date): Promise<BusinessHoursStatus>;
+}
+
 /** Non-media integrations available to nodes. */
 export interface FlowServices {
   connectors: Connectors;
+  /** Absent when routing isn't configured; schedule-aware nodes then treat the company as open. */
+  schedule?: BusinessSchedule;
 }
 
 export type FlowResult =

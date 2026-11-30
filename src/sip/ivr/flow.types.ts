@@ -26,6 +26,7 @@ export type IvrNodeKind =
   | 'webhook'
   | 'collect'
   | 'set_variable'
+  | 'business_hours'
   | 'hangup';
 
 /** What the caller hears: synthesized speech or a pre-uploaded audio file. */
@@ -197,6 +198,12 @@ export interface SetVariableNodeData {
   assignments?: { variable: string; value: string }[];
 }
 
+/** Branches open / closed / holiday on the company business-hours schedule. */
+export interface BusinessHoursNodeData {
+  kind: 'business_hours';
+  label?: string;
+}
+
 export type IvrNodeData =
   | StartNodeData
   | MenuNodeData
@@ -209,6 +216,7 @@ export type IvrNodeData =
   | WebhookNodeData
   | CollectNodeData
   | SetVariableNodeData
+  | BusinessHoursNodeData
   | HangupNodeData;
 
 /** A graph node as persisted (React Flow shape — only the fields we need). */
