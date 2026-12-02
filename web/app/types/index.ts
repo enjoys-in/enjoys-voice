@@ -59,6 +59,7 @@ export interface ConferenceParticipant {
   name: string;
   state: "invited" | "ringing" | "joined" | "left";
   muted: boolean;
+  deaf: boolean;
   isHost: boolean;
 }
 
@@ -67,8 +68,20 @@ export interface ConferenceRoom {
   roomId: string;
   name: string;
   hostExtension: string;
+  locked: boolean;
+  recording: boolean;
+  /** Phone callers join through the IVR with the room id + this PIN. */
+  pin: string;
   participants: ConferenceParticipant[];
 }
+
+/** Room/member control sent to the server (permissions are enforced there). */
+export type ConferenceControl =
+  | { action: "mute"; target: string; muted: boolean }
+  | { action: "deaf"; target: string; deaf: boolean }
+  | { action: "kick"; target: string }
+  | { action: "lock"; locked: boolean }
+  | { action: "record"; recording: boolean };
 
 /** An incoming invitation to join a conference room. */
 export interface ConferenceInvite {
@@ -76,6 +89,8 @@ export interface ConferenceInvite {
   name: string;
   from: string;
   fromName: string;
+  /** Replaces "X is inviting you", e.g. for a transferred call. */
+  note?: string;
 }
 
 /** Agent availability within a call queue (mirrors the server ACD states). */
@@ -140,6 +155,8 @@ export interface UserSettings {
   pstnCountryCode?: string;
   pstnForwardToBrowser: boolean;
   pstnForwardTarget?: string;
+  /** The phone number forwarded to the browser; empty means the account mobile. */
+  pstnForwardNumber?: string;
   recordingEnabled: boolean;
   voicemailEnabled: boolean;
   dnd: boolean;
@@ -151,4 +168,5 @@ export interface SipConfig {
   wsUrl: string;
   sipWsUrl: string;
   domain: string;
+  password?: string;
 }

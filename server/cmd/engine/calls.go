@@ -1,0 +1,147 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
+
+	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
+	"github.com/enjoys-in/enjoys-voice/api/internal/config"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/callback"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/confcontrol"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dialplan"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dispatch"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/events"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/extension"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivrcall"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/metrics"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/pstn"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/queues"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/rooms"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/schedule"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/teams"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/webhooks"
+	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
+	"github.com/enjoys-in/enjoys-voice/api/internal/service"
+	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
+)
+
+const scheduleCacheTTL = 30 * time.Second
+
+func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valkey cache.Cache, rdb *redis.Client, agents *queues.Agents,
+	log *slog.Logger, e *engine.Engine) *dispatch.Router {
+	sip, media := e.SIP, e.Media
+	pub := events.NewPublisher(rdb, log)
+	hooks := webhooks.New(store.NewWebhooks(db), rdb, cfg.Webhooks.AllowPrivate, log)
+	calls := trackedCalls{store.NewCalls(db), metrics.New(rdb, log), hooks}
+	users := store.NewUserDirectory(db)
+	registrations := store.NewRegistrations(valkey)
+	hours := schedule.New(service.NewScheduleService(repository.NewScheduleRepository(db)), scheduleCacheTTL)
+	subscribers := store.NewSubscribers(db, cfg.Billing.CallerIDVerifyTTL)
+	profiles := store.NewProfiles(db)
+	plan := dialplan.New(cfg.Routing.EmergencyNumbers, dialplan.ParsePeers(cfg.Routing.SipPeers))
+
+	r := dispatch.New(dispatch.Deps{
+		Plan:          plan,
+		Auth:          sec.auth,
+		Guard:         sec.guard,
+		Trunks:        dispatch.ParseSources(cfg.Routing.TrunkSources),
+		Users:         users,
+		Registrations: registrations,
+		Flows:         store.NewFlows(db, valkey),
+		Rules:         store.NewRoutingRules(db, cfg.Routing.RuleCacheTTL),
+		Inbound:       subscribers,
+		Widgets:       sec.widgets,
+		Calls:         calls,
+		Routed:        func(callID string) { hooks.Fire(callID, webhooks.Routed) },
+		Log:           log,
+	})
+
+	t := cfg.Trunk
+	out := pstn.New(pstn.Deps{
+		SIP: sip,
+		Trunk: pstn.Trunk{Name: t.Name, Host: t.Host, Port: t.Port, Transport: t.Transport,
+			Username: t.Username, Password: t.Password, CallerNumber: t.CallerNumber, Prefix: t.Prefix},
+		Plan:          plan,
+		Domain:        cfg.SIP.Realm,
+		Billing:       pstn.Billing{Prepaid: cfg.Billing.Prepaid, BlockUnrated: cfg.Billing.BlockUnrated},
+		Registrations: registrations,
+		Subscribers:   subscribers,
+		Rates:         store.NewRateBook(db, cfg.Billing.RatesTTL),
+		Ledger:        store.NewLedger(db),
+		Calls:         calls,
+		Log:           log,
+	})
+	r.Handle(dialplan.External, out.Handle)
+	r.Handle(dialplan.Emergency, out.HandleEmergency)
+	r.Handle(dialplan.SipURI, out.HandlePeer)
+
+	conferences := rooms.NewStore(rdb, rooms.Config{
+		MaxMembers:     cfg.Conferences.MaxMembers,
+		PINMaxFailures: cfg.Conferences.PINMaxFailures,
+		PINLockout:     cfg.Conferences.PINLockout,
+	})
+	var ai ivrcall.AIAgents
+	if cfg.IVR.AIStreamEnabled {
+		mp := newMediaPipeline(cfg, db, rdb, sec.tokens, log)
+		e.Listen(cfg.MediaStream.ListenAddr, mp.server)
+		e.Listen(cfg.MediaStream.BridgeAddr, mp.bridge)
+		ai = mp.agents
+	}
+	ivrSvc := newIVR(cfg, db, valkey, calls, hours, pub, agents, out, conferences, ai, log, sip, media)
+	r.Handle(dialplan.IVR, func(ctx context.Context, c *dispatch.Call, req *drachtio.Request, res *drachtio.Response) {
+		ivrSvc.Answer(ctx, ivr.Call{ID: c.ID, Caller: c.Caller, CallerName: c.CallerName, Dialed: c.Dialed}, c.Route.Target, req, res)
+	})
+	if cfg.Conferences.Enabled {
+		cr := &rooms.Route{Store: conferences, Media: ivrSvc, Calls: calls, Log: log}
+		r.Handle(dialplan.Conference, cr.Handle)
+		e.HandleHTTP(confcontrol.Pattern, (&confcontrol.Handler{
+			Key: cfg.InternalKey, Media: media, RecordingsDir: cfg.Conferences.RecordingsDir, Log: log,
+		}).ServeHTTP)
+	}
+	e.HandleHTTP(callback.Pattern, (&callback.Handler{
+		Key: cfg.InternalKey, TrunkEnabled: t.Host != "", Media: ivrSvc, Calls: calls, Start: e.Start, Log: log,
+	}).ServeHTTP)
+	tm := &teams.Route{Media: ivrSvc, TrunkEnabled: t.Host != "", DefaultDialIn: cfg.Teams.DefaultDialIn, Calls: calls, Log: log}
+	r.Handle(dialplan.Teams, tm.Handle)
+
+	ext := extension.New(extension.Deps{
+		SIP:           sip,
+		Media:         ivrSvc,
+		Users:         users,
+		Registrations: registrations,
+		Profiles:      profiles,
+		Hours:         hours,
+		Mobiles:       mobiles{subscribers, out},
+		Events:        hookedEvents{pub, hooks},
+		Calls:         calls,
+		RingTimeout:   cfg.Routing.RingTimeout,
+		BlockedRing:   cfg.Routing.BlockedRing,
+		Anchor:        internalAnchor(cfg, sip, media),
+		Push:          newPusher(cfg.Push, db, log),
+		PushAlways:    cfg.Push.Always,
+		WakeWait:      cfg.Push.WakeWait,
+		Log:           log,
+	})
+	r.Handle(dialplan.Internal, ext.Handle)
+	r.Handle(dialplan.Voicemail, ext.HandleVoicemail)
+
+	if cfg.Queues.Enabled {
+		q := &queues.Route{Agents: agents, Media: ivrSvc, Hours: hours, Prompts: profiles, Calls: calls, Log: log}
+		r.Handle(dialplan.Queue, q.Handle)
+	}
+	return r
+}
+
+// mobiles rings a user's own number: looked up in the directory, dialled
+// through the trunk.
+type mobiles struct {
+	*store.Subscribers
+	*pstn.Service
+}

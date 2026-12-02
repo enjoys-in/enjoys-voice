@@ -1,11 +1,16 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
+	"path/filepath"
+	"time"
+	_ "time/tzdata"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/audio"
 	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
+	"github.com/enjoys-in/enjoys-voice/api/internal/cloudtrunk"
 	"github.com/enjoys-in/enjoys-voice/api/internal/config"
 	"github.com/enjoys-in/enjoys-voice/api/internal/database"
 	"github.com/enjoys-in/enjoys-voice/api/internal/handler"
@@ -14,7 +19,10 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
 	"github.com/enjoys-in/enjoys-voice/api/internal/router"
 	"github.com/enjoys-in/enjoys-voice/api/internal/service"
+	"github.com/enjoys-in/enjoys-voice/api/internal/smsrelay"
+	"github.com/enjoys-in/enjoys-voice/api/internal/sipsecret"
 	"github.com/enjoys-in/enjoys-voice/api/internal/token"
+	"github.com/enjoys-in/enjoys-voice/api/internal/tts"
 	"github.com/enjoys-in/enjoys-voice/api/internal/twilio"
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/postgres"
@@ -60,6 +68,7 @@ func main() {
 		&models.AiAgent{},
 		&models.EdgeDevice{},
 		&models.EdgeCDR{},
+		&models.CallTranscript{},
 	); err != nil {
 		log.Fatalf("Failed to migrate: %v", err)
 	}
@@ -98,6 +107,18 @@ func main() {
 	webhookRepo := repository.NewWebhookRepository(db)
 	aiAgentRepo := repository.NewAiAgentRepository(db)
 	edgeRepo := repository.NewEdgeRepository(db)
+	transcriptRepo := repository.NewTranscriptRepository(db)
+
+	// ─── Audio ───────────────────────────────────────────
+	// ffmpeg-backed transcoder for normalizing IVR sound uploads to the
+	// FreeSWITCH-canonical WAV. Disabled gracefully when no ffmpeg is present.
+	transcoder := audio.NewTranscoder(cfg.FFmpegPath)
+
+	// ─── TTS ─────────────────────────────────────────────
+	ttsDir := filepath.Join(cfg.IvrDir, "tts")
+	kokoro := tts.NewKokoro(cfg.Tts.KokoroURL, cfg.Tts.KokoroModel, cfg.Tts.Timeout)
+	ttsSvc := service.NewTtsService(kokoro, transcoder, valkey, ttsDir, cfg.Tts.Voice)
+	ttsSvc.StartJanitor(context.Background(), time.Hour)
 
 	// ─── Services ────────────────────────────────────────
 	authSvc := service.NewAuthService(userRepo, settingsRepo, valkey)
@@ -106,8 +127,8 @@ func main() {
 	callSvc := service.NewCallService(callRepo)
 	blockSvc := service.NewBlockService(blockRepo, userRepo, valkey)
 	fwdSvc := service.NewForwardingService(fwdRepo, userRepo, valkey)
-	soundSvc := service.NewSoundService(soundRepo, userRepo, valkey)
-	ivrSvc := service.NewIvrService(ivrRepo, valkey)
+	soundSvc := service.NewSoundService(soundRepo, userRepo, valkey, cfg.IvrDir)
+	ivrSvc := service.NewIvrService(ivrRepo, valkey, ttsSvc)
 	auditSvc := service.NewAuditService(auditRepo)
 	vmSvc := service.NewVoicemailService(vmRepo)
 	systemSettingsSvc := service.NewSystemSettingsService(systemSettingsRepo)
@@ -122,6 +143,7 @@ func main() {
 	webhookSvc := service.NewWebhookService(webhookRepo)
 	aiAgentSvc := service.NewAiAgentService(aiAgentRepo)
 	edgeSvc := service.NewEdgeService(edgeRepo)
+	transcriptSvc := service.NewTranscriptService(transcriptRepo, callRepo)
 	// Twilio client powers provider-native (BYON) caller-ID verification and OTP
 	// SMS delivery. With no credentials configured it stays disabled and the
 	// dependent endpoints return 503.
@@ -129,17 +151,19 @@ func main() {
 	callerIDSvc := service.NewCallerIDService(settingsRepo, userRepo, twilioClient, valkey, cfg.CallerIDVerifyTTL)
 	// OTP service: SMS one-time passwords for mobile-verified signup and
 	// passwordless login. Reuses authSvc so signup-via-OTP shares account creation.
-	otpSvc := service.NewOTPService(authSvc, userRepo, twilioClient, valkey, cfg.OTPDevEcho)
+	// +91 codes go through the paired Android phone when it is connected.
+	smsRelay := smsrelay.NewHub(cfg.SMSRelayToken, 30*time.Second)
+	smsSender := service.NewSMSRouter(smsRelay, twilioClient)
+	otpSvc := service.NewOTPService(authSvc, userRepo, smsSender, valkey, cfg.OTPDevEcho, cfg.OTPDailyLimit)
 
 	// ─── Tokens ──────────────────────────────────────────
 	tokenMgr := token.NewManager(cfg.JWTSecret, cfg.JWTIssuer, cfg.AccessTTL, cfg.RefreshTTL)
 
-	// ─── Audio ───────────────────────────────────────────
-	// ffmpeg-backed transcoder for normalizing IVR sound uploads to the
-	// FreeSWITCH-canonical WAV. Disabled gracefully when no ffmpeg is present.
-	transcoder := audio.NewTranscoder(cfg.FFmpegPath)
-
 	// ─── Handlers ────────────────────────────────────────
+	cloudTrunks, err := cloudtrunk.FromConfig(cfg.CloudTrunks)
+	if err != nil {
+		log.Fatalf("Cloud trunks: %v", err)
+	}
 	handlers := &router.Handlers{
 		Auth:           handler.NewAuthHandler(authSvc, otpSvc, tokenMgr, cfg.Sip, cfg.Cookie),
 		User:           handler.NewUserHandler(userSvc),
@@ -164,7 +188,20 @@ func main() {
 		Webhook:        handler.NewWebhookHandler(webhookSvc),
 		AiAgent:        handler.NewAiAgentHandler(aiAgentSvc),
 		Edge:           handler.NewEdgeHandler(edgeSvc, cfg.VoicemailDir),
+		Tts:            handler.NewTtsHandler(ttsSvc),
+		Transcript:     handler.NewTranscriptHandler(transcriptSvc),
+		SMSRelay:       handler.NewSMSRelayHandler(smsRelay),
+		Push:           handler.NewPushHandler(service.NewPushTokenService(repository.NewPushTokenRepository(db))),
+		System:         handler.NewSystemHandler(service.NewSystemService(userRepo, valkey, cfg)),
+		CloudTrunk:     handler.NewCloudTrunkHandler(cloudTrunks),
+		Widget:         handler.NewWidgetHandler(service.NewWidgetService(apiKeyRepo, valkey, cfg), middleware.RateLimit(valkey, "widget", 120, time.Minute)),
 	}
+
+	sipBox, err := sipsecret.New(sipsecret.Key(os.Getenv("SIP_SECRET_KEY"), cfg.JWTSecret))
+	if err != nil {
+		log.Fatalf("Failed to set up SIP credentials: %v", err)
+	}
+	handlers.Auth.WithSipCredentials(service.NewSipCredentialService(repository.NewSipCredentialRepository(db), sipBox))
 
 	// ─── Ensure upload dir ───────────────────────────────
 	if err := os.MkdirAll(cfg.UploadDir, 0755); err != nil {
@@ -174,10 +211,15 @@ func main() {
 	if err := os.MkdirAll(cfg.IvrDir, 0755); err != nil {
 		log.Fatalf("Failed to create IVR sound dir: %v", err)
 	}
+	if err := os.MkdirAll(ttsDir, 0755); err != nil {
+		log.Fatalf("Failed to create TTS cache dir: %v", err)
+	}
 
 	// ─── Router ──────────────────────────────────────────
 	r := gin.Default()
-	router.Setup(r, handlers, tokenMgr, middleware.AdminSet(cfg.AdminExtensions))
+	router.Setup(r, handlers, tokenMgr, middleware.AdminSet(cfg.AdminExtensions), cfg.InternalAPIKey)
+	mountSignal(r, cfg, signalDeps{db: db, tokens: tokenMgr, users: userRepo, calls: callRepo, audit: auditRepo, valkey: valkey})
+	mountVoiceHook(r, cfg, db, valkey)
 
 	// ─── Start ───────────────────────────────────────────
 	log.Printf("Enjoys Voice API starting on :%s", cfg.Port)

@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { UserAgent, Registerer, Inviter, SessionState, Session } from "sip.js";
+import type { SessionDescriptionHandlerModifier } from "sip.js";
 import type { SessionDescriptionHandlerOptions } from "sip.js/lib/platform/web";
 import { useCallStore } from "../stores";
 import { useContactStore } from "../stores";
 import { getCachedSoundUrl } from "../lib/sound-cache";
+import { toneFor } from "../lib/user-sounds";
 import { getIceServers } from "../lib/ice-config";
 import { toSipNumber } from "../lib/phone";
 import { CallDirection, CallStatus, SoundFile, Tone } from "../types";
@@ -57,7 +59,9 @@ export function useSipPhone() {
       existing.src = '';
       toneAudioRef.current = null;
     }
-    const url = await getCachedSoundUrl(src);
+    const path = toneFor(src);
+    if (!path) return;
+    const url = await getCachedSoundUrl(path);
     // If stopTone or another playTone was called while we awaited, bail out
     if (toneIdRef.current !== id) return;
     const audio = new Audio(url);
@@ -369,7 +373,9 @@ export function useSipPhone() {
       switch (session.state) {
         case SessionState.Initial:
         case SessionState.Establishing:
-          if ((session as any).reject) await (session as any).reject();
+          // SIP.js rejects with 480 by default, which the server reads as "offline"
+          // (→ voicemail); 603 tells it the user declined (→ busy handling).
+          if ((session as any).reject) await (session as any).reject({ statusCode: 603 });
           else if ((session as any).cancel) await (session as any).cancel();
           break;
         case SessionState.Established:
@@ -382,6 +388,38 @@ export function useSipPhone() {
     endCall();
     sessionRef.current = null;
   }, [stopTone, endCall]);
+
+  // Mute and hold act on the live session's tracks: muted or held stops our
+  // microphone, held also silences the far end.
+  const muted = useCallStore((s) => s.muted);
+  const held = useCallStore((s) => s.held);
+  const callStatus = useCallStore((s) => s.activeCall?.status);
+  useEffect(() => {
+    const sdh = sessionRef.current?.sessionDescriptionHandler as any;
+    if (!sdh?.enableSenderTracks) return;
+    sdh.enableSenderTracks(!muted && !held);
+    sdh.enableReceiverTracks(!held);
+  }, [muted, held, callStatus]);
+
+  /**
+   * Put the call on hold or resume it with a re-INVITE (a=sendonly / sendrecv),
+   * so the other side knows. Resolves false if the other side refused.
+   */
+  const setHold = useCallback(async (hold: boolean): Promise<boolean> => {
+    const session = sessionRef.current;
+    if (!session || session.state !== SessionState.Established) return false;
+    const options = { ...session.sessionDescriptionHandlerOptionsReInvite, hold } as SessionDescriptionHandlerOptions;
+    session.sessionDescriptionHandlerOptionsReInvite = options;
+    session.sessionDescriptionHandlerModifiersReInvite = hold ? [holdAnswerDirection] : [];
+    const accepted = await new Promise<boolean>((resolve) => {
+      session
+        .invite({ requestDelegate: { onAccept: () => resolve(true), onReject: () => resolve(false) } })
+        .catch(() => resolve(false));
+    });
+    if (accepted) useCallStore.getState().setHeld(hold);
+    else session.sessionDescriptionHandlerOptionsReInvite = { ...options, hold: !hold } as SessionDescriptionHandlerOptions;
+    return accepted;
+  }, []);
 
   const sendDtmf = useCallback((digit: string) => {
     const session = sessionRef.current;
@@ -479,9 +517,25 @@ export function useSipPhone() {
     joinConference,
     answer,
     hangUp,
+    setHold,
     sendDtmf,
     startRecording,
     stopRecording,
     stopTone,
   };
 }
+
+/**
+ * While holding we offer a=sendonly, so a valid answer is recvonly or inactive.
+ * A server that answers a re-INVITE itself instead of passing it on (the Node
+ * B2BUA does) sends back the old sendrecv answer; the browser rejects that and
+ * SIP.js hangs up. Read such an answer as what it should have said, so hold
+ * still works locally; correct answers are left alone.
+ */
+const holdAnswerDirection: SessionDescriptionHandlerModifier = async (description) => {
+  if (description.type !== "answer" || !description.sdp) return description;
+  const sdp = description.sdp
+    .replace(/^a=sendonly(\r?)$/gm, "a=inactive$1")
+    .replace(/^a=sendrecv(\r?)$/gm, "a=recvonly$1");
+  return { ...description, sdp };
+};

@@ -14,6 +14,7 @@ import type { IncomingMessage } from "node:http";
 import { randomUUID } from "node:crypto";
 import { streamingConfig } from "./config";
 import type {
+  ChannelPlayback,
   MediaFrame,
   MediaSession,
   MediaStreamHandlers,
@@ -87,8 +88,14 @@ function selectProtocol(provider: string): StreamProtocol {
 export class MediaStreamServer {
   private wss?: WsServer;
 
-  /** @param handlers Optional hooks; defaults to none so the server runs bare. */
-  constructor(private readonly handlers: MediaStreamHandlers = {}) {}
+  /**
+   * @param handlers Optional hooks; defaults to none so the server runs bare.
+   * @param playback Speaks on FreeSWITCH channels, whose streams are one-way.
+   */
+  constructor(
+    private readonly handlers: MediaStreamHandlers = {},
+    private readonly playback?: ChannelPlayback,
+  ) {}
 
   start(): void {
     this.wss = new WsServer({
@@ -244,6 +251,20 @@ export class MediaStreamServer {
     const sendIfOpen = (data: string) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(data);
     };
+    if (proto === FS_PROTOCOL && this.playback) {
+      const playback = this.playback;
+      return {
+        id: randomUUID(),
+        provider: meta.provider,
+        streamId: streamSid,
+        callId: meta.callId,
+        sendAudio: () => {},
+        speak: (text: string) => playback.speak(streamSid, text),
+        clearAudio: () => playback.interrupt(streamSid),
+        mark: () => {},
+        close: () => ws.close(),
+      };
+    }
     return {
       id: randomUUID(),
       provider: meta.provider,

@@ -194,7 +194,17 @@ export interface Voicemail {
   duration?: number;   // seconds
   createdAt: string;
   read: boolean;
+  transcript?: string;
+  transcriptStatus?: TranscriptStatus;
 }
+
+export type TranscriptStatus = 'pending' | 'done' | 'failed';
+
+/**
+ * Prefix for TTS text that varies per call (filled-in ${vars}). The IVR prompt
+ * cache renders it short-lived and always hands FreeSWITCH a plain `say:` or file.
+ */
+export const SAY_ONCE_PREFIX = 'say-once:';
 
 export interface SipUser {
   extension: string;

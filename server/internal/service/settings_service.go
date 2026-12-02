@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
 	"github.com/enjoys-in/enjoys-voice/api/internal/models"
@@ -135,14 +136,18 @@ func (s *settingsService) WarmCache(ctx context.Context, ext string) error {
 func (s *settingsService) GetPstnForward(ctx context.Context, ext string) (*PstnForward, error) {
 	settings, err := s.settingsRepo.Get(ctx, ext)
 	if err != nil {
-		return &PstnForward{Enabled: false, Target: ""}, nil
+		return &PstnForward{}, nil
 	}
-	return &PstnForward{Enabled: settings.PstnEnabled, Target: settings.PstnMobile}, nil
+	return pstnForwardOf(settings), nil
 }
 
-// SetPstnForward updates the PSTN forwarding fields on UserSettings, creating
-// the settings row if it does not exist yet.
-func (s *settingsService) SetPstnForward(ctx context.Context, ext string, enabled bool, target string) (*PstnForward, error) {
+func pstnForwardOf(s *models.UserSettings) *PstnForward {
+	return &PstnForward{Enabled: s.PstnForwardEnabled, Target: s.PstnForwardTarget, Number: s.PstnForwardNumber}
+}
+
+// SetPstnForward updates the Phone → Browser forwarding, creating the
+// settings row if it does not exist yet. A nil number keeps the saved one.
+func (s *settingsService) SetPstnForward(ctx context.Context, ext string, enabled bool, target string, number *string) (*PstnForward, error) {
 	settings, err := s.settingsRepo.Get(ctx, ext)
 	if err != nil {
 		user, userErr := s.userRepo.GetByExtension(ctx, ext)
@@ -152,17 +157,19 @@ func (s *settingsService) SetPstnForward(ctx context.Context, ext string, enable
 		settings = &models.UserSettings{UserID: user.ID, Extension: ext}
 	}
 
-	settings.PstnEnabled = enabled
-	settings.PstnMobile = target
+	settings.PstnForwardEnabled = enabled
+	settings.PstnForwardTarget = strings.TrimSpace(target)
+	if number != nil {
+		settings.PstnForwardNumber = strings.TrimSpace(*number)
+	}
 
 	if err := s.settingsRepo.Upsert(ctx, settings); err != nil {
 		return nil, err
 	}
 
-	// Refresh the settings cache so the SIP layer sees the change.
 	resp := settings.ToResponse()
 	data, _ := json.Marshal(resp)
 	_ = s.cache.Set(ctx, cache.SettingsKey(ext), string(data), cache.DefaultTTL)
 
-	return &PstnForward{Enabled: settings.PstnEnabled, Target: settings.PstnMobile}, nil
+	return pstnForwardOf(settings), nil
 }

@@ -24,6 +24,11 @@
          same value, so this just removes any dependence on the header surviving
          the drachtio relay. -->
     <extension name="socket">
+      <!-- Anchored internal calls: an endpoint created with X-Enjoys-Media: webrtc
+           must offer WebRTC (ICE + DTLS-SRTP) to the callee's browser. -->
+      <condition field="${sip_h_X-Enjoys-Media}" expression="^webrtc$" break="never">
+        <action application="set" data="media_webrtc=true"/>
+      </condition>
       <condition field="${sip_user_agent}" expression="^drachtio-fsmrf:(.*)$">
         <!-- DIAGNOSTIC: confirm this extension matched and show the exact
              ESL-outbound callback FreeSWITCH will dial back to. ERR level so it

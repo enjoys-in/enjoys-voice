@@ -34,12 +34,12 @@ async function postJson<T>(url: string, body: Record<string, unknown>): Promise<
 
 /** Validate the publishable key (+ Origin/IP) and fetch display/connect config. */
 export function fetchWidgetConfig(apiBase: string, publicKey: string): Promise<WidgetConfig> {
-  return postJson<WidgetConfig>(`${apiBase}/api/n/widget/config`, { publicKey });
+  return postJson<WidgetConfig>(`${apiBase}/api/g/widget/config`, { publicKey });
 }
 
 /** Mint a short-lived capability session for a single call. */
 export function fetchWidgetSession(apiBase: string, publicKey: string): Promise<WidgetSession> {
-  return postJson<WidgetSession>(`${apiBase}/api/n/widget/session`, { publicKey });
+  return postJson<WidgetSession>(`${apiBase}/api/g/widget/session`, { publicKey });
 }
 
 /**
@@ -58,7 +58,7 @@ export async function requestCallback(opts: {
 }): Promise<CallbackResult> {
   let res: Response;
   try {
-    res = await fetch(`${opts.apiBase}/api/n/widget/callback`, {
+    res = await fetch(`${opts.apiBase}/api/g/widget/callback`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

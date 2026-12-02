@@ -28,7 +28,7 @@ type SettingsService interface {
 	Get(ctx context.Context, ext string) (*models.SettingsResponse, error)
 	Update(ctx context.Context, ext string, input *SettingsInput) (*models.SettingsResponse, error)
 	GetPstnForward(ctx context.Context, ext string) (*PstnForward, error)
-	SetPstnForward(ctx context.Context, ext string, enabled bool, target string) (*PstnForward, error)
+	SetPstnForward(ctx context.Context, ext string, enabled bool, target string, number *string) (*PstnForward, error)
 	WarmCache(ctx context.Context, ext string) error
 }
 
@@ -196,6 +196,52 @@ type APIKeyService interface {
 	Delete(ctx context.Context, owner string, id uint) error
 }
 
+// WidgetService backs the public click-to-call widget API. Refusals are
+// *WidgetError carrying their HTTP status.
+type WidgetService interface {
+	Config(ctx context.Context, publicKey, origin, ip string) (*WidgetConfig, error)
+	Session(ctx context.Context, publicKey, origin, ip string) (*WidgetSession, error)
+	Token(ctx context.Context, publicKey, secret string) (*WidgetSession, error)
+	Callback(ctx context.Context, publicKey, secret, customerNumber string) (*WidgetCallback, error)
+}
+
+// SystemService answers what the apps used to ask the Node engine: who is
+// online, how the call engine is doing, and live call figures.
+type SystemService interface {
+	Directory(ctx context.Context) ([]DirectoryEntry, error)
+	Health(ctx context.Context) SystemHealth
+	Metrics(ctx context.Context) (json.RawMessage, error)
+	Config() map[string]any
+}
+
+// DirectoryEntry is a user and whether a device of theirs is registered.
+type DirectoryEntry struct {
+	Extension  string `json:"extension"`
+	Name       string `json:"name"`
+	Username   string `json:"username"`
+	Registered bool   `json:"registered"`
+}
+
+// SystemHealth is the call engine's state for the admin overview.
+type SystemHealth struct {
+	Status       string  `json:"status"`
+	SipConnected bool    `json:"sipConnected"`
+	IvrActive    bool    `json:"ivrActive"`
+	TrunkEnabled bool    `json:"trunkEnabled"`
+	Uptime       float64 `json:"uptime"`
+}
+
+// PushTokenService registers the devices that ring for a user's calls. The
+// extension comes from the JWT, so a device can only be bound to its owner.
+type PushTokenService interface {
+	Register(ctx context.Context, ext, token, platform string) error
+	Unregister(ctx context.Context, ext, token string) error
+}
+
+// ErrPushTokenInvalid is returned for a missing or oversized token or an
+// unknown platform (400).
+var ErrPushTokenInvalid = errors.New("a token and platform (android, ios or ios_voip) are required")
+
 // ErrAPIKeyNotFound is returned when a key id doesn't exist or isn't owned by
 // the caller (404).
 var ErrAPIKeyNotFound = errors.New("api key not found")
@@ -225,6 +271,8 @@ type ForwardingService interface {
 
 type SoundService interface {
 	Upload(ctx context.Context, ext string, soundType string, filename string, originalName string, path string) (*models.Sound, error)
+	// UploadIvr stores a normalized IVR prompt once per unique audio (lib/<sha256>.wav).
+	UploadIvr(ctx context.Context, ext, originalName, normalizedPath string) (*models.Sound, error)
 	GetByExtension(ctx context.Context, ext string) ([]models.Sound, error)
 	Delete(ctx context.Context, id uint, ext string) error
 }
@@ -235,6 +283,19 @@ type IvrService interface {
 	Get(ctx context.Context, id string) (*models.IvrFlow, error)
 	Save(ctx context.Context, flow *models.IvrFlow) error
 	Delete(ctx context.Context, id string) error
+}
+
+type TranscriptService interface {
+	// ForCall returns a call's transcript for one of its participants or an admin.
+	ForCall(ctx context.Context, callID, ext string, isAdmin bool) ([]models.CallTranscript, error)
+}
+
+type TtsService interface {
+	// Render returns the IVR-sound-dir relative path of the cached prompt.
+	// Ephemeral renders (per-call ${var} text) expire after an hour.
+	Render(ctx context.Context, text, voice string, ephemeral bool) (string, error)
+	PrewarmGraph(graph models.JSONB)
+	StartJanitor(ctx context.Context, every time.Duration)
 }
 
 type AuditService interface {
@@ -264,9 +325,12 @@ type VoicemailService interface {
 }
 
 // PstnForward is the flat PSTN call-forwarding view derived from UserSettings.
+// PstnForward is the Phone → Browser forwarding: calls to Number (else the
+// account mobile) go to Target (else the user's extension).
 type PstnForward struct {
 	Enabled bool   `json:"enabled"`
 	Target  string `json:"target"`
+	Number  string `json:"number"`
 }
 
 // SettingsInput is the payload for updating settings
@@ -333,9 +397,9 @@ var ErrCallerIDCooldown = errors.New("please wait before requesting another veri
 
 // OTPService handles SMS one-time-password flows: verifying a phone number on
 // signup and passwordless mobile+OTP login. Codes are short-lived and stored in
-// the cache (Valkey) with a TTL; delivery goes through the configured SMS
-// gateway (Twilio Messages API). All mobile inputs are normalized the same way
-// signup stores them, so keys and lookups line up.
+// the cache (Valkey) with a TTL; delivery goes through SMSSender. OTP is only
+// offered to Indian (+91) numbers and is capped per day across all numbers.
+// All mobile inputs are normalized the same way signup stores them.
 type OTPService interface {
 	// RequestSignupOTP sends a verification code to a NOT-yet-registered mobile.
 	// Returns ErrMobileRegistered if the number already has an account.
@@ -360,6 +424,21 @@ var ErrOTPCooldown = errors.New("please wait before requesting another code")
 
 // ErrOTPInvalid is returned when a submitted code is wrong or expired (400).
 var ErrOTPInvalid = errors.New("invalid or expired code")
+
+// ErrOTPIndiaOnly is returned when an OTP is requested for a non-+91 number (400).
+var ErrOTPIndiaOnly = errors.New("otp is only available for Indian (+91) numbers")
+
+// ErrOTPDailyLimit is returned once the daily OTP budget is spent (429).
+var ErrOTPDailyLimit = errors.New("daily otp limit reached")
+
+// ErrInvalidMobile is returned when a mobile is not a valid E.164 number (400).
+var ErrInvalidMobile = errors.New("enter a valid mobile number with country code")
+
+// SMSSender delivers a text message to an E.164 number.
+type SMSSender interface {
+	SMSEnabled() bool
+	SendSMS(ctx context.Context, to, body string) error
+}
 
 // ErrMobileRegistered is returned by signup-OTP when the number already has an
 // account (handler maps it to 409).

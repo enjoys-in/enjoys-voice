@@ -47,6 +47,9 @@ export {
   updateVoicemailRead,
   removeVoicemail,
   countUnreadVoicemails,
+  updateVoicemailTranscript,
+  selectPendingTranscripts,
 } from './voicemail.repo';
 export { ensureCallSchema, upsertCall, loadRecentCalls } from './call.repo';
+export { insertTranscriptLine } from './transcript.repo';
 export { ensureAuditSchema, insertAuditLogs } from './audit.repo';

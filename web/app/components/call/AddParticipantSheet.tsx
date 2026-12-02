@@ -13,7 +13,9 @@ interface AddParticipantSheetProps {
   /** Title shown at the top of the sheet. */
   title?: string;
   /** Invoked with the chosen contact's extension. */
-  onPick: (extension: string) => void;
+  onPick?: (extension: string) => void;
+  /** Several choices per contact (e.g. warm / blind transfer) instead of a single tap. */
+  actions?: { label: string; onPick: (extension: string) => void }[];
 }
 
 /**
@@ -22,7 +24,7 @@ interface AddParticipantSheetProps {
  * the current members excluded. Offline contacts are shown but disabled, since
  * they can't be auto-joined into a room.
  */
-export function AddParticipantSheet({ open, onClose, exclude, title = "Add to call", onPick }: AddParticipantSheetProps) {
+export function AddParticipantSheet({ open, onClose, exclude, title = "Add to call", onPick, actions }: AddParticipantSheetProps) {
   const contacts = useContactStore((s) => s.contacts);
   const [query, setQuery] = useState("");
 
@@ -35,8 +37,8 @@ export function AddParticipantSheet({ open, onClose, exclude, title = "Add to ca
       .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
   }, [contacts, exclude, query]);
 
-  const handlePick = (extension: string) => {
-    onPick(extension);
+  const handlePick = (extension: string, pick = onPick) => {
+    pick?.(extension);
     setQuery("");
     onClose();
   };
@@ -78,27 +80,33 @@ export function AddParticipantSheet({ open, onClose, exclude, title = "Add to ca
           {list.length === 0 ? (
             <p className="text-center text-sm text-muted-foreground py-10">No contacts found</p>
           ) : (
-            list.map((c) => (
+            list.map((c) => actions ? (
+              <div
+                key={c.extension}
+                className={`flex items-center gap-3 rounded-xl px-2 py-2.5 ${c.online ? "" : "opacity-40"}`}
+              >
+                <ContactLabel name={c.name} extension={c.extension} online={c.online} />
+                <div className="flex shrink-0 gap-1.5">
+                  {actions.map((a) => (
+                    <button
+                      key={a.label}
+                      disabled={!c.online}
+                      onClick={() => handlePick(c.extension, a.onPick)}
+                      className="rounded-full border border-border/60 px-3 py-1 text-xs font-medium transition-colors hover:bg-muted disabled:cursor-not-allowed"
+                    >
+                      {a.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
               <button
                 key={c.extension}
                 disabled={!c.online}
                 onClick={() => handlePick(c.extension)}
                 className="w-full flex items-center gap-3 rounded-xl px-2 py-2.5 text-left transition-colors hover:bg-muted/60 disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                <div className="relative">
-                  <div className="w-10 h-10 rounded-full bg-muted flex items-center justify-center text-sm font-semibold">
-                    {c.name.slice(0, 2).toUpperCase()}
-                  </div>
-                  <span
-                    className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-background ${c.online ? "bg-success" : "bg-muted-foreground/40"}`}
-                  />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="font-medium truncate">{c.name}</p>
-                  <p className="text-xs text-muted-foreground truncate">
-                    {c.extension}{!c.online && " · offline"}
-                  </p>
-                </div>
+                <ContactLabel name={c.name} extension={c.extension} online={c.online} />
                 <UserPlus className="h-4 w-4 text-success" />
               </button>
             ))
@@ -106,5 +114,26 @@ export function AddParticipantSheet({ open, onClose, exclude, title = "Add to ca
         </div>
       </SheetContent>
     </Sheet>
+  );
+}
+
+function ContactLabel({ name, extension, online }: { name: string; extension: string; online: boolean }) {
+  return (
+    <>
+      <div className="relative">
+        <div className="w-10 h-10 rounded-full bg-muted flex items-center justify-center text-sm font-semibold">
+          {name.slice(0, 2).toUpperCase()}
+        </div>
+        <span
+          className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-background ${online ? "bg-success" : "bg-muted-foreground/40"}`}
+        />
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="font-medium truncate">{name}</p>
+        <p className="text-xs text-muted-foreground truncate">
+          {extension}{!online && " · offline"}
+        </p>
+      </div>
+    </>
   );
 }

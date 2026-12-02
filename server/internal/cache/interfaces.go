@@ -14,6 +14,8 @@ type Cache interface {
 	Set(ctx context.Context, key string, value string, ttl time.Duration) error
 	Del(ctx context.Context, keys ...string) error
 	Exists(ctx context.Context, key string) (bool, error)
+	// IncrBy atomically adds delta to key, setting ttl when the key is first created.
+	IncrBy(ctx context.Context, key string, delta int64, ttl time.Duration) (int64, error)
 }
 
 // Key format conventions (shared with Node.js):
@@ -30,6 +32,7 @@ const (
 	KeyUser       = "user:"
 	KeySounds     = "sounds:"
 	KeyIvr        = "ivr:"
+	KeyTts        = "tts:"
 
 	DefaultTTL = 24 * time.Hour
 )
@@ -49,3 +52,12 @@ func IvrKey(ext string) string {
 	sum := sha256.Sum256([]byte(ext))
 	return KeyIvr + hex.EncodeToString(sum[:8]) // 8 bytes = 16 hex chars
 }
+
+// TtsHash identifies a rendered prompt by voice and normalized text. The Node
+// engine derives the same hash to find the cached file.
+func TtsHash(voice, text string) string {
+	sum := sha256.Sum256([]byte(voice + "\x00" + text))
+	return hex.EncodeToString(sum[:16])
+}
+
+func TtsKey(hash string) string { return KeyTts + hash }

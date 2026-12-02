@@ -1,4 +1,4 @@
-import { CallLog, SipUser, SipRegistration, Voicemail, DbEvent, config, type BalanceDebitJob } from '@/core';
+import { CallLog, SipUser, SipRegistration, Voicemail, DbEvent, config, TtlCache, type BalanceDebitJob, type TranscriptStatus } from '@/core';
 import { EventEmitter } from 'events';
 import {
   loadAllUsers,
@@ -18,6 +18,9 @@ import {
   updateVoicemailRead,
   removeVoicemail,
   countUnreadVoicemails,
+  updateVoicemailTranscript,
+  selectPendingTranscripts,
+  insertTranscriptLine,
   loadIvrFlowByExtension,
   loadEnabledIvrFlowExtensions,
   loadConnectorById,
@@ -37,6 +40,10 @@ import crypto from 'crypto';
 
 /** Shared-cache TTL for a cached IVR flow graph (backstop; the Go API DELs on edit). */
 const IVR_CACHE_TTL_SECONDS = 24 * 60 * 60;
+/** In-process flow cache in front of Redis; NOTIFY invalidates it on every save. */
+const IVR_MEMORY_TTL_MS = 3 * 60 * 1000;
+/** Lookup caches are invalidated by NOTIFY; the TTL and cap only bound memory. */
+const LOOKUP_CACHE = { maxEntries: 5000, ttlMs: 10 * 60 * 1000 };
 
 /**
  * Redis key for a flow's cached graph. The entry extension is globally unique
@@ -74,13 +81,14 @@ export class DatabaseService extends EventEmitter {
    * hydrateFromPostgres (at startup and on every sync re-hydrate).
    */
   private ivrFlowExtensions = new Set<string>();
+  private ivrFlows = new TtlCache<string, IvrFlowGraph | null>({ maxEntries: 500, ttlMs: IVR_MEMORY_TTL_MS });
   /**
    * Per-id connector cache (email / webhook integrations the IVR builder
    * triggers). A present value is the loaded row; `null` is a negative cache.
    * Invalidated per-id on a `connectors` NOTIFY and cleared on listener
    * reconnect, exactly like the IVR-flow cache above.
    */
-  private connectors = new Map<number, ConnectorRecord | null>();
+  private connectors = new TtlCache<number, ConnectorRecord | null>(LOOKUP_CACHE);
   /**
    * Per-dialed-number routing-rule cache. A present value is the matching
    * enabled rule; `null` is a negative cache ("no rule for this number") so the
@@ -88,7 +96,7 @@ export class DatabaseService extends EventEmitter {
    * INVITE. Cleared wholesale on a `routing_rules` NOTIFY (a single edit can
    * change a rule's match key) and on listener reconnect.
    */
-  private routingRules = new Map<string, RoutingRuleRecord | null>();
+  private routingRules = new TtlCache<string, RoutingRuleRecord | null>(LOOKUP_CACHE);
   /**
    * Owner-extension → their enabled webhooks. The whole (small) `webhooks` set
    * is loaded once and grouped by owner; `null` means "not loaded yet". Cleared
@@ -103,7 +111,7 @@ export class DatabaseService extends EventEmitter {
    * on an `ai_agents` NOTIFY and on listener reconnect (see clearAiAgentCache).
    * Read by the media runtime when a call is routed to an AI agent.
    */
-  private aiAgents = new Map<number, AiAgentRecord | null>();
+  private aiAgents = new TtlCache<number, AiAgentRecord | null>(LOOKUP_CACHE);
   private aiAgentsByOwner: Map<string, AiAgentRecord[]> | null = null;
   /**
    * Optional call rater. Injected (not imported) to avoid a module cycle with
@@ -323,7 +331,9 @@ export class DatabaseService extends EventEmitter {
 
   /** Lookup extension by phone number */
   getExtensionByPhone(phone: string): string | undefined {
-    return this.phoneIndex.get(phone.replace(/\D/g, ''));
+    const digits = phone.replace(/\D/g, '');
+    // Mobiles are stored as +91XXXXXXXXXX; a bare 10-digit Indian number still matches.
+    return this.phoneIndex.get(digits) ?? (/^[6-9]\d{9}$/.test(digits) ? this.phoneIndex.get('91' + digits) : undefined);
   }
 
   /** Lookup user by phone number */
@@ -562,8 +572,26 @@ export class DatabaseService extends EventEmitter {
   // demand. So messages are durable across restarts and shared with the Go
   // dashboard without any sync. These delegate straight to the repo.
 
-  async addVoicemail(vm: Voicemail): Promise<void> {
-    await insertVoicemail(vm);
+  /** Resolves to the new row id. */
+  addVoicemail(vm: Voicemail): Promise<string> {
+    return insertVoicemail(vm);
+  }
+
+  setVoicemailTranscript(id: string, status: TranscriptStatus, transcript?: string): Promise<void> {
+    return updateVoicemailTranscript(id, status, transcript);
+  }
+
+  pendingTranscripts(): Promise<Voicemail[]> {
+    return selectPendingTranscripts();
+  }
+
+  /** Persist one live-call utterance; best-effort (logged, never thrown). */
+  async addTranscriptLine(callId: string, speaker: string, text: string): Promise<void> {
+    try {
+      await insertTranscriptLine(callId, speaker, text);
+    } catch (err: any) {
+      console.warn(`⚠️ Transcript insert failed [${callId}]: ${err?.message}`);
+    }
   }
 
   /** A mailbox's voicemails (newest first) plus its unread count, in one query. */
@@ -597,12 +625,27 @@ export class DatabaseService extends EventEmitter {
 
   /**
    * The enabled IVR flow for a dialed DID/extension, or undefined when none
-   * exists. Read-through the shared Redis cache (key = short hash of the
-   * extension); an empty string is a negative cache. On a miss (or Redis down)
-   * it loads from Postgres and refills Redis. A DB error returns undefined (the
-   * caller falls back to the built-in menu) and is NOT cached.
+   * exists. A short in-process cache sits in front of the shared Redis cache
+   * (key = short hash of the extension; an empty string is a negative cache).
+   * On a miss (or Redis down) it loads from Postgres and refills both. A DB
+   * error returns undefined (the caller falls back to the built-in menu) and is
+   * NOT cached.
    */
   async getIvrFlow(extension: string): Promise<IvrFlowGraph | undefined> {
+    const local = this.ivrFlows.lookup(extension);
+    if (local.hit) return local.value ?? undefined;
+    try {
+      const flow = await this.loadIvrFlow(extension);
+      this.ivrFlows.set(extension, flow ?? null);
+      return flow;
+    } catch (err: any) {
+      console.warn(`⚠️ IVR: flow lookup failed for ${extension}: ${err?.message}`);
+      return undefined;
+    }
+  }
+
+  /** Redis, then Postgres. Throws on a DB error so the caller can skip caching it. */
+  private async loadIvrFlow(extension: string): Promise<IvrFlowGraph | undefined> {
     const key = ivrCacheKey(extension);
     try {
       const redis = await getRedis();
@@ -614,17 +657,12 @@ export class DatabaseService extends EventEmitter {
     } catch (err: any) {
       console.warn(`⚠️ IVR: Redis read failed for ${extension}: ${err?.message}`);
     }
+    const flow = await loadIvrFlowByExtension(extension);
     try {
-      const flow = await loadIvrFlowByExtension(extension);
-      try {
-        const redis = await getRedis();
-        await redis.set(key, flow ? JSON.stringify(flow) : '', { EX: IVR_CACHE_TTL_SECONDS });
-      } catch { /* best-effort cache fill */ }
-      return flow;
-    } catch (err: any) {
-      console.warn(`⚠️ IVR: flow lookup failed for ${extension}: ${err?.message}`);
-      return undefined;
-    }
+      const redis = await getRedis();
+      await redis.set(key, flow ? JSON.stringify(flow) : '', { EX: IVR_CACHE_TTL_SECONDS });
+    } catch { /* best-effort cache fill */ }
+    return flow;
   }
 
   /** Best-effort DEL of a flow's shared Redis cache entry. */
@@ -652,6 +690,7 @@ export class DatabaseService extends EventEmitter {
   async syncIvrFlowExtension(extension: string): Promise<void> {
     // Belt-and-suspenders: the Go API already DELs the shared Redis key on every
     // save/delete, but drop it here too so a direct-SQL edit still invalidates.
+    this.ivrFlows.delete(extension);
     await this.delIvrCache(extension);
     try {
       const flow = await loadIvrFlowByExtension(extension);
@@ -673,7 +712,7 @@ export class DatabaseService extends EventEmitter {
    * routing Set is re-hydrated separately). Kept for the sync wiring.
    */
   clearIvrFlowCache(): void {
-    /* graph cache is Redis-backed and invalidated by the Go API on write */
+    this.ivrFlows.clear();
   }
 
   /**
@@ -713,9 +752,8 @@ export class DatabaseService extends EventEmitter {
    * caller falls back to default routing) and is NOT cached.
    */
   async getRoutingRule(number: string): Promise<RoutingRuleRecord | undefined> {
-    if (this.routingRules.has(number)) {
-      return this.routingRules.get(number) ?? undefined;
-    }
+    const cached = this.routingRules.lookup(number);
+    if (cached.hit) return cached.value ?? undefined;
     try {
       const rule = await loadRoutingRuleByNumber(number);
       this.routingRules.set(number, rule ?? null);
@@ -782,9 +820,8 @@ export class DatabaseService extends EventEmitter {
    */
   async getAiAgent(id: number): Promise<AiAgentRecord | undefined> {
     if (!Number.isFinite(id) || id <= 0) return undefined;
-    if (this.aiAgents.has(id)) {
-      return this.aiAgents.get(id) ?? undefined;
-    }
+    const cached = this.aiAgents.lookup(id);
+    if (cached.hit) return cached.value ?? undefined;
     try {
       const agent = await loadAiAgentById(id);
       this.aiAgents.set(id, agent ?? null);
@@ -840,9 +877,8 @@ export class DatabaseService extends EventEmitter {
    * is NOT cached.
    */
   async getConnector(id: number): Promise<ConnectorRecord | undefined> {
-    if (this.connectors.has(id)) {
-      return this.connectors.get(id) ?? undefined;
-    }
+    const cached = this.connectors.lookup(id);
+    if (cached.hit) return cached.value ?? undefined;
     try {
       const connector = await loadConnectorById(id);
       this.connectors.set(id, connector ?? null);

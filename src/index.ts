@@ -21,9 +21,12 @@ import {
   upsertCall,
   debitForCall,
   ConferenceService,
+  ConferenceTransfers,
+  RedisFailureStore,
   QueueService,
   ApiKeyService,
 } from '@/services';
+import { CallEventSubscriber } from '@/services/events';
 import { SipServer } from '@/sip';
 import { SignalingServer } from '@/websocket';
 import { HttpServer } from '@/http';
@@ -76,6 +79,7 @@ class Application {
   private queue: QueueService;
   private apiKeys: ApiKeyService;
   private routing: RoutingOrchestrator;
+  private callEvents?: CallEventSubscriber;
 
   constructor() {
     this.db = new DatabaseService();
@@ -102,7 +106,11 @@ class Application {
     // Shared multi-party conference registry. The SIP path writes join/leave
     // from the media leg; the signaling server reads the roster and sends
     // invites. A single instance is shared by both so they stay in lock-step.
-    this.conference = new ConferenceService();
+    this.conference = new ConferenceService({
+      pinMaxFailures: config.conference.pinMaxFailures,
+      pinLockoutMs: config.conference.pinLockoutMs,
+      pinStore: new RedisFailureStore('conf:pin'),
+    });
     // Shared call-queue / ACD registry. The SIP path drives caller/agent state
     // from the media leg; the signaling server reads snapshots and toggles
     // agent availability. Agent presence is resolved from the registration
@@ -130,12 +138,14 @@ class Application {
     this.routing = new RoutingOrchestrator(policyService, decisionEngine, userProfileRepo, promptRepo);
     this.sip = new SipServer(this.db, this.trunk, registrationStore, this.audit, this.conference, this.queue, this.routing);
     this.ws = new SignalingServer(this.db);
-    this.ws.setConferenceService(this.conference);
+    this.ws.setConferenceService(this.conference, new ConferenceTransfers(this.conference));
     this.ws.setQueueService(this.queue);
     // Re-broadcast the live roster to a room's participants whenever it changes,
     // and tell everyone when a room closes (host left / emptied).
     this.conference.on('updated', (roomId: string) => this.ws.broadcastConferenceRoster(roomId));
     this.conference.on('closed', (roomId: string) => this.ws.broadcastConferenceClosed(roomId));
+    this.conference.on('invite_ended', (roomId: string, ext: string) => this.ws.sendConferenceInviteEnded(roomId, ext));
+    this.conference.on('invited', (roomId: string, ext: string) => this.ws.deliverConferenceInvite(roomId, ext));
     // Push a fresh queue snapshot to subscribed dashboards/agents on any change.
     this.queue.on('updated', (queueId: string) => this.ws.broadcastQueueSnapshot(queueId));
     // Stream live metric snapshots to subscribed dashboard clients, and let the
@@ -160,6 +170,16 @@ class Application {
     if (streamingConfig.enabled) {
       this.media = createMediaStreamRuntime({
         resolveAgent: (agentId) => this.resolveAgentConfig(agentId),
+        // IVR AI-agent calls stream one-way; replies are played on the channel.
+        playback: {
+          speak: async (uuid, text) => this.sip.ivrSystem?.speakOnChannel(uuid, text),
+          interrupt: (uuid) => this.sip.ivrSystem?.interruptChannel(uuid),
+        },
+        // Persist every utterance and stream it to anyone watching the call.
+        onTranscript: (line) => {
+          void this.db.addTranscriptLine(line.callId, line.speaker, line.text);
+          this.ws.broadcastTranscript(line);
+        },
       });
     }
     // Keep the in-memory user store in sync with Postgres in near real time:
@@ -351,6 +371,19 @@ class Application {
 
     // Wire SIP call events → WebSocket notifications
     this.sip.setNotifier((ext, event, data) => this.ws.notifyCallEvent(ext, event, data));
+    // Same events from the Go call engine, relayed through Valkey pub/sub.
+    this.callEvents = new CallEventSubscriber((ext, event, data) => this.ws.notifyCallEvent(ext, event, data));
+    this.callEvents.start().catch((err: any) =>
+      console.warn(`   Events: ⚠️  Go call-event relay unavailable (${err?.message})`),
+    );
+    // Room changes from any engine instance (Node or Go) → rosters and invites.
+    this.conference.start().catch((err: any) =>
+      console.warn(`   Conf:   ⚠️  shared conference updates unavailable (${err?.message})`),
+    );
+    // Queue changes from any engine instance (Node or Go) → dashboard snapshots.
+    this.queue.start().catch((err: any) =>
+      console.warn(`   Queues: ⚠️  shared queue updates unavailable (${err?.message})`),
+    );
 
     // Begin the live-metrics heartbeat (dashboard concurrency/CPS feed).
     this.metrics.start();
@@ -392,6 +425,9 @@ class Application {
   async shutdown(): Promise<void> {
     this.media?.stop();
     this.metrics.stop();
+    await this.callEvents?.stop();
+    await this.queue.stop();
+    await this.conference.stop();
     await this.audit.stop();
   }
 }

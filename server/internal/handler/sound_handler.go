@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/audio"
+	"github.com/enjoys-in/enjoys-voice/api/internal/models"
 	"github.com/enjoys-in/enjoys-voice/api/internal/response"
 	"github.com/enjoys-in/enjoys-voice/api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -36,28 +38,6 @@ func safeExtToken(ext string) string {
 		}
 		return '_'
 	}, ext)
-}
-
-// safeSoundName derives a filesystem-safe .wav name from the user's original
-// filename. It drops any directory part, strips the extension, replaces unsafe
-// characters (dots included, so no ".." can survive), truncates, and re-adds
-// .wav (IVR uploads are always transcoded to WAV). This keeps the stored
-// playback path free of traversal sequences.
-func safeSoundName(name string) string {
-	stem := strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
-	stem = strings.Map(func(r rune) rune {
-		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_' || r == '-' {
-			return r
-		}
-		return '_'
-	}, stem)
-	if len(stem) > 60 {
-		stem = stem[:60]
-	}
-	if stem == "" {
-		stem = "audio"
-	}
-	return stem + ".wav"
 }
 
 func (h *SoundHandler) Upload(c *gin.Context) {
@@ -115,47 +95,23 @@ func (h *SoundHandler) Upload(c *gin.Context) {
 		return
 	}
 
-	// Final stored path + filename. For non-IVR sounds the validated upload is
-	// stored as-is (the browser fetches and resamples those itself). For IVR the
-	// upload is normalized to a 16 kHz mono PCM WAV on a FreeSWITCH-readable path
-	// and only the .wav is kept.
-	storePath := rawPath
-	storeName := rawName
-
+	// Non-IVR sounds are stored as-is (the browser fetches and resamples those
+	// itself). IVR prompts are normalized to a 16 kHz mono PCM WAV and stored once
+	// per unique audio in the FreeSWITCH-readable library (see UploadIvr).
+	var sound *models.Sound
 	if soundType == "ivr" {
-		// Organize IVR prompts per-extension and per-upload so the stored path is
-		// stable, human-traceable and collision-free:
-		//   <ivrDir>/<ext>/<datetime>/<name>.wav
-		// The same tree is bind-mounted into FreeSWITCH, which plays the prompt by
-		// this path. Filename holds the sounds-root-relative playback path
-		// (<ext>/<datetime>/<name>.wav) that the IVR flow references; Path holds
-		// the absolute on-disk location used for cleanup on delete.
-		datetime := time.Now().UTC().Format("20060102-150405.000")
-		relDir := filepath.Join(safeExt, datetime)
-		absDir := filepath.Join(h.ivrDir, relDir)
-		if err := os.MkdirAll(absDir, 0o755); err != nil {
-			_ = os.Remove(rawPath)
-			response.Internal(c, "Failed to prepare IVR directory")
-			return
-		}
-		baseName := safeSoundName(file.Filename)
-		storeName = filepath.ToSlash(filepath.Join(relDir, baseName))
-		storePath = filepath.Join(absDir, baseName)
-
-		if err := h.transcoder.ToFreeswitchWav(c.Request.Context(), rawPath, storePath); err != nil {
-			log.Printf("ivr transcode failed for %s: %v", ext, err)
-			_ = os.Remove(rawPath)
-			_ = os.Remove(storePath)
+		sound, err = h.storeIvrPrompt(c, ext, safeExt, file.Filename, rawPath)
+		if errors.Is(err, errTranscode) {
 			response.Error(c, 502, "Failed to process IVR audio")
 			return
 		}
-		// Only the normalized .wav is retained; drop the original upload.
-		_ = os.Remove(rawPath)
+	} else {
+		sound, err = h.soundSvc.Upload(c.Request.Context(), ext, soundType, rawName, file.Filename, rawPath)
+		if err != nil {
+			_ = os.Remove(rawPath)
+		}
 	}
-
-	sound, err := h.soundSvc.Upload(c.Request.Context(), ext, soundType, storeName, file.Filename, storePath)
 	if err != nil {
-		_ = os.Remove(storePath)
 		response.Internal(c, "Failed to store sound record")
 		return
 	}
@@ -165,6 +121,27 @@ func (h *SoundHandler) Upload(c *gin.Context) {
 		"path":     sound.Path,
 		"id":       sound.ID,
 	})
+}
+
+var errTranscode = errors.New("ivr transcode failed")
+
+// storeIvrPrompt normalizes the raw upload into a temp file inside the IVR
+// library (same filesystem, so the service can rename it into place) and hands
+// it to the deduplicating store. The raw upload is always removed.
+func (h *SoundHandler) storeIvrPrompt(c *gin.Context, ext, safeExt, originalName, rawPath string) (*models.Sound, error) {
+	defer os.Remove(rawPath)
+
+	libDir := filepath.Join(h.ivrDir, service.IvrLibDir)
+	if err := os.MkdirAll(libDir, 0o755); err != nil {
+		return nil, err
+	}
+	tmp := filepath.Join(libDir, fmt.Sprintf(".upload-%s-%d.wav", safeExt, time.Now().UnixNano()))
+	if err := h.transcoder.ToFreeswitchWav(c.Request.Context(), rawPath, tmp); err != nil {
+		log.Printf("ivr transcode failed for %s: %v", ext, err)
+		_ = os.Remove(tmp)
+		return nil, errTranscode
+	}
+	return h.soundSvc.UploadIvr(c.Request.Context(), ext, originalName, tmp)
 }
 
 func (h *SoundHandler) GetByExtension(c *gin.Context) {

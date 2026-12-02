@@ -95,6 +95,7 @@ export function CallsScreen({ onCall }: CallsScreenProps) {
     if (call.status === CallRecordStatus.Voicemail) return <Voicemail className="h-4 w-4 text-warning" />;
     if (call.status === CallRecordStatus.Unreachable) return <PhoneOff className="h-4 w-4 text-destructive" />;
     if (call.status === CallRecordStatus.Missed) return <PhoneMissed className="h-4 w-4 text-destructive" />;
+    if (call.status === CallRecordStatus.Declined) return <PhoneMissed className="h-4 w-4 text-warning" />;
     if (isOutbound(call)) return <PhoneOutgoing className="h-4 w-4 text-success" />;
     return <PhoneIncoming className="h-4 w-4 text-blue-500" />;
   };
@@ -146,7 +147,7 @@ export function CallsScreen({ onCall }: CallsScreenProps) {
 
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-3xl flex-col p-4 sm:p-6">
+    <div className="flex h-full w-full flex-col p-4 sm:p-6">
       {/* Header */}
       <div className="pb-4 flex items-center justify-between">
         <div>

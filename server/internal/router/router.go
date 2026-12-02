@@ -35,9 +35,16 @@ type Handlers struct {
 	Webhook        *handler.WebhookHandler
 	AiAgent        *handler.AiAgentHandler
 	Edge           *handler.EdgeHandler
+	Tts            *handler.TtsHandler
+	Transcript     *handler.TranscriptHandler
+	SMSRelay       *handler.SMSRelayHandler
+	Push           *handler.PushHandler
+	System         *handler.SystemHandler
+	Widget         *handler.WidgetHandler
+	CloudTrunk     *handler.CloudTrunkHandler
 }
 
-func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool) {
+func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool, internalKey string) {
 	r.Use(middleware.CORS())
 
 	// Reply with the standard { success, message, data } envelope for unknown
@@ -72,6 +79,8 @@ func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool
 		api.POST("/auth/otp/request", h.Auth.RequestOTP)
 		api.POST("/auth/signup/verify", h.Auth.SignupVerify)
 		api.POST("/auth/login/otp", h.Auth.LoginOTP)
+		// Android SMS relay device (bearer SMS_RELAY_TOKEN, WebSocket).
+		api.GET("/sms-relay/ws", h.SMSRelay.Connect)
 		// Logout clears the httpOnly auth cookies. Public on purpose: an expired
 		// session must still be able to tear its cookies down.
 		api.POST("/auth/logout", h.Auth.Logout)
@@ -79,6 +88,13 @@ func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool
 		// Public branding/customization read so the login screen can theme itself
 		// before a session exists. Writes are admin-gated under the protected group.
 		api.GET("/system-settings", h.SystemSettings.Get)
+
+		// Click-to-call widget: publishable key (browser) or secret key (backend).
+		widget := api.Group("/widget", h.Widget.Limit)
+		widget.POST("/config", h.Widget.Config)
+		widget.POST("/session", h.Widget.Session)
+		widget.POST("/token", h.Widget.Token)
+		widget.POST("/callback", h.Widget.Callback)
 
 		// Protected routes
 		protected := api.Group("")
@@ -98,6 +114,25 @@ func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool
 			// Current-session profile / validator (UI calls this on boot).
 			protected.GET("/auth/me", h.Auth.Me)
 			protected.PATCH("/auth/me", h.Auth.UpdateMe)
+			protected.POST("/auth/me/sip-password", h.Auth.RotateSipPassword)
+			// Devices to wake for the signed-in user's incoming calls.
+			protected.POST("/push/register", h.Push.Register)
+			protected.POST("/push/unregister", h.Push.Unregister)
+
+			// Live system views: directory with presence, live call metrics,
+			// and (admin) call-engine health and configuration.
+			protected.GET("/directory", h.System.Directory)
+			protected.GET("/metrics", h.System.Metrics)
+			protected.GET("/system/health", admin, h.System.Health)
+
+			// Cloud PSTN providers' REST APIs (admin): status, and placing
+			// billable calls, texts and audio streams.
+			protected.GET("/cloud-trunks", admin, h.CloudTrunk.List)
+			protected.GET("/cloud-trunks/:provider", admin, h.CloudTrunk.Get)
+			protected.POST("/cloud-trunks/:provider/originate", admin, h.CloudTrunk.Originate)
+			protected.POST("/cloud-trunks/:provider/sms", admin, h.CloudTrunk.SMS)
+			protected.POST("/cloud-trunks/:provider/stream", admin, h.CloudTrunk.Stream)
+			protected.GET("/system/config", admin, h.System.Config)
 
 			protected.GET("/lookup/:phone", h.User.Lookup)
 
@@ -254,6 +289,9 @@ func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool
 			// extension still requires self (or admin).
 			protected.GET("/calls", h.Call.GetAll)
 			protected.GET("/calls/:ext", selfOrAdmin, h.Call.GetByExtension)
+			// Live-call transcripts (written by the Node media runtime). Readable by
+			// the call's participants or an admin; enforced in the service.
+			protected.GET("/transcripts/:callId", h.Transcript.ForCall)
 			protected.DELETE("/calls/:ext", selfOrAdmin, h.Call.DeleteByExtension)
 
 			// Dashboard stats — admin sees aggregate metrics across all users; a
@@ -306,6 +344,14 @@ func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool
 			edge.POST("/cdr", h.Edge.IngestCDR)
 			edge.POST("/voicemail", h.Edge.UploadVoicemail)
 		}
+	}
+
+	// Service-to-service routes for the Node engine. Kept outside /api/g so the
+	// public reverse proxy never exposes them.
+	internal := r.Group("/internal")
+	internal.Use(middleware.RequireInternalKey(internalKey))
+	{
+		internal.POST("/tts/render", h.Tts.Render)
 	}
 
 	// Serve uploaded sounds as static files with aggressive caching

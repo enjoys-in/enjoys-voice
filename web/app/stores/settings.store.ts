@@ -17,6 +17,7 @@ const DEFAULT_SETTINGS: UserSettings = {
   pstnCountryCode: "+91",
   pstnForwardToBrowser: false,
   pstnForwardTarget: "",
+  pstnForwardNumber: "",
   recordingEnabled: false,
   voicemailEnabled: false,
   dnd: false,
@@ -27,8 +28,11 @@ const DEFAULT_SETTINGS: UserSettings = {
 interface SettingsStore {
   settings: UserSettings;
   loading: boolean;
+  /** Set when a change could not be saved to the server. */
+  saveError: string | null;
   setSettings: (settings: Partial<UserSettings>) => void;
   setLoading: (loading: boolean) => void;
+  setSaveError: (error: string | null) => void;
   addBlockedNumber: (number: string) => void;
   removeBlockedNumber: (number: string) => void;
   setForwarding: (type: "busy" | "noAnswer" | "unavailable", target: string | undefined) => void;
@@ -37,6 +41,8 @@ interface SettingsStore {
 export const useSettingsStore = create<SettingsStore>((set) => ({
   settings: DEFAULT_SETTINGS,
   loading: false,
+  saveError: null,
+  setSaveError: (saveError) => set({ saveError }),
   setSettings: (updates) =>
     set((state) => {
       // Persist display name so it survives reloads.

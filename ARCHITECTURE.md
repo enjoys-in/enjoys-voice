@@ -283,7 +283,7 @@ so a routing fault can never break a call.
 The Go API owns schedule persistence (SQL migration `005_routing_hours_and_availability.sql`).
 All schedule **writes are admin-only** (the `ADMIN_EXTENSIONS` allow-list); reads
 stay open to authenticated users. The Next.js admin **Working Hours** tab
-(`web/app/admin/components/HoursTab.tsx`) drives both editors.
+(`web/app/control-plane/components/HoursTab.tsx`) drives both editors.
 
 | Method · Route | Auth | Purpose |
 |----------------|------|---------|
@@ -382,7 +382,7 @@ sequenceDiagram
 | `HTTP_PORT` | `3001` | REST API port |
 | `WS_PORT` | `3002` | WebSocket signaling port |
 | `SIP_WS_PORT` | `5065` | SIP WebSocket port (via drachtio) |
-| `WIDGET_ENABLED` | `true` | Enable the click-to-call widget endpoints (`/api/n/widget/*`) |
+| `WIDGET_ENABLED` | `true` | Enable the click-to-call widget endpoints (`/api/g/widget/*`) |
 | `PUBLIC_SIP_WS_URL` | — | `wss://` URL the widget's SIP.js client connects to |
 | `PUBLIC_ICE_SERVERS` | — | JSON array of ICE servers handed to the widget (defaults to a public STUN) |
 | `ADMIN_EXTENSIONS` | — | Comma-separated allow-list of extensions permitted to perform admin writes (incl. business hours + user availability) — Go API |

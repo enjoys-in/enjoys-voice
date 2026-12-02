@@ -404,6 +404,24 @@ export function createRoutes(
 
     if (apiKeys.capReached(apiKey)) { fail(res, 429, 'Daily call cap reached'); return; }
 
+    if (config.widget.engineUrl) {
+      const placed = await placeCallbackOnEngine({
+        destination: apiKey.destination, customerNumber, callerId: apiKey.callerId,
+        owner: apiKey.owner, keyId: apiKey.id,
+      });
+      if (!placed.ok) { fail(res, placed.status, placed.error); return; }
+      apiKeys.noteCall(apiKey.id, apiKey.dailyCap);
+      console.log(`📞 Callback via Go engine: key=${apiKey.publicKey} ${apiKey.destination} ↔ ${customerNumber} (callId=${placed.callId})`);
+      created(res, {
+        callId: placed.callId,
+        status: 'originating',
+        destination: apiKey.destination,
+        customerNumber,
+        callerId: apiKey.callerId,
+      });
+      return;
+    }
+
     const ivr = sip.ivrSystem;
     if (!ivr || !ivr.isConnected()) { fail(res, 503, 'Media server not available'); return; }
 
@@ -429,4 +447,28 @@ export function createRoutes(
   router.use('/widget', widget);
 
   return router;
+}
+
+/**
+ * Ask the Go call engine to dial and bridge a widget callback. The key and its
+ * daily cap were already checked here; the engine dials both legs.
+ */
+async function placeCallbackOnEngine(body: {
+  destination: string; customerNumber: string; callerId: string; owner: string; keyId: number;
+}): Promise<{ ok: true; callId: string } | { ok: false; status: number; error: string }> {
+  try {
+    const res = await fetch(`${config.widget.engineUrl}/internal/callback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Internal-Key': config.ttsCache.internalKey },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(5000),
+    });
+    const data = (await res.json().catch(() => ({}))) as { callId?: string; error?: string };
+    if (res.status === 202 && data.callId) return { ok: true, callId: data.callId };
+    console.warn(`⚠️ Callback: Go engine refused (${res.status}): ${data.error ?? 'no reason'}`);
+    return { ok: false, status: res.status >= 400 && res.status < 500 ? 400 : 503, error: data.error || 'Callback could not be placed' };
+  } catch (err: any) {
+    console.warn(`⚠️ Callback: Go engine unreachable: ${err?.message}`);
+    return { ok: false, status: 503, error: 'Call engine not available' };
+  }
 }

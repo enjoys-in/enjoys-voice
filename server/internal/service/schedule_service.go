@@ -17,6 +17,9 @@ const exceptionDateLayout = "2006-01-02"
 // ErrScheduleInvalid is returned when a submitted window is malformed (400).
 var ErrScheduleInvalid = errors.New("invalid schedule: day_of_week must be 0-6 and 0 <= start_minute < end_minute <= 1440")
 
+// ErrTimezoneInvalid is returned when a timezone is not a known IANA name (400).
+var ErrTimezoneInvalid = errors.New("invalid timezone: use an IANA name such as Asia/Kolkata")
+
 // ErrPromptKeyInvalid is returned when a prompt override uses an unknown key (400).
 var ErrPromptKeyInvalid = errors.New("invalid prompt key")
 
@@ -102,7 +105,10 @@ func (s *scheduleService) SaveBusinessHours(ctx context.Context, in *BusinessHou
 	if in == nil {
 		return nil, ErrScheduleInvalid
 	}
-	tz := normalizeTimezone(in.Timezone)
+	tz, err := normalizeTimezone(in.Timezone)
+	if err != nil {
+		return nil, err
+	}
 	windows := make([]models.BusinessHoursWindow, 0, len(in.Windows))
 	for _, w := range in.Windows {
 		if !validWindow(w) {
@@ -171,7 +177,10 @@ func (s *scheduleService) SaveAvailability(ctx context.Context, ext string, in *
 	if in == nil {
 		return nil, ErrScheduleInvalid
 	}
-	tz := normalizeTimezone(in.Timezone)
+	tz, err := normalizeTimezone(in.Timezone)
+	if err != nil {
+		return nil, err
+	}
 	windows := make([]models.UserAvailabilityWindow, 0, len(in.Windows))
 	for _, w := range in.Windows {
 		if !validWindow(w) {
@@ -211,12 +220,16 @@ func validWindow(w WindowInput) bool {
 	return w.StartMinute < w.EndMinute
 }
 
-func normalizeTimezone(tz string) string {
+// normalizeTimezone trims tz, defaults empty to UTC and rejects unknown IANA names.
+func normalizeTimezone(tz string) (string, error) {
 	tz = strings.TrimSpace(tz)
 	if tz == "" {
-		return "UTC"
+		return "UTC", nil
 	}
-	return tz
+	if _, err := time.LoadLocation(tz); err != nil {
+		return "", ErrTimezoneInvalid
+	}
+	return tz, nil
 }
 
 func (s *scheduleService) GetPrompts(ctx context.Context) ([]models.RoutingPrompt, error) {

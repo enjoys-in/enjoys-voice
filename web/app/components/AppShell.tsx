@@ -40,16 +40,16 @@ import { useBrowserBridge } from "../hooks/useBrowserBridge";
 import { useIncomingCallAlerts } from "../hooks/useIncomingCallAlerts";
 import { goApi } from "../lib/go-api";
 import { APP_VERSION } from "../lib/app-meta";
-import { CallStatus } from "../types";
+import { CallStatus, type ConferenceControl } from "../types";
 
 const IvrStudio = lazy(() =>
-  import("../admin/ivr/components/IvrStudio").then((m) => ({ default: m.IvrStudio })),
+  import("../control-plane/ivr/components/IvrStudio").then((m) => ({ default: m.IvrStudio })),
 );
 const RoutingTab = lazy(() =>
-  import("../admin/components/RoutingTab").then((m) => ({ default: m.RoutingTab })),
+  import("../control-plane/components/RoutingTab").then((m) => ({ default: m.RoutingTab })),
 );
 const AiAgentsTab = lazy(() =>
-  import("../admin/components/AiAgentsTab").then((m) => ({ default: m.AiAgentsTab })),
+  import("../control-plane/components/AiAgentsTab").then((m) => ({ default: m.AiAgentsTab })),
 );
 const CallsScreen = lazy(() =>
   import("./screens/CallsScreen").then((m) => ({ default: m.CallsScreen })),
@@ -77,6 +77,10 @@ const TAB_TITLES: Record<TabId, string> = {
   voicemail: "Voicemail",
   settings: "Settings",
 };
+
+const LIVE_STATUSES: CallStatus[] = [CallStatus.Dialing, CallStatus.Ringing, CallStatus.Connected];
+/** An invite from someone you hung up with this recently is treated as a merge. */
+const MERGE_WINDOW_MS = 15_000;
 
 interface AppShellProps {
   initialExtension: string | null;
@@ -106,6 +110,7 @@ export function AppShell({ initialExtension }: AppShellProps) {
     joinConference,
     hangUp,
     answer,
+    setHold,
     sendDtmf,
     isRecording,
     startRecording,
@@ -135,11 +140,31 @@ export function AppShell({ initialExtension }: AppShellProps) {
   );
 
   const onStartConference = useCallback(
-    (targets: string[], name?: string) => {
+    (targets: string[], name?: string, transferTarget?: string) => {
       const invite = Array.from(new Set(targets.map((t) => t.trim()).filter(Boolean)));
-      wsSend({ type: "conference", action: "start", invite, name });
+      wsSend({ type: "conference", action: "start", invite, name, transferTarget });
     },
     [wsSend],
+  );
+
+  /**
+   * Hand the current 1:1 call to `target`. Warm: everyone meets in a room so
+   * you can brief them, then you complete the transfer by leaving. Blind: the
+   * server moves the other party into a room ringing `target`, and you drop.
+   */
+  const onTransfer = useCallback(
+    (target: string, mode: "warm" | "blind") => {
+      const call = useCallStore.getState().activeCall;
+      if (!call || call.source === "conference") return;
+      useConferenceStore.getState().setError(null);
+      if (mode === "warm") {
+        useConferenceStore.getState().setTransferTarget(target);
+        onStartConference([call.peerExtension, target], undefined, target);
+      } else {
+        wsSend({ type: "conference", action: "transfer", peer: call.peerExtension, target });
+      }
+    },
+    [onStartConference, wsSend],
   );
 
   const onAddParticipant = useCallback(
@@ -155,12 +180,49 @@ export function AppShell({ initialExtension }: AppShellProps) {
     [onStartConference, wsSend],
   );
 
+  const onConferenceControl = useCallback(
+    (control: ConferenceControl) => {
+      const room = useConferenceStore.getState().room;
+      if (!room) return;
+      useConferenceStore.getState().setError(null);
+      wsSend({ type: "conference", roomId: room.roomId, ...control });
+    },
+    [wsSend],
+  );
+
+  /** Dial into a room, hanging up whatever call is in progress first. */
+  const enterConference = useCallback(
+    (roomId: string, name?: string) => {
+      const current = useCallStore.getState().activeCall;
+      if (current && current.conferenceRoomId !== roomId) {
+        hangUp().finally(() => joinConference(roomId, name));
+      } else if (!current) {
+        joinConference(roomId, name);
+      }
+    },
+    [hangUp, joinConference],
+  );
+
   const onAcceptConferenceInvite = useCallback(() => {
     const invite = useConferenceStore.getState().invite;
     if (!invite) return;
     useConferenceStore.getState().setInvite(null);
-    joinConference(invite.roomId, invite.name);
-  }, [joinConference]);
+    enterConference(invite.roomId, invite.name);
+  }, [enterConference]);
+
+  // The last 1:1 peer and when that call ended (null while it's live): an
+  // invite from them is the call being merged into a room, so join it directly.
+  const lastPeerRef = useRef<{ ext: string; endedAt: number | null } | null>(null);
+  useEffect(() => {
+    const live = activeCall && activeCall.source !== "conference" && LIVE_STATUSES.includes(activeCall.status);
+    if (live) lastPeerRef.current = { ext: activeCall.peerExtension, endedAt: null };
+    else if (lastPeerRef.current?.endedAt === null) lastPeerRef.current.endedAt = Date.now();
+  }, [activeCall]);
+
+  const isMergeInvite = useCallback((from: string) => {
+    const last = lastPeerRef.current;
+    return !!last && last.ext === from && (last.endedAt === null || Date.now() - last.endedAt < MERGE_WINDOW_MS);
+  }, []);
 
   const onDeclineConferenceInvite = useCallback(() => {
     const invite = useConferenceStore.getState().invite;
@@ -188,7 +250,7 @@ export function AppShell({ initialExtension }: AppShellProps) {
         if (cancelled) return;
         const { sipConfig: sip, ...profile } = me;
         setUser(profile);
-        if (sip) setSipConfig(sip);
+        if (sip) setSipConfig({ ...sip, password: sip.password ?? profile.extension });
       })
       .catch(() => {});
     return () => {
@@ -237,19 +299,34 @@ export function AppShell({ initialExtension }: AppShellProps) {
     if (isRecording && ended) void finishRecording();
   }, [activeCall, isRecording, finishRecording]);
 
+  // "Record all calls": start recording once per call when it connects; a
+  // manual stop isn't undone.
+  const autoRecordedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (isAuthenticated && user && sipConfig) {
+    if (!settings.recordingEnabled || !activeCall || activeCall.status !== CallStatus.Connected) return;
+    if (isRecording || autoRecordedRef.current === activeCall.callId) return;
+    autoRecordedRef.current = activeCall.callId;
+    if (startRecording()) {
+      recordingCallRef.current = { callId: activeCall.callId, peer: activeCall.peerExtension };
+      wsSend({ type: "recording", action: "start", callId: activeCall.callId, peer: activeCall.peerExtension });
+    }
+  }, [settings.recordingEnabled, activeCall, isRecording, startRecording, wsSend]);
+
+  useEffect(() => {
+    if (isAuthenticated && user && sipConfig?.password) {
       connect(user.extension);
-      register(user.extension, user.extension, sipConfig.sipWsUrl, sipConfig.domain, displayName);
+      register(user.extension, sipConfig.password, sipConfig.sipWsUrl, sipConfig.domain, displayName);
       refreshVoicemails();
     }
     return () => disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAuthenticated, user?.extension, sipConfig?.sipWsUrl]);
+  }, [isAuthenticated, user?.extension, sipConfig?.sipWsUrl, sipConfig?.password]);
 
   useEffect(() => {
     return onMessage((msg) => {
-      if (msg.type === "call_event" && msg.event === "voicemail") refreshVoicemails(true);
+      if (msg.type === "call_event" && (msg.event === "voicemail" || msg.event === "voicemail_transcribed")) {
+        refreshVoicemails(true);
+      }
     });
   }, [onMessage, refreshVoicemails]);
 
@@ -259,22 +336,24 @@ export function AppShell({ initialExtension }: AppShellProps) {
       const store = useConferenceStore.getState();
       if (msg.event === "created") {
         store.setRoom(msg.room);
-        const existing = useCallStore.getState().activeCall;
-        if (existing && existing.source !== "conference") {
-          hangUp().finally(() => joinConference(msg.roomId, msg.room?.name));
-        } else {
-          joinConference(msg.roomId, msg.room?.name);
-        }
+        enterConference(msg.roomId, msg.room?.name);
       } else if (msg.event === "invited") {
-        store.setInvite({ roomId: msg.roomId, name: msg.name, from: msg.from, fromName: msg.fromName });
+        if (isMergeInvite(msg.from)) enterConference(msg.roomId, msg.name);
+        else store.setInvite({ roomId: msg.roomId, name: msg.name, from: msg.from, fromName: msg.fromName, note: msg.note });
+      } else if (msg.event === "transfer_started") {
+        hangUp();
+      } else if (msg.event === "invite_cancelled") {
+        if (store.invite?.roomId === msg.roomId) store.setInvite(null);
       } else if (msg.event === "roster") {
         if (!store.room || store.room.roomId === msg.roomId) store.setRoom(msg.room);
       } else if (msg.event === "closed") {
         if (store.room?.roomId === msg.roomId) store.setRoom(null);
         if (store.invite?.roomId === msg.roomId) store.setInvite(null);
+      } else if (msg.event === "error") {
+        store.setError(msg.message);
       }
     });
-  }, [onMessage, joinConference, hangUp]);
+  }, [onMessage, enterConference, isMergeInvite, hangUp]);
 
   const wasConferenceRef = useRef(false);
   useEffect(() => {
@@ -300,8 +379,8 @@ export function AppShell({ initialExtension }: AppShellProps) {
   useEffect(() => {
     if (prevDisplayNameRef.current === displayName) return;
     prevDisplayNameRef.current = displayName;
-    if (isAuthenticated && user && sipConfig) {
-      register(user.extension, user.extension, sipConfig.sipWsUrl, sipConfig.domain, displayName);
+    if (isAuthenticated && user && sipConfig?.password) {
+      register(user.extension, sipConfig.password, sipConfig.sipWsUrl, sipConfig.domain, displayName);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [displayName]);
@@ -332,7 +411,7 @@ export function AppShell({ initialExtension }: AppShellProps) {
         title: "Workspace",
         items: [
           { id: "settings", label: "Settings", icon: Settings },
-          { id: "control-plane", label: "Control Plane", icon: Shield, href: "/admin" },
+          { id: "control-plane", label: "Control Plane", icon: Shield, href: "/control-plane" },
         ],
       },
     ],
@@ -375,8 +454,12 @@ export function AppShell({ initialExtension }: AppShellProps) {
           onAnswer={callIsBridge ? bridge.answer : answer}
           onSendDtmf={callIsBridge ? () => {} : sendDtmf}
           onToggleRecording={callIsBridge ? () => {} : handleToggleRecording}
+          onSetHold={callIsBridge ? undefined : setHold}
           isRecording={callIsBridge ? false : isRecording}
           onAddParticipant={callIsBridge ? undefined : onAddParticipant}
+          onConferenceControl={onConferenceControl}
+          onTransfer={callIsBridge ? undefined : onTransfer}
+          selfExtension={user?.extension}
         />
       )}
 
@@ -394,7 +477,7 @@ export function AppShell({ initialExtension }: AppShellProps) {
       )}
 
       {visitedTabs.has("routing") && (
-        <div className={activeTab === "routing" ? "mx-auto max-w-5xl p-4 sm:p-6" : "hidden"}>
+        <div className={activeTab === "routing" ? "w-full p-4 sm:p-6" : "hidden"}>
           <Suspense fallback={<ListScreenSkeleton />}>
             <RoutingTab />
           </Suspense>
@@ -402,7 +485,7 @@ export function AppShell({ initialExtension }: AppShellProps) {
       )}
 
       {visitedTabs.has("aiagents") && (
-        <div className={activeTab === "aiagents" ? "mx-auto max-w-5xl p-4 sm:p-6" : "hidden"}>
+        <div className={activeTab === "aiagents" ? "w-full p-4 sm:p-6" : "hidden"}>
           <Suspense fallback={<ListScreenSkeleton />}>
             <AiAgentsTab />
           </Suspense>
@@ -428,7 +511,12 @@ export function AppShell({ initialExtension }: AppShellProps) {
       {visitedTabs.has("keypad") && (
         <div className={activeTab === "keypad" ? "h-full" : "hidden"}>
           <Suspense fallback={null}>
-            <KeypadScreen onCall={onCall} onJoinTeams={joinTeamsMeeting} active={activeTab === "keypad"} />
+            <KeypadScreen
+              onCall={onCall}
+              onJoinTeams={joinTeamsMeeting}
+              onStartConference={(ext) => onStartConference([ext])}
+              active={activeTab === "keypad"}
+            />
           </Suspense>
         </div>
       )}

@@ -8,12 +8,10 @@
  * Local dev: the file is empty/absent, so we fall back to localhost defaults.
  */
 export interface RuntimeConfig {
-  API_BASE?: string;
   GO_API_BASE?: string;
   SIGNAL_URL?: string;
   ICE_SERVERS?: RTCIceServer[] | string;
   BRIDGE_URL?: string;
-  BRIDGE_TOKEN?: string;
 }
 
 declare global {
@@ -29,20 +27,7 @@ function runtimeConfig(): RuntimeConfig {
   return {};
 }
 
-/** Base URL for the REST API. Falls back to dev (host:3001) when unset. */
-export function getApiBase(): string {
-  const base = runtimeConfig().API_BASE;
-  if (base) return base;
-  if (typeof window !== "undefined") {
-    return `${window.location.protocol}//${window.location.hostname}:3001`;
-  }
-  return "";
-}
-
-/**
- * Base URL for the Go CRUD API (data routes ported off the Node server).
- * Falls back to dev (host:3003) when unset — Node holds 3001/3002 in dev.
- */
+/** Base URL for the Go API. Falls back to dev (host:3003) when unset. */
 export function getGoApiBase(): string {
   const base = runtimeConfig().GO_API_BASE;
   if (base) return base;
@@ -53,20 +38,15 @@ export function getGoApiBase(): string {
 }
 
 /**
- * Signaling WebSocket URL (presence, call events, in-call recording relay).
- * This is the Node signaling server, which is SEPARATE from the SIP media WS.
- *
- * Prod: set SIGNAL_URL to `wss://DOMAIN/signal` — Caddy upgrades and proxies it
- * to the Node signaling server (api:3002). Dev: falls back to
- * ws(s)://host:3002/signal — the signaling server binds the `/signal` path, so
- * the path is required in BOTH environments (the REST API is on :3001).
+ * Signaling WebSocket URL (presence, call events, conferences, queues),
+ * separate from the SIP media WS. Served by the Go API at /api/g/signal.
  */
 export function getSignalingUrl(): string {
   const base = runtimeConfig().SIGNAL_URL;
   if (base) return withSignalPath(base);
   if (typeof window !== "undefined") {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    return `${proto}//${window.location.hostname}:3002/signal`;
+    return `${proto}//${window.location.hostname}:3003/api/g/signal`;
   }
   return "";
 }
@@ -108,28 +88,21 @@ export function getIceServers(): RTCIceServer[] {
 }
 
 /**
- * Browser-bridge media WebSocket URL (PSTN caller audio <-> this browser).
- * This is the streaming module's bridge server, SEPARATE from both the signaling
- * WS and the SIP media WS. The page connects with `?id=<extension>` to pair with
- * a call forwarded to it, plus an optional `&token=` when the deployment sets
- * `MEDIA_STREAM_AUTH_TOKEN` (mirrored here as BRIDGE_TOKEN).
+ * Browser-bridge media WebSocket URL (PSTN caller audio <-> this browser),
+ * served by the Go engine and separate from the signaling and SIP sockets. The
+ * page pairs with `?id=<its own extension>`; the engine signs it in with the
+ * login cookie.
  *
  * Prod: set BRIDGE_URL to `wss://DOMAIN/bridge` (Caddy upgrades + proxies it to
- * the bridge server, default :3005). Dev: falls back to ws(s)://host:3005.
- *
- * @param id    pairing id (the user's extension)
- * @returns the full ws(s):// URL with id (+ token) query, or "" when no window.
+ * the bridge, default :3005). Dev: falls back to ws(s)://host:3005.
  */
 export function getBridgeUrl(id: string): string {
-  const cfg = runtimeConfig();
-  let base = cfg.BRIDGE_URL;
+  let base = runtimeConfig().BRIDGE_URL;
   if (!base) {
     if (typeof window === "undefined") return "";
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     base = `${proto}//${window.location.hostname}:3005`;
   }
   base = base.replace(/\/+$/, "");
-  const params = new URLSearchParams({ id });
-  if (cfg.BRIDGE_TOKEN) params.set("token", cfg.BRIDGE_TOKEN);
-  return `${base}/?${params.toString()}`;
+  return `${base}/?${new URLSearchParams({ id }).toString()}`;
 }

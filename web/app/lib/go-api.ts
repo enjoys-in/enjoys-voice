@@ -10,7 +10,7 @@
  */
 import { getGoApiBase } from "./runtime-config";
 import { cachedGet, invalidateCache } from "./request-cache";
-import type { IvrFlow, IvrFlowSummary } from "../admin/ivr/ivr.types";
+import type { IvrFlow, IvrFlowSummary } from "../control-plane/ivr/ivr.types";
 import type { CallRecord } from "../types";
 
 export interface GoEnvelope<T> {
@@ -199,6 +199,7 @@ export interface AuthSipConfig {
   sipWsUrl: string;
   domain: string;
   trunkEnabled: boolean;
+  password?: string;
 }
 
 export interface AuthResult {
@@ -209,9 +210,111 @@ export interface AuthResult {
   sipConfig: AuthSipConfig;
 }
 
+export interface HealthResponse {
+  status: string;
+  sipConnected: boolean;
+  ivrActive: boolean;
+  trunkEnabled: boolean;
+  uptime: number;
+}
+
+export interface LiveMetrics {
+  activeTotal: number;
+  activeInbound: number;
+  activeOutbound: number;
+  maxConcurrent: number;
+  peakInboundConcurrent: number;
+  outboundCurrentCps: number;
+  outboundPeakCps: number;
+  since: string;
+  updatedAt: string;
+}
+
+/** A directory entry with live SIP presence. */
+export interface UserResponse {
+  extension: string;
+  name: string;
+  username: string;
+  registered: boolean;
+}
+
+export interface VoicemailRecord {
+  id: string;
+  mailbox: string;
+  from: string;
+  fromName: string;
+  file: string;
+  duration?: number;
+  createdAt: string;
+  read: boolean;
+  transcript?: string;
+  transcriptStatus?: "pending" | "done" | "failed";
+}
+
+export interface VoicemailListResponse {
+  voicemails: VoicemailRecord[];
+  unread: number;
+}
+
+interface GoVoicemail {
+  id: number;
+  extension: string;
+  from: string;
+  filename: string;
+  duration: number;
+  read: boolean;
+  transcript: string;
+  transcript_status: string;
+  created_at: string;
+}
+
+function toVoicemailRecord(v: GoVoicemail): VoicemailRecord {
+  const status = v.transcript_status;
+  return {
+    id: String(v.id),
+    mailbox: v.extension,
+    from: v.from,
+    fromName: "",
+    file: v.filename,
+    duration: v.duration,
+    createdAt: v.created_at,
+    read: v.read,
+    transcript: v.transcript || undefined,
+    transcriptStatus: status === "pending" || status === "done" || status === "failed" ? status : undefined,
+  };
+}
+
+/** A cloud PSTN provider and where it terminates SIP calls (absent when off). */
+export interface CloudTrunk {
+  name: string;
+  enabled: boolean;
+  sip?: { host: string; port: number; transport: string; callerId?: string };
+}
+
+/** A test call: answerUrl serves the call's script, or instructions inline it (TwiML / NCCO). */
+export interface CloudTrunkCall {
+  to: string;
+  from?: string;
+  answerUrl?: string;
+  instructions?: string;
+}
+
+export interface CloudTrunkSms {
+  to: string;
+  from?: string;
+  text: string;
+}
+
+export interface CloudTrunkResult {
+  id: string;
+  status: string;
+}
+
+/** Phone → Browser forwarding: calls to `number` (else the account mobile) go to `target`. */
 export interface PstnForward {
   enabled: boolean;
   target: string;
+  number?: string;
 }
 
 /**
@@ -528,6 +631,15 @@ export type GoConnectorConfig = GoEmailConnectorConfig & GoWebhookConnectorConfi
  * config fields are stripped from reads — `has_secret` reports only whether one
  * is stored.
  */
+/** One utterance of a live call's transcript (caller or AI agent). */
+export interface GoTranscriptLine {
+  id: number;
+  call_id: string;
+  speaker: "caller" | "agent";
+  text: string;
+  created_at: string;
+}
+
 export interface GoConnector {
   id: number;
   name: string;
@@ -663,7 +775,7 @@ export interface GoWebhookInput {
 // ─── AI voice agents (per-user configurable speech agents) ──────────
 
 /** Selectable speech-to-text providers for an AI agent. */
-export const GO_AI_AGENT_STT_PROVIDERS = ["speechmatics", "deepgram"] as const;
+export const GO_AI_AGENT_STT_PROVIDERS = ["speechmatics", "deepgram", "vosk"] as const;
 /** Selectable LLM providers for an AI agent. */
 export const GO_AI_AGENT_LLM_PROVIDERS = ["openai", "gemini"] as const;
 /** Selectable text-to-speech providers for an AI agent. */
@@ -939,7 +1051,7 @@ export const goApi = {
 
   // Per-user settings (sounds / DTMF / recording / voicemail / DND).
   getSettings(ext: string): Promise<GoSettings> {
-    return goRequest<GoSettings>(`/settings/${encodeURIComponent(ext)}`);
+    return rawGoRequest<GoSettings>(`/settings/${encodeURIComponent(ext)}`);
   },
   updateSettings(ext: string, payload: GoSettingsInput): Promise<GoSettings> {
     return goRequest<GoSettings>(`/settings/${encodeURIComponent(ext)}`, {
@@ -1190,8 +1302,67 @@ export const goApi = {
   getCalls(): Promise<CallRecord[]> {
     return goRequest<CallRecord[]>(`/calls`);
   },
+  // Live-call transcript (participants of the call, or admins).
+  getTranscript(callId: string): Promise<GoTranscriptLine[]> {
+    return goRequest<GoTranscriptLine[]>(`/transcripts/${encodeURIComponent(callId)}`);
+  },
+  // Uncached: useCallHistory keeps its own copy and refreshes after calls.
   getCallsByUser(ext: string): Promise<CallRecord[]> {
-    return goRequest<CallRecord[]>(`/calls/${encodeURIComponent(ext)}`);
+    return rawGoRequest<CallRecord[]>(`/calls/${encodeURIComponent(ext)}`);
+  },
+
+  // Live reads below skip the GET cache.
+  getDirectory(): Promise<UserResponse[]> {
+    return rawGoRequest<UserResponse[]>(`/directory`);
+  },
+  getSystemHealth(): Promise<HealthResponse> {
+    return rawGoRequest<HealthResponse>(`/system/health`);
+  },
+  getSystemConfig(): Promise<Record<string, string | number | boolean>> {
+    return rawGoRequest(`/system/config`);
+  },
+
+  // Cloud PSTN providers (admin). Turned on with server env, so read-only here.
+  cloudTrunks: {
+    list(): Promise<CloudTrunk[]> {
+      return rawGoRequest<CloudTrunk[]>(`/cloud-trunks`);
+    },
+    testCall(provider: string, body: CloudTrunkCall): Promise<CloudTrunkResult> {
+      return rawGoRequest<CloudTrunkResult>(`/cloud-trunks/${encodeURIComponent(provider)}/originate`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+    },
+    sendSms(provider: string, body: CloudTrunkSms): Promise<CloudTrunkResult> {
+      return rawGoRequest<CloudTrunkResult>(`/cloud-trunks/${encodeURIComponent(provider)}/sms`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+    },
+  },
+  getMetrics(): Promise<LiveMetrics> {
+    return rawGoRequest<LiveMetrics>(`/metrics`);
+  },
+
+  async getVoicemails(ext: string): Promise<VoicemailListResponse> {
+    const res = await rawGoRequest<{ voicemails: GoVoicemail[]; unread: number }>(
+      `/voicemails/${encodeURIComponent(ext)}`
+    );
+    return { voicemails: (res.voicemails ?? []).map(toVoicemailRecord), unread: res.unread };
+  },
+  markVoicemailRead(ext: string, id: string): Promise<{ unread: number }> {
+    return goRequest(`/voicemails/${encodeURIComponent(ext)}/${encodeURIComponent(id)}/read`, {
+      method: "POST",
+    });
+  },
+  deleteVoicemail(ext: string, id: string): Promise<{ unread: number }> {
+    return goRequest(`/voicemails/${encodeURIComponent(ext)}/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  },
+  // Direct URL for the recording (fetched with auth by voicemail-cache).
+  voicemailAudioUrl(ext: string, id: string): string {
+    return `${getGoApiBase()}/api/g/voicemails/${encodeURIComponent(ext)}/${encodeURIComponent(id)}/audio`;
   },
   // Clear a user's call history (the "clear recents" action). Purges the shared
   // call_records rows owned by this extension on the server.

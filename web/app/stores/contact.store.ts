@@ -1,5 +1,4 @@
 import { create } from "zustand";
-import { api } from "../lib/api";
 import { goApi, type GoContact } from "../lib/go-api";
 import { useAuthStore } from "./auth.store";
 import type { Contact } from "../types";
@@ -23,7 +22,7 @@ function toContact(c: GoContact): Contact {
  * contact of yourself. Applied at every ingestion point (WebSocket presence via
  * setContacts and the HTTP seed via fetchContacts) so the Contacts tab, Recents
  * name resolution and the dialer never list the current user. The admin panel
- * reads api.getUsers() directly and is intentionally unaffected (admins see all).
+ * reads goApi.getDirectory() directly and is intentionally unaffected (admins see all).
  */
 function excludeSelf(contacts: Contact[]): Contact[] {
   const me = useAuthStore.getState().user?.extension;
@@ -82,7 +81,7 @@ export const useContactStore = create<ContactStore>((set, get) => ({
     if (!force && loadedAt > 0) return;
     set({ loading: true });
     try {
-      const users = await api.getUsers();
+      const users = await goApi.getDirectory();
       const byExt = new Map(get().contacts.map((c) => [c.extension, c]));
       for (const u of users) {
         const prev = byExt.get(u.extension);

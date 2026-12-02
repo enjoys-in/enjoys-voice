@@ -4,6 +4,8 @@
 // lives in one place. The live app reads it via @/trunk/streaming and only
 // activates the feature when `enabled` is true (MEDIA_STREAM_ENABLED).
 
+import type { SttProvider } from "./ai/providers/types";
+
 /** Streaming module configuration, read once from the environment. */
 export interface StreamingConfig {
   /** Master switch: when false the live app does not start media streaming. */
@@ -48,6 +50,13 @@ export interface StreamingConfig {
     sarvamApiKey: string;
     /** Deepgram API key (TTS Synthesizer + streaming STT, provider "deepgram"). */
     deepgramApiKey: string;
+    /** Self-hosted vosk-server WebSocket URL (streaming STT, provider "vosk"). */
+    voskUrl: string;
+  };
+  /** Live call transcription for `mode=transcribe` streams (IVR mod_audio_stream). */
+  liveTranscription: {
+    provider: SttProvider;
+    language: string;
   };
   /**
    * Which trunk/media provider carries calls into the media WS: "twilio" or
@@ -83,6 +92,11 @@ export const streamingConfig: StreamingConfig = {
     geminiApiKey: process.env.GEMINI_API_KEY || "",
     sarvamApiKey: process.env.SARVAM_API_KEY || "",
     deepgramApiKey: process.env.DEEPGRAM_API_KEY || "",
+    voskUrl: process.env.VOSK_URL || "ws://localhost:2700",
+  },
+  liveTranscription: {
+    provider: (process.env.LIVE_STT_PROVIDER || "vosk") as SttProvider,
+    language: process.env.LIVE_STT_LANGUAGE || process.env.MEDIA_STREAM_AI_LANGUAGE || "en",
   },
   provider: resolveProvider(),
 };

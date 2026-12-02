@@ -34,8 +34,13 @@ type Config struct {
 	// by FS), so it is configured separately from UploadDir (browser-fetched tunes).
 	IvrDir string
 	Sip    SipConfig
-	Cookie CookieConfig
-	Twilio TwilioConfig
+	Widget WidgetConfig
+	// Media answers cloud trunk (Twilio or Plivo) voice webhooks.
+	Media MediaConfig
+	// CloudTrunks are the PSTN providers' REST APIs.
+	CloudTrunks CloudTrunksConfig
+	Cookie      CookieConfig
+	Twilio      TwilioConfig
 	// Billing holds the prepaid-wallet settings shared with the Node engine
 	// (which owns the call-path debit). Both read the same env so they agree on
 	// whether prepaid is on and which currency the workspace uses.
@@ -49,11 +54,32 @@ type Config struct {
 	// instead of requiring a live SMS gateway. It NEVER returns the code in an
 	// HTTP response. Intended for local development only; leave false in prod.
 	OTPDevEcho bool
+	// OTPDailyLimit caps OTP codes sent per IST day across all numbers (0 = no cap).
+	OTPDailyLimit int
+	// SMSRelayToken authenticates the Android SMS relay app. Empty disables it.
+	SMSRelayToken string
 	// CallerIDVerifyTTL is how long a provider-verified outbound caller ID stays
 	// valid before the user must re-verify. The Go status API and the Node SQL
 	// gate both read the same window (CALLER_ID_VERIFY_TTL_DAYS) so they agree on
 	// when a verification has gone stale. Zero disables expiry.
 	CallerIDVerifyTTL time.Duration
+	// EngineURL is the Go call engine's internal HTTP address (GO_ENGINE_URL),
+	// used for its health. IvrEnabled/IvrEntry describe the IVR for the admin.
+	EngineURL  string
+	IvrEnabled bool
+	IvrEntry   string
+	// InternalAPIKey authenticates Node → Go calls on /internal/*. Empty disables them.
+	InternalAPIKey string
+	Tts            TtsConfig
+}
+
+// TtsConfig points at the Kokoro TTS server used to pre-render IVR prompts.
+// An empty KokoroURL disables rendering and the engine falls back to Piper.
+type TtsConfig struct {
+	KokoroURL   string
+	KokoroModel string
+	Voice       string
+	Timeout     time.Duration
 }
 
 // BillingConfig controls the prepaid wallet. When PrepaidEnabled is false the
@@ -102,6 +128,90 @@ type SipConfig struct {
 	TrunkEnabled   bool
 }
 
+// MediaConfig drives the cloud trunk voice webhook and where it sends calls'
+// media streams.
+type MediaConfig struct {
+	Enabled bool
+	// Provider is twilio or plivo.
+	Provider string
+	// StreamURL is the engine media server's public WebSocket URL.
+	StreamURL   string
+	StreamToken string
+	// PublicURL is the public https base the provider calls.
+	PublicURL      string
+	AI             bool
+	Voicemail      bool
+	VoicemailMax   int
+	PlivoAuthID    string
+	PlivoAuthToken string
+}
+
+// CloudTrunkConfig is one PSTN provider: its credentials and where it
+// terminates calls the engine sends it. Each provider uses the credential
+// fields it needs.
+type CloudTrunkConfig struct {
+	Enabled      bool
+	AccountID    string
+	Key          string
+	Secret       string
+	AppID        string
+	PrivateKey   string
+	ConnectionID string
+	SIPHost      string
+	SIPPort      int
+	Transport    string
+	SIPUser      string
+	SIPPassword  string
+	CallerID     string
+}
+
+type CloudTrunksConfig struct {
+	Twilio CloudTrunkConfig
+	Telnyx CloudTrunkConfig
+	Plivo  CloudTrunkConfig
+	Vonage CloudTrunkConfig
+}
+
+// cloudTrunk reads a provider's <PREFIX>_ENABLED, _SIP_HOST, _SIP_PORT,
+// _SIP_TRANSPORT, _SIP_USERNAME, _SIP_PASSWORD and _CALLER_ID.
+func cloudTrunk(prefix, defaultHost string) CloudTrunkConfig {
+	return CloudTrunkConfig{
+		Enabled:     getEnv(prefix+"_ENABLED", "") == "true",
+		SIPHost:     getEnv(prefix+"_SIP_HOST", defaultHost),
+		SIPPort:     getEnvInt(prefix+"_SIP_PORT", 5060),
+		Transport:   getEnv(prefix+"_SIP_TRANSPORT", "udp"),
+		SIPUser:     getEnv(prefix+"_SIP_USERNAME", ""),
+		SIPPassword: getEnv(prefix+"_SIP_PASSWORD", ""),
+		CallerID:    getEnv(prefix+"_CALLER_ID", ""),
+	}
+}
+
+func loadCloudTrunks() CloudTrunksConfig {
+	c := CloudTrunksConfig{
+		Twilio: cloudTrunk("TWILIO", getEnv("TWILIO_SIP_DOMAIN", "")),
+		Telnyx: cloudTrunk("TELNYX", "sip.telnyx.com"),
+		Plivo:  cloudTrunk("PLIVO", "sip.plivo.com"),
+		Vonage: cloudTrunk("VONAGE", "sip.nexmo.com"),
+	}
+	c.Twilio.AccountID, c.Twilio.Secret = getEnv("TWILIO_ACCOUNT_SID", ""), getEnv("TWILIO_AUTH_TOKEN", "")
+	c.Telnyx.Key, c.Telnyx.ConnectionID = getEnv("TELNYX_API_KEY", ""), getEnv("TELNYX_CONNECTION_ID", "")
+	c.Plivo.AccountID, c.Plivo.Secret = getEnv("PLIVO_AUTH_ID", ""), getEnv("PLIVO_AUTH_TOKEN", "")
+	c.Vonage.AppID, c.Vonage.PrivateKey = getEnv("VONAGE_APPLICATION_ID", ""), getEnv("VONAGE_PRIVATE_KEY", "")
+	c.Vonage.Key, c.Vonage.Secret = getEnv("VONAGE_API_KEY", ""), getEnv("VONAGE_API_SECRET", "")
+	return c
+}
+
+// WidgetConfig drives the public click-to-call widget endpoints.
+type WidgetConfig struct {
+	Enabled bool
+	// IceServers is PUBLIC_ICE_SERVERS: a JSON array of RTCIceServer entries.
+	IceServers string
+	// TurnSecret is coturn's static-auth-secret; when set, TURN entries get
+	// short-lived HMAC credentials instead of the static ones.
+	TurnSecret string
+	TurnTTL    time.Duration
+}
+
 // WsURL is the app WebSocket URL (signaling). Prefers the full-URL override.
 func (s SipConfig) WsURL() string {
 	if s.PublicWsURL != "" {
@@ -130,6 +240,9 @@ func Load() *Config {
 		ValkeyPass:    getEnv("VALKEY_PASSWORD", ""),
 		ValkeyDB:      getEnvInt("VALKEY_DB", 0),
 		JWTSecret:     getEnv("JWT_SECRET", "enjoys-voice-secret-change-me"),
+		EngineURL:     strings.TrimRight(getEnv("GO_ENGINE_URL", ""), "/"),
+		IvrEnabled:    getEnv("IVR_ENABLED", "true") != "false",
+		IvrEntry:      getEnv("IVR_ENTRY", "5000"),
 		JWTIssuer:     getEnv("JWT_ISSUER", "enjoys-voice"),
 		AccessTTL:     getEnvDuration("ACCESS_TOKEN_TTL", 24*time.Hour),
 		RefreshTTL:    getEnvDuration("REFRESH_TOKEN_TTL", 30*24*time.Hour),
@@ -161,6 +274,25 @@ func Load() *Config {
 			PublicSipWsURL: getEnv("PUBLIC_SIP_WS_URL", ""),
 			TrunkEnabled:   os.Getenv("TRUNK_HOST") != "",
 		},
+		Media: MediaConfig{
+			Enabled:        getEnvBool("MEDIA_STREAM_ENABLED", false),
+			Provider:       mediaProvider(),
+			StreamURL:      getEnv("MEDIA_STREAM_PUBLIC_URL", "ws://localhost:"+getEnv("MEDIA_STREAM_WS_PORT", "3004")),
+			StreamToken:    getEnv("MEDIA_STREAM_AUTH_TOKEN", ""),
+			PublicURL:      strings.TrimRight(getEnv("MEDIA_STREAM_PUBLIC_HTTP_URL", ""), "/"),
+			AI:             getEnvBool("MEDIA_STREAM_AI_ENABLED", false),
+			Voicemail:      getEnv("VOICEMAIL_ENABLED", "true") != "false",
+			VoicemailMax:   getEnvInt("MAX_VOICEMAIL_SEC", 180),
+			PlivoAuthID:    getEnv("PLIVO_AUTH_ID", ""),
+			PlivoAuthToken: getEnv("PLIVO_AUTH_TOKEN", ""),
+		},
+		CloudTrunks: loadCloudTrunks(),
+		Widget: WidgetConfig{
+			Enabled:    getEnv("WIDGET_ENABLED", "true") != "false",
+			IceServers: getEnv("PUBLIC_ICE_SERVERS", ""),
+			TurnSecret: getEnv("TURN_STATIC_AUTH_SECRET", ""),
+			TurnTTL:    time.Duration(getEnvInt("TURN_CRED_TTL", 3600)) * time.Second,
+		},
 		Twilio: TwilioConfig{
 			AccountSID: getEnv("TWILIO_ACCOUNT_SID", ""),
 			AuthToken:  getEnv("TWILIO_AUTH_TOKEN", ""),
@@ -172,9 +304,18 @@ func Load() *Config {
 		},
 		AdminExtensions: getEnvList("ADMIN_EXTENSIONS"),
 		OTPDevEcho:      getEnvBool("OTP_DEV_ECHO", false),
+		OTPDailyLimit:   getEnvInt("OTP_DAILY_LIMIT", 100),
+		SMSRelayToken:   getEnv("SMS_RELAY_TOKEN", ""),
 		// Days a verified caller ID stays fresh; 0 disables expiry. Converted to a
 		// duration here so the service can compare against caller_id_verified_at.
 		CallerIDVerifyTTL: time.Duration(getEnvInt("CALLER_ID_VERIFY_TTL_DAYS", 90)) * 24 * time.Hour,
+		InternalAPIKey:    getEnv("INTERNAL_API_KEY", ""),
+		Tts: TtsConfig{
+			KokoroURL:   getEnv("KOKORO_URL", ""),
+			KokoroModel: getEnv("KOKORO_MODEL", "kokoro"),
+			Voice:       getEnv("KOKORO_VOICE", "af_heart"),
+			Timeout:     getEnvDuration("KOKORO_TIMEOUT", 45*time.Second),
+		},
 	}
 }
 
@@ -226,4 +367,13 @@ func getEnvList(key string) []string {
 		}
 	}
 	return out
+}
+
+// mediaProvider is MEDIA_STREAM_PROVIDER (or SIP_TRUNK_PROVIDER): plivo, else
+// twilio.
+func mediaProvider() string {
+	if strings.EqualFold(getEnv("MEDIA_STREAM_PROVIDER", getEnv("SIP_TRUNK_PROVIDER", "twilio")), "plivo") {
+		return "plivo"
+	}
+	return "twilio"
 }

@@ -4,8 +4,8 @@ import fs from 'fs';
 import path from 'path';
 import { config, verifyAccessToken, parseCookies } from '@/core';
 import type { JwtClaims } from '@/core';
-import { DatabaseService } from '@/services';
-import type { MetricsSnapshot, AuditEntry, ConferenceService, QueueService } from '@/services';
+import { DatabaseService, parseConferenceControl } from '@/services';
+import type { MetricsSnapshot, AuditEntry, ConferenceService, ConferenceTransfers, PendingInvite, QueueService } from '@/services';
 
 interface WsClient {
   ws: WebSocket;
@@ -25,10 +25,13 @@ export class SignalingServer {
   // Clients watching the live audit feed (admin activity stream). Like the
   // metrics set, kept separate so only opted-in admin dashboards receive pushes.
   private auditSubscribers = new Set<WsClient>();
+  /** Live transcript viewers per SIP Call-ID; emptied sets are removed. */
+  private transcriptSubscribers = new Map<string, Set<WsClient>>();
   private auditProvider?: () => AuditEntry[];
   // Shared conference registry (same instance the SIP path writes joins to).
   // Used to create rooms, send invites and broadcast live rosters.
   private conference?: ConferenceService;
+  private transfers?: ConferenceTransfers;
   // Shared call-queue / ACD registry (same instance the SIP path writes to).
   // Used to serve live snapshots and let agents toggle their availability.
   private queue?: QueueService;
@@ -38,8 +41,9 @@ export class SignalingServer {
   constructor(private db: DatabaseService) {}
 
   /** Supply the shared ConferenceService so the socket can orchestrate rooms. */
-  setConferenceService(cs: ConferenceService): void {
+  setConferenceService(cs: ConferenceService, transfers?: ConferenceTransfers): void {
     this.conference = cs;
+    this.transfers = transfers;
   }
 
   /** Supply the shared QueueService so the socket can serve queue snapshots
@@ -103,6 +107,7 @@ export class SignalingServer {
         this.metricsSubscribers.delete(client);
         this.auditSubscribers.delete(client);
         this.queueSubscribers.delete(client);
+        this.dropTranscriptSubscriber(client);
         this.broadcastPresence();
       });
 
@@ -111,6 +116,7 @@ export class SignalingServer {
         this.metricsSubscribers.delete(client);
         this.auditSubscribers.delete(client);
         this.queueSubscribers.delete(client);
+        this.dropTranscriptSubscriber(client);
       });
     });
   }
@@ -166,6 +172,12 @@ export class SignalingServer {
       case 'unsubscribe_audit':
         this.auditSubscribers.delete(client);
         break;
+      case 'subscribe_transcript':
+        this.handleSubscribeTranscript(client, msg);
+        break;
+      case 'unsubscribe_transcript':
+        this.dropTranscriptSubscriber(client, typeof msg.callId === 'string' ? msg.callId : undefined);
+        break;
       case 'conference':
         this.handleConference(client, msg);
         break;
@@ -198,6 +210,10 @@ export class SignalingServer {
     this.clients.set(client.extension, client);
     this.sendRegistered(client);
     this.broadcastPresence();
+    this.conference?.pendingInvites(client.extension).then(
+      (invites) => { for (const invite of invites) this.sendConferenceInvite(invite, client.extension); },
+      (err) => console.warn(`⚠️  conference invites for ${client.extension} unavailable: ${err?.message}`),
+    );
   }
 
   private sendRegistered(client: WsClient): void {
@@ -415,6 +431,55 @@ export class SignalingServer {
     }
   }
 
+  /** Watch a call's live transcript; only admins and the call's participants may. */
+  private handleSubscribeTranscript(client: WsClient, msg: any): void {
+    const callId = typeof msg.callId === 'string' ? msg.callId : '';
+    if (!client.authenticated || !callId) {
+      this.send(client.ws, { type: 'error', message: 'Not authenticated' });
+      return;
+    }
+    if (!this.canWatchCall(client, callId)) {
+      this.send(client.ws, { type: 'error', message: 'Not allowed to watch this call' });
+      return;
+    }
+    let viewers = this.transcriptSubscribers.get(callId);
+    if (!viewers) {
+      viewers = new Set();
+      this.transcriptSubscribers.set(callId, viewers);
+    }
+    viewers.add(client);
+  }
+
+  private canWatchCall(client: WsClient, callId: string): boolean {
+    if (config.auth.adminExtensions.includes(client.extension)) return true;
+    const call = this.db.getCall(callId);
+    return !!call && [call.fromExt, call.toExt, call.from, call.to].includes(client.extension);
+  }
+
+  /** Remove a viewer from one call (or every call when callId is omitted). */
+  private dropTranscriptSubscriber(client: WsClient, callId?: string): void {
+    const ids = callId ? [callId] : [...this.transcriptSubscribers.keys()];
+    for (const id of ids) {
+      const viewers = this.transcriptSubscribers.get(id);
+      if (!viewers) continue;
+      viewers.delete(client);
+      if (viewers.size === 0) this.transcriptSubscribers.delete(id);
+    }
+  }
+
+  /** Push one transcript line to the viewers of its call. */
+  broadcastTranscript(line: { callId: string; speaker: string; text: string }): void {
+    const viewers = this.transcriptSubscribers.get(line.callId);
+    if (!viewers) return;
+    for (const client of viewers) {
+      if (client.ws.readyState === WebSocket.OPEN) {
+        client.ws.send(JSON.stringify({ type: 'transcript_line', line: { ...line, createdAt: new Date().toISOString() } }));
+      } else {
+        this.dropTranscriptSubscriber(client, line.callId);
+      }
+    }
+  }
+
   /** Push a single audit entry to every subscribed client (called per event). */
   broadcastAuditEntry(entry: AuditEntry): void {
     for (const client of this.auditSubscribers) {
@@ -441,6 +506,10 @@ export class SignalingServer {
    *  - leave   {roomId}                    → caller leaves (also covered by the
    *            SIP BYE, but lets a pre-join invitee bow out).
    *  - roster  {roomId}                    → re-send the current roster.
+   *  - mute / deaf / kick / lock / record  → room and member controls
+   *            (permissions enforced by ConferenceService.control).
+   *  - transfer {peer, target}              → blind-transfer the caller's 1:1
+   *            peer to `target` (see ConferenceTransfers).
    */
   private handleConference(client: WsClient, msg: any): void {
     if (!client.authenticated) {
@@ -451,36 +520,63 @@ export class SignalingServer {
       this.send(client.ws, { type: 'conference_event', event: 'error', message: 'Conferencing unavailable' });
       return;
     }
+    this.conferenceAction(this.conference, client, msg).catch((err: any) => {
+      console.warn(`⚠️  conference ${msg.action} failed: ${err?.message}`);
+      this.send(client.ws, { type: 'conference_event', event: 'error', message: 'Conferencing unavailable' });
+    });
+  }
 
+  private async conferenceAction(conference: ConferenceService, client: WsClient, msg: any): Promise<void> {
     switch (msg.action) {
       case 'start': {
         const invitees: string[] = Array.isArray(msg.invite)
           ? msg.invite.map((x: any) => String(x).trim()).filter(Boolean)
           : [];
         const hostName = this.db.getUser(client.extension)?.name || client.extension;
-        const room = this.conference.createRoom(client.extension, hostName, msg.name);
+        const room = await conference.createRoom(client.extension, hostName, msg.name);
 
         // Tell the host to dial into the room (their browser places the SIP call).
         this.send(client.ws, {
           type: 'conference_event', event: 'created',
-          roomId: room.id, room: this.conference.snapshot(room.id),
+          roomId: room.id, room: await conference.snapshot(room.id),
         });
 
-        // Invite everyone else who is a real, distinct user.
+        // Invite everyone else who is a real, distinct user. A warm transfer
+        // names its target so their prompt says a call is being handed over.
+        const transferTarget = String(msg.transferTarget ?? '').trim();
         for (const ext of invitees) {
           if (ext === client.extension) continue;
           if (!this.db.getUser(ext)) continue;
           const inviteeName = this.db.getUser(ext)?.name || ext;
-          this.conference.addInvite(room.id, ext, inviteeName);
-          this.sendConferenceInvite(room.id, room.name, client.extension, hostName, ext);
+          const note = ext === transferTarget ? `${hostName} wants to hand a call over to you` : undefined;
+          await conference.addInvite(room.id, ext, inviteeName, { extension: client.extension, name: hostName }, { note });
         }
+        break;
+      }
+
+      case 'transfer': {
+        const peer = String(msg.peer ?? '').trim();
+        const target = String(msg.target ?? '').trim();
+        const peerUser = this.db.getUser(peer);
+        const targetUser = this.db.getUser(target);
+        const self = client.extension;
+        if (!this.transfers || !peerUser || !targetUser || new Set([self, peer, target]).size !== 3) {
+          this.send(client.ws, { type: 'conference_event', event: 'error', message: 'Transfer needs another user on the call and a different target' });
+          return;
+        }
+        const room = await this.transfers.start(
+          { extension: self, name: this.db.getUser(self)?.name || self },
+          { extension: peer, name: peerUser.name || peer },
+          { extension: target, name: targetUser.name || target },
+        );
+        this.send(client.ws, { type: 'conference_event', event: 'transfer_started', roomId: room.id, target });
         break;
       }
 
       case 'invite': {
         const roomId = String(msg.roomId ?? '').trim();
         const target = String(msg.target ?? '').trim();
-        const room = roomId ? this.conference.getRoom(roomId) : undefined;
+        const room = roomId ? await conference.getRoom(roomId) : undefined;
         if (!room || !target) {
           this.send(client.ws, { type: 'conference_event', event: 'error', message: 'Unknown room or target' });
           return;
@@ -493,29 +589,45 @@ export class SignalingServer {
         if (target === client.extension || !this.db.getUser(target)) return;
         const fromName = this.db.getUser(client.extension)?.name || client.extension;
         const targetName = this.db.getUser(target)?.name || target;
-        this.conference.addInvite(roomId, target, targetName);
-        this.sendConferenceInvite(roomId, room.name, client.extension, fromName, target);
+        await conference.addInvite(roomId, target, targetName, { extension: client.extension, name: fromName });
         break;
       }
 
       case 'decline': {
         const roomId = String(msg.roomId ?? '').trim();
-        if (roomId) this.conference.markLeft(roomId, client.extension);
+        if (roomId) await conference.markLeft(roomId, client.extension);
         break;
       }
 
       case 'leave': {
         const roomId = String(msg.roomId ?? '').trim();
-        if (roomId) this.conference.markLeft(roomId, client.extension);
+        if (roomId) await conference.markLeft(roomId, client.extension);
         break;
       }
 
       case 'roster': {
         const roomId = String(msg.roomId ?? '').trim();
-        const snapshot = roomId ? this.conference.snapshot(roomId) : undefined;
+        const room = await conference.getRoom(roomId);
+        const snapshot = room?.participants.has(client.extension) ? await conference.snapshot(roomId) : undefined;
         this.send(client.ws, snapshot
           ? { type: 'conference_event', event: 'roster', roomId, room: snapshot }
           : { type: 'conference_event', event: 'closed', roomId });
+        break;
+      }
+
+      case 'mute':
+      case 'deaf':
+      case 'kick':
+      case 'lock':
+      case 'record': {
+        const control = parseConferenceControl(msg);
+        const roomId = String(msg.roomId ?? '').trim();
+        if (!control || !roomId) {
+          this.send(client.ws, { type: 'conference_event', event: 'error', message: 'Invalid conference control' });
+          return;
+        }
+        const error = await conference.control(roomId, client.extension, control);
+        if (error) this.send(client.ws, { type: 'conference_event', event: 'error', message: error });
         break;
       }
 
@@ -524,16 +636,19 @@ export class SignalingServer {
     }
   }
 
-  /** Send a single conference invitation to an online invitee (if connected). */
-  private sendConferenceInvite(
-    roomId: string, name: string, fromExt: string, fromName: string, targetExt: string,
-  ): void {
+  /** Deliver a pending invitation to the invitee, if they're connected (called on ConferenceService 'invited'). */
+  deliverConferenceInvite(roomId: string, ext: string): void {
+    if (!this.clients.has(ext)) return;
+    this.conference?.inviteFor(roomId, ext).then(
+      (invite) => { if (invite) this.sendConferenceInvite(invite, ext); },
+      (err) => console.warn(`⚠️  conference ${roomId}: invite for ${ext} unavailable: ${err?.message}`),
+    );
+  }
+
+  private sendConferenceInvite(invite: PendingInvite, targetExt: string): void {
     const target = this.clients.get(targetExt);
     if (!target?.authenticated || target.ws.readyState !== WebSocket.OPEN) return;
-    this.send(target.ws, {
-      type: 'conference_event', event: 'invited',
-      roomId, name, from: fromExt, fromName,
-    });
+    this.send(target.ws, { type: 'conference_event', event: 'invited', ...invite });
   }
 
   /**
@@ -543,14 +658,25 @@ export class SignalingServer {
    */
   broadcastConferenceRoster(roomId: string): void {
     if (!this.conference) return;
-    const room = this.conference.getRoom(roomId);
-    const snapshot = this.conference.snapshot(roomId);
-    if (!room || !snapshot) return;
-    for (const ext of room.participants.keys()) {
-      const client = this.clients.get(ext);
-      if (client?.authenticated && client.ws.readyState === WebSocket.OPEN) {
-        this.send(client.ws, { type: 'conference_event', event: 'roster', roomId, room: snapshot });
-      }
+    this.conference.snapshot(roomId).then(
+      (snapshot) => {
+        if (!snapshot) return;
+        for (const p of snapshot.participants) {
+          const client = this.clients.get(p.extension);
+          if (client?.authenticated && client.ws.readyState === WebSocket.OPEN) {
+            this.send(client.ws, { type: 'conference_event', event: 'roster', roomId, room: snapshot });
+          }
+        }
+      },
+      (err) => console.warn(`⚠️  conference ${roomId}: roster unavailable: ${err?.message}`),
+    );
+  }
+
+  /** Dismiss an invitee's prompt once their invitation expired or was cancelled. */
+  sendConferenceInviteEnded(roomId: string, ext: string): void {
+    const client = this.clients.get(ext);
+    if (client?.authenticated && client.ws.readyState === WebSocket.OPEN) {
+      this.send(client.ws, { type: 'conference_event', event: 'invite_cancelled', roomId });
     }
   }
 
@@ -580,7 +706,10 @@ export class SignalingServer {
       return;
     }
     this.queueSubscribers.add(client);
-    this.send(client.ws, { type: 'queue_event', event: 'snapshot', queues: this.queue.snapshotAll() });
+    this.queue.snapshotAll().then(
+      (queues) => this.send(client.ws, { type: 'queue_event', event: 'snapshot', queues }),
+      (err) => this.queueUnavailable(client, err),
+    );
   }
 
   /**
@@ -605,25 +734,34 @@ export class SignalingServer {
       case 'unpause': {
         const paused = msg.action === 'pause';
         const queueId = msg.queueId ? String(msg.queueId).trim() : '';
+        const queue = this.queue;
         const changed = queueId
-          ? (this.queue.setAgentPaused(queueId, ext, paused) ? [queueId] : [])
-          : this.queue.setAgentPausedAll(ext, paused);
-        this.send(client.ws, {
-          type: 'queue_event', event: 'agent_state',
-          extension: ext, paused, queues: changed,
-        });
+          ? queue.setAgentPaused(queueId, ext, paused).then((ok) => (ok ? [queueId] : []))
+          : queue.setAgentPausedAll(ext, paused);
+        changed.then(
+          (queues) => this.send(client.ws, {
+            type: 'queue_event', event: 'agent_state',
+            extension: ext, paused, queues,
+          }),
+          (err) => this.queueUnavailable(client, err),
+        );
         break;
       }
 
       case 'snapshot': {
         const queueId = msg.queueId ? String(msg.queueId).trim() : '';
         if (queueId) {
-          const snapshot = this.queue.snapshot(queueId);
-          this.send(client.ws, snapshot
-            ? { type: 'queue_event', event: 'queue', queueId, queue: snapshot }
-            : { type: 'queue_event', event: 'error', message: 'Unknown queue' });
+          this.queue.snapshot(queueId).then(
+            (snapshot) => this.send(client.ws, snapshot
+              ? { type: 'queue_event', event: 'queue', queueId, queue: snapshot }
+              : { type: 'queue_event', event: 'error', message: 'Unknown queue' }),
+            (err) => this.queueUnavailable(client, err),
+          );
         } else {
-          this.send(client.ws, { type: 'queue_event', event: 'snapshot', queues: this.queue.snapshotAll() });
+          this.queue.snapshotAll().then(
+            (queues) => this.send(client.ws, { type: 'queue_event', event: 'snapshot', queues }),
+            (err) => this.queueUnavailable(client, err),
+          );
         }
         break;
       }
@@ -639,14 +777,23 @@ export class SignalingServer {
    */
   broadcastQueueSnapshot(queueId: string): void {
     if (!this.queue || this.queueSubscribers.size === 0) return;
-    const snapshot = this.queue.snapshot(queueId);
-    if (!snapshot) return;
-    const payload = { type: 'queue_event', event: 'queue', queueId, queue: snapshot };
-    for (const client of this.queueSubscribers) {
-      if (client.authenticated && client.ws.readyState === WebSocket.OPEN) {
-        this.send(client.ws, payload);
-      }
-    }
+    this.queue.snapshot(queueId).then(
+      (snapshot) => {
+        if (!snapshot) return;
+        const payload = { type: 'queue_event', event: 'queue', queueId, queue: snapshot };
+        for (const client of this.queueSubscribers) {
+          if (client.authenticated && client.ws.readyState === WebSocket.OPEN) {
+            this.send(client.ws, payload);
+          }
+        }
+      },
+      (err) => console.warn(`⚠️  queue ${queueId}: snapshot failed (${err?.message})`),
+    );
+  }
+
+  private queueUnavailable(client: WsClient, err: any): void {
+    console.warn(`⚠️  queue state unavailable: ${err?.message}`);
+    this.send(client.ws, { type: 'queue_event', event: 'error', message: 'Queues unavailable' });
   }
 
   private send(ws: WebSocket, data: any): void {

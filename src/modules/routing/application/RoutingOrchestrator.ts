@@ -4,6 +4,7 @@ import type { RoutingContext } from '../domain/entities/RoutingContext';
 import type { RoutingDecision } from '../domain/entities/RoutingDecision';
 import { RoutingDecisionEngine } from '../services/RoutingDecisionEngine';
 import { RoutingPolicyService } from '../services/RoutingPolicyService';
+import type { BusinessHoursStatus } from '../services/BusinessHoursService';
 import { announcementText } from '../constants/TtsPrompts';
 
 export class RoutingOrchestrator {
@@ -13,6 +14,10 @@ export class RoutingOrchestrator {
     private readonly users: UserProfileRepository,
     private readonly prompts?: PromptRepository,
   ) {}
+
+  businessHoursStatus(now = new Date()): Promise<BusinessHoursStatus> {
+    return this.policyService.businessHoursStatus(now);
+  }
 
   async evaluate(ctx: RoutingContext, now = new Date()): Promise<RoutingDecision> {
     const extension = ctx.targetExtension || '';

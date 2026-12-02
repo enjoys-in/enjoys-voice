@@ -11,10 +11,11 @@ import (
 type ivrService struct {
 	repo  repository.IvrFlowRepository
 	cache cache.Cache
+	tts   TtsService
 }
 
-func NewIvrService(r repository.IvrFlowRepository, c cache.Cache) IvrService {
-	return &ivrService{repo: r, cache: c}
+func NewIvrService(r repository.IvrFlowRepository, c cache.Cache, t TtsService) IvrService {
+	return &ivrService{repo: r, cache: c, tts: t}
 }
 
 func (s *ivrService) List(ctx context.Context) ([]models.IvrFlow, error) {
@@ -37,6 +38,7 @@ func (s *ivrService) Save(ctx context.Context, flow *models.IvrFlow) error {
 	if flow.Extension != "" {
 		_ = s.cache.Del(ctx, cache.IvrKey(flow.Extension))
 	}
+	s.tts.PrewarmGraph(flow.Graph)
 	return nil
 }
 

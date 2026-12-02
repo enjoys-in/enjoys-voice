@@ -13,14 +13,14 @@ function resolveApiBase(explicit?: string): string {
  * The embeddable click-to-call widget.
  *
  * On construction it validates the publishable key against the API (POST
- * /api/n/widget/config). The floating call button is mounted ONLY after the key
+ * /api/g/widget/config). The floating call button is mounted ONLY after the key
  * — and the calling site's Origin / IP — are accepted; an invalid key shows an
  * error and the widget never becomes callable, satisfying "load only if the key
  * is valid". The validation outcome is also exposed via {@link ready} for the
  * programmatic (npm) path.
  *
  * When the visitor calls, it mints a short-lived capability session (POST
- * /api/n/widget/session) and places a guest WebRTC call to the locked
+ * /api/g/widget/session) and places a guest WebRTC call to the locked
  * destination, sending the token in the X-Widget-Token header.
  */
 export class CallWidget {

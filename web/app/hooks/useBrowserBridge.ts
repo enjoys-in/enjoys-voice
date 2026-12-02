@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { useCallStore } from "../stores";
 import { getBridgeUrl } from "../lib/runtime-config";
 import { getCachedSoundUrl } from "../lib/sound-cache";
+import { toneFor } from "../lib/user-sounds";
 import { BridgePlayer, MicCapture } from "../lib/bridge-audio";
 import { CallDirection, CallStatus, SoundFile, Tone } from "../types";
 
@@ -52,7 +53,9 @@ export function useBrowserBridge() {
 
   const playRingtone = useCallback(async () => {
     stopRingtone();
-    const url = await getCachedSoundUrl(SoundFile.Ringtone);
+    const path = toneFor(SoundFile.Ringtone);
+    if (!path) return;
+    const url = await getCachedSoundUrl(path);
     const audio = new Audio(url);
     audio.loop = true;
     audio.volume = 0.5;
