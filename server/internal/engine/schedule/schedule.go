@@ -37,6 +37,23 @@ func (h *Hours) Status(ctx context.Context, now time.Time) (ivr.BusinessHours, e
 	return Evaluate(p, now), nil
 }
 
+// Location is the business timezone, UTC without a policy.
+func (h *Hours) Location(ctx context.Context) *time.Location {
+	p, err := h.load(ctx)
+	if err != nil || p == nil {
+		return time.UTC
+	}
+	return locationOf(p)
+}
+
+func locationOf(p *models.BusinessHoursPolicy) *time.Location {
+	loc, err := time.LoadLocation(p.Timezone)
+	if err != nil {
+		return time.UTC
+	}
+	return loc
+}
+
 func (h *Hours) load(ctx context.Context) (*models.BusinessHoursPolicy, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -57,11 +74,7 @@ func Evaluate(p *models.BusinessHoursPolicy, now time.Time) ivr.BusinessHours {
 	if p == nil || !p.Enabled {
 		return ivr.Open
 	}
-	loc, err := time.LoadLocation(p.Timezone)
-	if err != nil {
-		loc = time.UTC
-	}
-	t := now.In(loc)
+	t := now.In(locationOf(p))
 	minute := int16(t.Hour()*60 + t.Minute())
 	date := t.Format(time.DateOnly)
 

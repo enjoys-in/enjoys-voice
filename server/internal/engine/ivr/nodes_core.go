@@ -131,8 +131,17 @@ func collectNode(ctx context.Context, n *Node, s *State) Outcome {
 	return next(s.Next(n.ID, "invalid"))
 }
 
-func conditionNode(_ context.Context, n *Node, s *State) Outcome {
-	truthy := evaluate(decode[conditionData](n), s, time.Now())
+// Locator is a Schedule that knows the business timezone.
+type Locator interface {
+	Location(ctx context.Context) *time.Location
+}
+
+func conditionNode(ctx context.Context, n *Node, s *State) Outcome {
+	now := time.Now()
+	if l, ok := s.Services.Schedule.(Locator); ok {
+		now = now.In(l.Location(ctx))
+	}
+	truthy := evaluate(decode[conditionData](n), s, now)
 	branch := "false"
 	if truthy {
 		branch = "true"

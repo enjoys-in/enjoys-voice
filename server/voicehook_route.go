@@ -87,12 +87,12 @@ func (l voiceLookup) ForwardUnavailable(ctx context.Context, ext string) (string
 }
 
 func (l voiceLookup) AgentFor(ctx context.Context, owner, number string) (string, error) {
-	rule, err := l.rules.Match(ctx, number)
+	rules, err := l.rules.Match(ctx, number)
 	if err != nil {
 		return "", err
 	}
-	if rule != nil && rule.DestinationType == "ai_agent" && rule.DestinationValue != "" {
-		return rule.DestinationValue, nil
+	if len(rules) > 0 && rules[0].DestinationType == "ai_agent" && rules[0].DestinationValue != "" {
+		return rules[0].DestinationValue, nil
 	}
 	id, err := l.agents.DefaultFor(ctx, owner)
 	if err != nil || id == 0 {

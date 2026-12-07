@@ -19,6 +19,8 @@ type fakeMedia struct {
 	vmSaved   bool
 	mailbox   string
 	announced string
+	group     *store.RingGroup
+	groupSays string
 }
 
 func (m *fakeMedia) VoicemailEnabled() bool { return m.vmEnabled }
@@ -29,6 +31,10 @@ func (m *fakeMedia) Voicemail(_ context.Context, _ ivr.Call, mailbox string, _ *
 func (m *fakeMedia) Announce(_ context.Context, _ ivr.Call, prompt string, _ *drachtio.Request, _ *drachtio.Response) {
 	m.announced = prompt
 }
+func (m *fakeMedia) RingGroup(_ context.Context, _ ivr.Call, g store.RingGroup, _ bool, _ *drachtio.Request, _ *drachtio.Response) string {
+	m.group = &g
+	return m.groupSays
+}
 
 type fakeDir struct {
 	users     map[string]bool
@@ -37,6 +43,7 @@ type fakeDir struct {
 	inHours   bool
 	prompts   map[string]string
 	voicemail map[string]bool
+	followMe  map[string][]string
 }
 
 func (d *fakeDir) Exists(_ context.Context, ext string) (bool, error) { return d.users[ext], nil }
@@ -55,6 +62,9 @@ func (d *fakeDir) WithinHours(context.Context, string, time.Time) (bool, error) 
 	return d.inHours, nil
 }
 func (d *fakeDir) Prompt(_ context.Context, key string) (string, error) { return d.prompts[key], nil }
+func (d *fakeDir) FollowMe(_ context.Context, ext string) ([]string, time.Duration, error) {
+	return d.followMe[ext], 0, nil
+}
 
 type hours ivr.BusinessHours
 
@@ -259,5 +269,25 @@ func TestContactURI(t *testing.T) {
 		if got := contactURI(in); got != want {
 			t.Errorf("%q: got %q", in, got)
 		}
+	}
+}
+
+func TestFollowMe(t *testing.T) {
+	m := &fakeMedia{vmEnabled: true, groupSays: "answered"}
+	s, dir, c := setup(ivr.Open, m)
+	dir.voicemail["1002"] = true
+	dir.followMe = map[string][]string{"1002": {"+919876543210", "1003"}}
+	s.Handle(context.Background(), call(), nil, nil)
+	if m.group == nil || !m.group.Sequential || len(m.group.Members) != 2 || m.group.NoAnswer.Type != "voicemail" || c["c1"] != "answered" {
+		t.Fatalf("group %+v status %q", m.group, c["c1"])
+	}
+
+	m = &fakeMedia{vmEnabled: true, vmSaved: true}
+	s, dir, c = setup(ivr.Open, m)
+	dir.voicemail["1002"] = true
+	dir.followMe = map[string][]string{"1002": {"+919876543210"}}
+	s.Handle(context.Background(), call(), nil, nil)
+	if m.group == nil || c["c1"] != "voicemail" || m.mailbox != "1002" {
+		t.Fatalf("not rung: status %q mailbox %q", c["c1"], m.mailbox)
 	}
 }

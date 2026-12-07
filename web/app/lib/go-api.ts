@@ -534,6 +534,8 @@ export interface SystemSettings {
   allow_user_dnd: boolean;
   recording_retention_days: number;
   max_concurrent_calls: number;
+  /** Reject callers who withhold their number. */
+  reject_anonymous: boolean;
 }
 
 /** Partial system-settings update. */
@@ -710,11 +712,13 @@ export type GoRoutingDestinationType =
   | "extension"
   | "pstn"
   | "voicemail"
-  | "ai_agent";
+  | "ring_group";
+
+/** "" any time; open/closed follow company business hours; window = custom days/times. */
+export type GoRoutingTimeMatch = "" | "open" | "closed" | "window";
 
 /** A user's per-user inbound call-routing rule. Owner-scoped: the API only
- * ever returns the caller's own rules. A rule sends the user's inbound calls
- * to an IVR flow, another extension, a PSTN number, or voicemail. */
+ * ever returns the caller's own rules. */
 export interface GoRoutingRule {
   id: number;
   ownerExtension: string;
@@ -722,9 +726,20 @@ export interface GoRoutingRule {
   matchType: GoRoutingMatchType;
   /** The dialed number to match when matchType is "number". */
   matchNumber?: string;
-  destinationType: GoRoutingDestinationType;
-  /** IVR entry extension, target extension, or PSTN number. Empty for voicemail. */
+  /** "ai_agent" may still appear on legacy rules; the API no longer accepts it. */
+  destinationType: GoRoutingDestinationType | "ai_agent";
+  /** IVR entry extension, target extension, PSTN number or ring group extension. Empty for voicemail. */
   destinationValue?: string;
+  /** 0-1000, lower is tried first. */
+  priority: number;
+  /** Comma list of numbers, prefixes ending in "*", or "anonymous"; "" = any caller. */
+  callerMatch: string;
+  timeMatch: GoRoutingTimeMatch;
+  /** Window only: "1,2,3,4,5" (0 = Sunday). */
+  days: string;
+  /** Window only: minutes of day in the business timezone. */
+  startMinute: number;
+  endMinute: number;
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
@@ -736,7 +751,58 @@ export interface GoRoutingRuleInput {
   matchNumber?: string;
   destinationType?: GoRoutingDestinationType;
   destinationValue?: string;
+  priority?: number;
+  callerMatch?: string;
+  timeMatch?: GoRoutingTimeMatch;
+  days?: string;
+  startMinute?: number;
+  endMinute?: number;
   enabled?: boolean;
+}
+
+// ─── Ring groups, follow-me, company block list ─────────
+
+export type GoRingGroupStrategy = "simultaneous" | "sequential";
+export type GoRingGroupNoAnswer = "" | "extension" | "voicemail" | "queue" | "ivr";
+
+export interface GoRingGroup {
+  id: number;
+  /** 4-7 digits, dialable. */
+  extension: string;
+  name: string;
+  strategy: GoRingGroupStrategy;
+  /** Extensions or phone numbers, in ring order (max 20). */
+  members: string[];
+  /** 0 = default 20; else 5-120 (per member when sequential). */
+  ringSecs: number;
+  noAnswerType: GoRingGroupNoAnswer;
+  /** Extension, mailbox extension, queue slug, or IVR flow entry extension. */
+  noAnswerTarget: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type GoRingGroupInput = Partial<Omit<GoRingGroup, "id" | "createdAt" | "updatedAt">>;
+
+export interface GoFollowMe {
+  extension: string;
+  enabled: boolean;
+  /** Up to 5 extensions/phone numbers, tried in order. */
+  numbers: string[];
+  /** 0 = default 20; else 5-60. */
+  ringSecs: number;
+}
+
+export type GoFollowMeInput = Omit<GoFollowMe, "extension">;
+
+export interface GoBlockedCaller {
+  id: number;
+  /** A number, or a prefix ending in "*". */
+  pattern: string;
+  note: string;
+  createdBy: string;
+  createdAt: string;
 }
 
 // ─── Call queues (admin-managed ACD queues) ─────────────
@@ -1600,8 +1666,6 @@ export const goApi = {
   },
 
   // Per-user inbound routing rules: each user's own rules (owner-scoped CRUD).
-  // A rule routes the user's inbound calls to an IVR flow, another extension,
-  // a PSTN number, or voicemail.
   routing: {
     list(): Promise<GoRoutingRule[]> {
       return goRequest<GoRoutingRule[]>(`/routing-rules`);
@@ -1652,6 +1716,64 @@ export const goApi = {
     },
     stats(days = 7): Promise<GoQueueStatsReport> {
       return goRequest<GoQueueStatsReport>(`/queues/stats?days=${encodeURIComponent(days)}`);
+    },
+  },
+
+  // Ring groups: list for any signed-in user; everything else is admin-only.
+  ringGroups: {
+    list(): Promise<GoRingGroup[]> {
+      return goRequest<GoRingGroup[]>(`/ring-groups`);
+    },
+    get(id: number): Promise<GoRingGroup> {
+      return goRequest<GoRingGroup>(`/ring-groups/${id}`);
+    },
+    create(input: GoRingGroupInput): Promise<GoRingGroup> {
+      return goRequest<GoRingGroup>(`/ring-groups`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+    update(id: number, input: GoRingGroupInput): Promise<GoRingGroup> {
+      return goRequest<GoRingGroup>(`/ring-groups/${id}`, {
+        method: "PUT",
+        body: JSON.stringify(input),
+      });
+    },
+    remove(id: number): Promise<void> {
+      return goRequest<unknown>(`/ring-groups/${id}`, {
+        method: "DELETE",
+      }).then(() => undefined);
+    },
+  },
+
+  // Follow-me: per user (self or admin).
+  followMe: {
+    get(ext: string): Promise<GoFollowMe> {
+      return goRequest<GoFollowMe>(`/follow-me/${encodeURIComponent(ext)}`);
+    },
+    save(ext: string, input: GoFollowMeInput): Promise<GoFollowMe> {
+      return goRequest<GoFollowMe>(`/follow-me/${encodeURIComponent(ext)}`, {
+        method: "PUT",
+        body: JSON.stringify(input),
+      });
+    },
+  },
+
+  // Company-wide caller block list (admin).
+  blockedCallers: {
+    list(): Promise<GoBlockedCaller[]> {
+      return goRequest<GoBlockedCaller[]>(`/blocked-callers`);
+    },
+    create(input: { pattern: string; note: string }): Promise<GoBlockedCaller> {
+      return goRequest<GoBlockedCaller>(`/blocked-callers`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+    remove(id: number): Promise<void> {
+      return goRequest<unknown>(`/blocked-callers/${id}`, {
+        method: "DELETE",
+      }).then(() => undefined);
     },
   },
 

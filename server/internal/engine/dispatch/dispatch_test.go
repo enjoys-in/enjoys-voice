@@ -11,6 +11,7 @@ import (
 	"github.com/icholy/digest"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dialplan"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/sipauth"
 	"github.com/enjoys-in/enjoys-voice/api/internal/models"
 )
@@ -33,7 +34,12 @@ func (p passwords) Password(_ context.Context, ext string) (string, error) { ret
 
 type rules map[string]*models.RoutingRule
 
-func (r rules) Match(_ context.Context, n string) (*models.RoutingRule, error) { return r[n], nil }
+func (r rules) Match(_ context.Context, n string) ([]models.RoutingRule, error) {
+	if rule := r[n]; rule != nil {
+		return []models.RoutingRule{*rule}, nil
+	}
+	return nil, nil
+}
 
 const (
 	attacker = "203.0.113.9"
@@ -168,6 +174,65 @@ func TestRoutingRules(t *testing.T) {
 		if call.Route.Type != want.Type || call.Route.Target != want.Target {
 			t.Errorf("%s: got %+v want %+v", dialed, call.Route, want)
 		}
+	}
+}
+
+type ruleList []models.RoutingRule
+
+func (l ruleList) Match(context.Context, string) ([]models.RoutingRule, error) { return l, nil }
+
+type hours ivr.BusinessHours
+
+func (h hours) Status(context.Context, time.Time) (ivr.BusinessHours, error) {
+	return ivr.BusinessHours(h), nil
+}
+func (hours) Location(context.Context) *time.Location { return time.UTC }
+
+func TestRuleConditions(t *testing.T) {
+	r := newRouter(false)
+	all := "0,1,2,3,4,5,6"
+	r.Rules = ruleList{
+		{ID: 1, OwnerExtension: "1001", CallerMatch: "+9198*", DestinationType: "extension", DestinationValue: "1002"},
+		{ID: 2, OwnerExtension: "1001", TimeMatch: "closed", DestinationType: "voicemail"},
+		{ID: 3, OwnerExtension: "1001", TimeMatch: "window", Days: all, StartMinute: 0, EndMinute: 1439, DestinationType: "ring_group", DestinationValue: "7000"},
+	}
+	cases := []struct {
+		caller string
+		hours  ivr.BusinessHours
+		want   dialplan.Route
+	}{
+		{"+919812345678", ivr.Open, dialplan.Route{Type: dialplan.Internal, Target: "1002"}},
+		{"+14155550100", ivr.Closed, dialplan.Route{Type: dialplan.Voicemail, Target: "1001"}},
+		{"+14155550100", ivr.Open, dialplan.Route{Type: dialplan.RingGroup, Target: "7000"}},
+	}
+	for _, c := range cases {
+		r.Hours = hours(c.hours)
+		call := &Call{Dialed: "1001", Caller: c.caller, Route: dialplan.Route{Type: dialplan.Internal, Target: "1001"}}
+		r.applyRule(context.Background(), call, r.Log)
+		if call.Route.Type != c.want.Type || call.Route.Target != c.want.Target {
+			t.Errorf("%s/%s: got %+v want %+v", c.caller, c.hours, call.Route, c.want)
+		}
+	}
+	r.Hours = nil
+	call := &Call{Dialed: "1001", Caller: "+14155550100", Route: dialplan.Route{Type: dialplan.Internal, Target: "1001"}}
+	r.applyRule(context.Background(), call, r.Log)
+	if call.Rule != nil {
+		t.Errorf("time rule applied without business hours: %+v", call.Route)
+	}
+}
+
+type policy int
+
+func (p policy) Screen(context.Context, string) (int, error) { return int(p), nil }
+
+func TestTurnAway(t *testing.T) {
+	r := newRouter(false)
+	r.Policy = policy(603)
+	if got := r.turnAway(context.Background(), &Call{FromTrunk: true, Caller: "+1"}, r.Log); got != 603 {
+		t.Errorf("trunk caller: got %d", got)
+	}
+	if got := r.turnAway(context.Background(), &Call{Caller: "1002"}, r.Log); got != 0 {
+		t.Errorf("internal caller screened: %d", got)
 	}
 }
 

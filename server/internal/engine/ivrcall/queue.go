@@ -162,18 +162,26 @@ func (m *media) overflow(ctx context.Context, q acd.Queue, r ivr.QueueRequest, w
 			return m.queue(ctx, next, ivr.QueueRequest{Queue: next.ID, Priority: r.Priority, OverflowTimeout: true, OverflowUnavailable: true})
 		}
 	case acd.OverflowIVR:
-		flow, err := m.svc.flows.Load(ctx, o.Target)
-		if err == nil && flow != nil && flow.Enabled && len(flow.Nodes) > 0 {
-			result := m.svc.runner.Run(ctx, flow, m.call, m, m.svc.services)
-			log.Info("queue overflow flow ended", "result", result)
+		if m.runFlow(ctx, o.Target, log) {
 			return QueueOverflowed, ""
 		}
-		log.Warn("queue overflow flow unavailable", "err", err)
 	}
 	if !m.HungUp() {
 		m.Play(ctx, ivr.SayPrefix+goodbye)
 	}
 	return why, ""
+}
+
+// runFlow hands the caller to the IVR flow dialled as ext.
+func (m *media) runFlow(ctx context.Context, ext string, log *slog.Logger) bool {
+	flow, err := m.svc.flows.Load(ctx, ext)
+	if err != nil || flow == nil || !flow.Enabled || len(flow.Nodes) == 0 {
+		log.Warn("ivr flow unavailable", "flow_ext", ext, "err", err)
+		return false
+	}
+	result := m.svc.runner.Run(ctx, flow, m.call, m, m.svc.services)
+	log.Info("ivr flow ended", "flow_ext", ext, "result", result)
+	return true
 }
 
 type queueTimes struct {

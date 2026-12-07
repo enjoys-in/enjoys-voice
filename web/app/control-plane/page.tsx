@@ -220,7 +220,7 @@ export default function AdminPage() {
         {tab === "users" && <UsersTab users={users} loading={loading} onRefresh={() => void loadData()} />}
         {tab === "calls" && <CallsTab calls={calls} loading={loading} />}
         {tab === "voicemail" && <VoicemailScreen />}
-        {tab === "routing" && <RoutingTab />}
+        {tab === "routing" && <RoutingTab users={users} />}
         {tab === "customization" && <CustomizationTab />}
         {tab === "rates" && <RatesTab />}
         {tab === "trunks" && <TrunksTab />}

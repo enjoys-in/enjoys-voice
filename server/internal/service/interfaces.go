@@ -47,6 +47,7 @@ type SystemSettingsInput struct {
 	AllowUserDND           *bool   `json:"allow_user_dnd"`
 	RecordingRetentionDays *int    `json:"recording_retention_days"`
 	MaxConcurrentCalls     *int    `json:"max_concurrent_calls"`
+	RejectAnonymous        *bool   `json:"reject_anonymous"`
 }
 
 type SystemSettingsService interface {

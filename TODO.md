@@ -39,18 +39,14 @@
 - [ ] Agents on a direct (non-queue) call still count as free to the queue.
 
 ## Routing
-> Today: an inbound DID goes to an extension or an IVR flow. Routing rules
-> match all numbers or one exact number, and send the call to ivr, extension,
-> pstn or voicemail. Business hours are global (timezone and holidays).
-> Each extension has forwarding (busy / no answer / unavailable), a block
-> list, DND and a mobile fallback.
-- [ ] Routing rule conditions: time of day / business hours, caller ID
-      (prefix or list), and a priority order.
-- [ ] Ring groups (simultaneous or sequential) with a no-answer destination.
-- [ ] Follow-me: an ordered list of numbers (today one mobile fallback).
-- [ ] Company-wide block list; option to reject anonymous callers.
-- [ ] `ai_agent` rule destination: the API accepts it but
-      `dispatch.applyRule` ignores it. Reject it in the API.
+> Rules have caller and time conditions and a priority. Ring groups,
+> follow-me, a company block list and reject-anonymous are in.
+- [ ] Untested on a live call: ring groups (both strategies, external
+      members, no-answer destinations), follow-me, 433/603 screening.
+- [ ] Ring groups answer the caller and play ringback while members ring;
+      forking the INVITE unanswered would avoid early billing.
+- [ ] Admins can't edit another user's follow-me from the Users tab.
+- [ ] Old `ai_agent` rules still exist in the DB; only voicehook reads them.
 
 ## Transfer
 > Today: the IVR `transfer` node rings a registered extension. The transfer
@@ -91,9 +87,8 @@
 > (nodes registered in `runner.go`).
 
 ### Runtime fixes
-- [ ] **Time conditions use the server clock** — `conditionNode` calls
-      `evaluate(…, time.Now())`; `time_of_day` / `day_of_week` should use the
-      business-hours timezone (+ holiday exceptions).
+- [ ] **Holidays in condition node** — `time_of_day` / `day_of_week` use the
+      business timezone but ignore holiday exceptions.
 
 ### Templates that work with today's nodes
 - [ ] **Sales / Support / Billing menu** — 1/2/3, 0 = operator

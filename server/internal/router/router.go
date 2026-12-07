@@ -33,6 +33,9 @@ type Handlers struct {
 	Contact        *handler.ContactHandler
 	RoutingRule    *handler.RoutingRuleHandler
 	CallQueue      *handler.CallQueueHandler
+	RingGroup      *handler.RingGroupHandler
+	FollowMe       *handler.FollowMeHandler
+	BlockedCaller  *handler.BlockedCallerHandler
 	Webhook        *handler.WebhookHandler
 	AiAgent        *handler.AiAgentHandler
 	Edge           *handler.EdgeHandler
@@ -180,6 +183,17 @@ func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool
 			protected.PUT("/queues/:id", admin, h.CallQueue.Update)
 			protected.DELETE("/queues/:id", admin, h.CallQueue.Delete)
 
+			// Ring groups (admin; listing open to every user for routing
+			// rules) and the company-wide block list (admin).
+			protected.GET("/ring-groups", h.RingGroup.List)
+			protected.POST("/ring-groups", admin, h.RingGroup.Create)
+			protected.GET("/ring-groups/:id", admin, h.RingGroup.Get)
+			protected.PUT("/ring-groups/:id", admin, h.RingGroup.Update)
+			protected.DELETE("/ring-groups/:id", admin, h.RingGroup.Delete)
+			protected.GET("/blocked-callers", admin, h.BlockedCaller.List)
+			protected.POST("/blocked-callers", admin, h.BlockedCaller.Add)
+			protected.DELETE("/blocked-callers/:id", admin, h.BlockedCaller.Remove)
+
 			// Per-user outbound call-event webhooks. Self-service and strictly
 			// owner-scoped — a user only ever lists/reads/edits/deletes the
 			// webhooks they created. The SIP engine POSTs a signed JSON payload
@@ -315,6 +329,8 @@ func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool
 
 			// Forwarding (own only, or admin)
 			protected.GET("/forwarding/:ext", selfOrAdmin, h.Forwarding.Get)
+			protected.GET("/follow-me/:ext", selfOrAdmin, h.FollowMe.Get)
+			protected.PUT("/follow-me/:ext", selfOrAdmin, h.FollowMe.Set)
 			protected.POST("/forwarding/:ext", selfOrAdmin, h.Forwarding.Set)
 
 			// Routing schedules: global business hours (admin write) and per-user

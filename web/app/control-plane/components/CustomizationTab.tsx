@@ -43,11 +43,14 @@ export function CustomizationTab() {
   const dirty = !!form && !!baseline && JSON.stringify(form) !== JSON.stringify(baseline);
 
   const handleSave = async () => {
-    if (!form || !dirty || saving) return;
+    if (!form || !baseline || !dirty || saving) return;
     setSaving(true);
     setSaved(false);
+    const changes = Object.fromEntries(
+      Object.entries(form).filter(([k, v]) => baseline[k as keyof SystemSettingsT] !== v),
+    ) as Partial<SystemSettingsT>;
     try {
-      const updated = await goApi.updateSystemSettings(form);
+      const updated = await goApi.updateSystemSettings(changes);
       cachedSystemSettings = updated;
       setBaseline(updated);
       setForm(updated);

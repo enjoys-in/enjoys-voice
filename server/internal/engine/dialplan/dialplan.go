@@ -21,6 +21,8 @@ const (
 	Voicemail Type = "voicemail"
 	// Teams joins a Microsoft Teams meeting; the INVITE carries its id.
 	Teams Type = "teams"
+	// RingGroup is a number that rings several phones.
+	RingGroup Type = "ring_group"
 )
 
 type Route struct {

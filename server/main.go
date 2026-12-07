@@ -74,6 +74,9 @@ func main() {
 		&models.CallQueue{},
 		&models.CallQueueMember{},
 		&models.QueueCall{},
+		&models.RingGroup{},
+		&models.FollowMe{},
+		&models.BlockedCaller{},
 	); err != nil {
 		log.Fatalf("Failed to migrate: %v", err)
 	}
@@ -206,6 +209,9 @@ func main() {
 		Contact:        handler.NewContactHandler(contactSvc),
 		RoutingRule:    handler.NewRoutingRuleHandler(routingRuleSvc),
 		CallQueue:      handler.NewCallQueueHandler(callQueueSvc),
+		RingGroup:      handler.NewRingGroupHandler(service.NewRingGroupService(repository.NewRingGroupRepository(db))),
+		FollowMe:       handler.NewFollowMeHandler(service.NewFollowMeService(repository.NewFollowMeRepository(db))),
+		BlockedCaller:  handler.NewBlockedCallerHandler(service.NewBlockedCallerService(repository.NewBlockedCallerRepository(db))),
 		Webhook:        handler.NewWebhookHandler(webhookSvc),
 		AiAgent:        handler.NewAiAgentHandler(aiAgentSvc),
 		Edge:           handler.NewEdgeHandler(edgeSvc, cfg.VoicemailDir),

@@ -51,6 +51,7 @@ type Media interface {
 	VoicemailEnabled() bool
 	Voicemail(ctx context.Context, call ivr.Call, mailbox string, req *drachtio.Request, res *drachtio.Response) bool
 	Announce(ctx context.Context, call ivr.Call, prompt string, req *drachtio.Request, res *drachtio.Response)
+	RingGroup(ctx context.Context, call ivr.Call, g store.RingGroup, fromTrunk bool, req *drachtio.Request, res *drachtio.Response) string
 }
 
 type Users interface {
@@ -68,6 +69,7 @@ type Profiles interface {
 	Blocked(ctx context.Context, ext, number string) (bool, error)
 	WithinHours(ctx context.Context, ext string, now time.Time) (bool, error)
 	Prompt(ctx context.Context, key string) (string, error)
+	FollowMe(ctx context.Context, ext string) ([]string, time.Duration, error)
 }
 
 type BusinessHours interface {
@@ -335,6 +337,9 @@ func ringOut(ctx context.Context, d time.Duration, canceled <-chan struct{}) boo
 // call: their mobile, forward-on-unavailable, then voicemail (only when
 // offline), then a spoken announcement.
 func (s *Service) unreachable(ctx context.Context, call *dispatch.Call, req *drachtio.Request, res *drachtio.Response, target string, why reason, log *slog.Logger) {
+	if s.followMe(ctx, call, req, res, target, log) {
+		return
+	}
 	if s.callMobile(ctx, call, req, target, "unreachable") {
 		return
 	}
@@ -468,6 +473,29 @@ func (s *Service) hold(ctx context.Context, call *dispatch.Call, target string, 
 	hangup(tctx)
 	log.Info("call ended")
 	s.end(call.ID, "ended")
+}
+
+// followMe rings the callee's follow-me numbers one after another, then
+// their voicemail when they take it. False leaves the caller untouched.
+func (s *Service) followMe(ctx context.Context, call *dispatch.Call, req *drachtio.Request, res *drachtio.Response, target string, log *slog.Logger) bool {
+	numbers, ring, err := s.Profiles.FollowMe(ctx, target)
+	if err != nil {
+		log.Warn("follow-me lookup failed", "err", err)
+	}
+	if len(numbers) == 0 {
+		return false
+	}
+	g := store.RingGroup{Extension: target, Sequential: true, Members: numbers, Ring: ring}
+	if s.takesVoicemail(ctx, target, log) {
+		g.NoAnswer = store.Destination{Type: "voicemail", Target: target}
+	}
+	status := s.Media.RingGroup(ctx, ivrCall(call), g, call.FromTrunk, req, res)
+	if status == "" {
+		return false
+	}
+	log.Info("follow-me ended", "status", status)
+	s.end(call.ID, status)
+	return true
 }
 
 // callMobile tries the user's own phone. Calls that came in from the trunk

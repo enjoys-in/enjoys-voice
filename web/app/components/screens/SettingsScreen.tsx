@@ -38,6 +38,7 @@ import { useSystemPolicies } from "../../hooks/useBranding";
 import { getCachedSoundUrl, invalidateSoundCache, soundUrl } from "../../lib/sound-cache";
 import { goApi, type GoSound } from "../../lib/go-api";
 import { CallerIdPanel } from "./CallerIdPanel";
+import { FollowMeCard } from "./FollowMeCard";
 import { BalancePanel } from "./BalancePanel";
 import { GithubIcon } from "../ui/GithubIcon";
 import { APP_VERSION, REPO_URL } from "../../lib/app-meta";
@@ -427,6 +428,8 @@ export function SettingsScreen() {
               ))}
             </div>
           </SectionCard>
+
+          {user?.extension && <FollowMeCard extension={user.extension} />}
 
           <SectionCard title="Blocked Numbers" icon={Shield}>
             <div className="space-y-3">

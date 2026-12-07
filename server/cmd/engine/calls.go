@@ -46,6 +46,7 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 	subscribers := store.NewSubscribers(db, cfg.Billing.CallerIDVerifyTTL)
 	profiles := store.NewProfiles(db)
 	plan := dialplan.New(cfg.Routing.EmergencyNumbers, dialplan.ParsePeers(cfg.Routing.SipPeers))
+	groups := store.NewRingGroups(db)
 
 	r := dispatch.New(dispatch.Deps{
 		Plan:          plan,
@@ -56,6 +57,9 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 		Registrations: registrations,
 		Flows:         store.NewFlows(db, valkey),
 		Rules:         store.NewRoutingRules(db, cfg.Routing.RuleCacheTTL),
+		Groups:        groups,
+		Policy:        store.NewCallerPolicy(db),
+		Hours:         hours,
 		Inbound:       subscribers,
 		Widgets:       sec.widgets,
 		Calls:         calls,
@@ -97,6 +101,25 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 	ivrSvc := newIVR(cfg, db, valkey, calls, hours, pub, agents, out, conferences, ai, log, sip, media)
 	r.Handle(dialplan.IVR, func(ctx context.Context, c *dispatch.Call, req *drachtio.Request, res *drachtio.Response) {
 		ivrSvc.Answer(ctx, ivr.Call{ID: c.ID, Caller: c.Caller, CallerName: c.CallerName, Dialed: c.Dialed}, c.Route.Target, req, res)
+	})
+	r.Handle(dialplan.RingGroup, func(ctx context.Context, c *dispatch.Call, req *drachtio.Request, res *drachtio.Response) {
+		status := ""
+		g, err := groups.Get(ctx, c.Route.Target)
+		if err == nil && g != nil {
+			status = ivrSvc.RingGroup(ctx, ivr.Call{ID: c.ID, Caller: c.Caller, CallerName: c.CallerName, Dialed: c.Dialed}, *g, c.FromTrunk, req, res)
+		}
+		if status == "" {
+			log.Info("ring group unavailable", "call_id", c.ID, "ring_group", c.Route.Target, "err", err)
+			if !res.Finished() {
+				_ = res.Send(480, "", nil)
+			}
+			status = "missed"
+		}
+		ectx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := calls.End(ectx, c.ID, status, time.Now()); err != nil {
+			log.Warn("call log failed", "call_id", c.ID, "err", err)
+		}
 	})
 	if cfg.Conferences.Enabled {
 		cr := &rooms.Route{Store: conferences, Media: ivrSvc, Calls: calls, Log: log}
