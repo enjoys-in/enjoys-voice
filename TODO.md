@@ -739,7 +739,7 @@
 - [ ] **Support queue with callback** (Queue + Callback)
 - [ ] **Appointment booking / reminder** (Collect input + HTTP + SMS/email)
 - [ ] **Order / account status lookup** (Collect input + HTTP + Play)
-- [ ] **Payment reminder** — play amount; 1 = pay, 2 = agent (HTTP + Menu)
+ 
 - [ ] **Post-call survey** — rate 1–5, store score, email low scores (Collect input + HTTP/email)
 - [ ] **Language selector flow** (Language select)
 - [ ] **AI receptionist** — AI agent answers, hands off to human when needed (AI agent node)
