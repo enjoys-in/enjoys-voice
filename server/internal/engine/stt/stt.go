@@ -33,13 +33,22 @@ type Config struct {
 	DeepgramModel   string
 	SpeechmaticsKey string
 	SpeechmaticsURL string
+	// Empty CartesiaVersion / CartesiaModel use this package's defaults.
+	CartesiaKey     string
+	CartesiaVersion string
+	CartesiaModel   string
 }
 
 var ErrNotConfigured = errors.New("speech-to-text provider not configured")
 
-// New returns the named provider: vosk, deepgram or speechmatics.
+// New returns the named provider: vosk, deepgram, speechmatics or cartesia.
 func New(name string, cfg Config) (Provider, error) {
 	switch name {
+	case "cartesia":
+		if cfg.CartesiaKey == "" {
+			return nil, fmt.Errorf("cartesia: %w (CARTESIA_API_KEY)", ErrNotConfigured)
+		}
+		return &Cartesia{Key: cfg.CartesiaKey, Version: cfg.CartesiaVersion, Model: cfg.CartesiaModel}, nil
 	case "vosk":
 		if cfg.VoskURL == "" {
 			return nil, fmt.Errorf("vosk: %w (VOSK_URL)", ErrNotConfigured)

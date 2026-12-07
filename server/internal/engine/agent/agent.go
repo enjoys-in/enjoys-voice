@@ -1,8 +1,8 @@
-// Package agent runs an AI voice agent on a live call: the caller's speech
-// is recognised, the agent's model replies, and the reply is spoken back. A
-// caller who speaks over a reply cuts it short. IVR calls speak on their
-// FreeSWITCH channel; Twilio and Plivo streams speak in the agent's chosen
-// provider voice, sent back on the stream.
+// Package agent puts an AI voice agent on a live call in the mode the agent
+// picks: a pipeline (speech recognised, the model's text reply spoken back)
+// or a realtime speech-to-speech session. IVR calls stream the caller's audio
+// one way and speak on their FreeSWITCH channel, so they take pipeline agents
+// only; Twilio and Plivo streams are two-way and take both.
 package agent
 
 import (
@@ -11,26 +11,26 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
-	"sync/atomic"
 
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/agent/pipeline"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/agent/realtime"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/llm"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/mediastream"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/stt"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/tts"
+	"github.com/enjoys-in/enjoys-voice/api/internal/models"
 )
 
-// pending is how many caller utterances wait while the agent is replying.
-const pending = 8
-
-var ErrNoAgent = errors.New("ai agent not found or disabled")
+var (
+	ErrNoAgent = errors.New("ai agent not found or disabled")
+	// ErrRealtimeNeedsTwoWay refuses a realtime agent on a call that cannot
+	// carry the model's audio back, such as an IVR call on FreeSWITCH.
+	ErrRealtimeNeedsTwoWay = errors.New("realtime ai agent needs a two-way audio stream")
+)
 
 // Voice speaks on the call.
-type Voice interface {
-	Say(ctx context.Context, text string)
-	// Interrupt stops whatever is playing.
-	Interrupt(ctx context.Context)
-}
+type Voice = pipeline.Voice
 
 type Profiles interface {
 	Get(ctx context.Context, id uint) (*store.AgentProfile, error)
@@ -50,13 +50,16 @@ type Runner struct {
 	STT      stt.Config
 	Keys     llm.Keys
 	TTS      tts.Config
+	Realtime realtime.Config
 	Lines    Lines
 	Taps     Taps
 	Log      *slog.Logger
-	// newSTT, newLLM and newTTS build the providers (replaced in tests).
-	newSTT func(name string, cfg stt.Config) (stt.Provider, error)
-	newLLM func(keys llm.Keys, o llm.Options) (llm.Responder, error)
-	newTTS func(provider, voice, language string, cfg tts.Config) (tts.Synthesizer, error)
+	// newSTT, newLLM, newTTS and newRealtime build the providers (replaced in
+	// tests).
+	newSTT      func(name string, cfg stt.Config) (stt.Provider, error)
+	newLLM      func(keys llm.Keys, o llm.Options) (llm.Responder, error)
+	newTTS      func(provider, voice, language string, cfg tts.Config) (tts.Synthesizer, error)
+	newRealtime func(name string, cfg realtime.Config) (realtime.Provider, error)
 }
 
 // Call is an IVR call an agent answers.
@@ -70,18 +73,26 @@ type Call struct {
 }
 
 // Run holds an IVR call's conversation until ctx ends. It fails without
-// saying anything when the agent is missing or its providers are not set up.
+// saying anything when the agent is missing, its providers are not set up,
+// or it is a realtime agent.
 func (r *Runner) Run(ctx context.Context, c Call) error {
-	conv, err := r.begin(ctx, c.ID, c.AgentID, func(*store.AgentProfile) (Voice, error) { return c.Voice, nil })
+	p, err := r.profile(ctx, c.AgentID)
+	if err != nil {
+		return err
+	}
+	if p.Mode == models.AiAgentRealtime {
+		return ErrRealtimeNeedsTwoWay
+	}
+	conv, err := r.startPipeline(ctx, c.ID, p, func() (Voice, error) { return c.Voice, nil })
 	if err != nil {
 		return err
 	}
 	defer r.Taps.Attach(c.Channel, conv)()
 	if err := c.Stream(ctx); err != nil {
-		_ = conv.sess.Close()
+		conv.Stop()
 		return fmt.Errorf("audio stream: %w", err)
 	}
-	conv.talk(ctx)
+	conv.Talk(ctx)
 	return nil
 }
 
@@ -94,29 +105,26 @@ func (r *Runner) Open(ctx context.Context, s mediastream.Stream) (mediastream.Co
 	if s.Out == nil {
 		return nil, errors.New("no ai agent is waiting for this channel")
 	}
+	p, err := r.profile(ctx, s.Params.Get("agentId"))
+	if err != nil {
+		return nil, err
+	}
 	cctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	conv, err := r.begin(cctx, s.CallID, s.Params.Get("agentId"), func(p *store.AgentProfile) (Voice, error) {
-		newTTS := r.newTTS
-		if newTTS == nil {
-			newTTS = tts.New
-		}
-		synth, err := newTTS(p.TtsProvider, p.TtsVoice, p.Language, r.TTS)
-		if err != nil {
-			return nil, err
-		}
-		return &streamVoice{out: s.Out, synth: synth, log: r.Log.With("call_id", s.CallID)}, nil
-	})
+	var c mediastream.Consumer
+	if p.Mode == models.AiAgentRealtime {
+		c, err = r.startRealtime(cctx, s, p)
+	} else {
+		c, err = r.streamPipeline(cctx, s, p)
+	}
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	go conv.talk(cctx)
-	return &streamCall{conversation: conv, cancel: cancel}, nil
+	return &streamCall{Consumer: c, cancel: cancel}, nil
 }
 
-// begin loads the agent, builds its providers and starts recognising the
-// caller.
-func (r *Runner) begin(ctx context.Context, callID, agentID string, voiceFor func(*store.AgentProfile) (Voice, error)) (*conversation, error) {
+// profile loads the enabled agent agentID names.
+func (r *Runner) profile(ctx context.Context, agentID string) (*store.AgentProfile, error) {
 	id, err := strconv.ParseUint(agentID, 10, 0)
 	if err != nil {
 		return nil, fmt.Errorf("agent id %q: %w", agentID, ErrNoAgent)
@@ -128,6 +136,12 @@ func (r *Runner) begin(ctx context.Context, callID, agentID string, voiceFor fun
 	if p == nil {
 		return nil, ErrNoAgent
 	}
+	return p, nil
+}
+
+// startPipeline builds a pipeline agent's providers and starts recognising
+// the caller.
+func (r *Runner) startPipeline(ctx context.Context, callID string, p *store.AgentProfile, voice func() (Voice, error)) (*pipeline.Conversation, error) {
 	newSTT, newLLM := r.newSTT, r.newLLM
 	if newSTT == nil {
 		newSTT = stt.New
@@ -143,90 +157,59 @@ func (r *Runner) begin(ctx context.Context, callID, agentID string, voiceFor fun
 	if err != nil {
 		return nil, err
 	}
-	voice, err := voiceFor(p)
+	v, err := voice()
 	if err != nil {
 		return nil, err
 	}
-	c := &conversation{r: r, callID: callID, profile: p, responder: responder, voice: voice,
-		heard: make(chan string, pending), log: r.Log.With("call_id", callID, "agent", p.ID)}
-	c.sess, err = recognizer.Open(ctx, p.Language, func(text string) {
-		voice.Interrupt(ctx)
-		select {
-		case c.heard <- text:
-		default:
-			c.log.Warn("ai agent busy: caller utterance dropped")
+	a := pipeline.Agent{Profile: p, Recognizer: recognizer, Responder: responder, Voice: v}
+	return pipeline.Start(ctx, callID, a, r.Lines, r.Log.With("call_id", callID, "agent", p.ID))
+}
+
+// streamPipeline runs a pipeline agent on a two-way stream, speaking in the
+// agent's chosen provider voice.
+func (r *Runner) streamPipeline(ctx context.Context, s mediastream.Stream, p *store.AgentProfile) (mediastream.Consumer, error) {
+	conv, err := r.startPipeline(ctx, s.CallID, p, func() (Voice, error) {
+		newTTS := r.newTTS
+		if newTTS == nil {
+			newTTS = tts.New
 		}
+		synth, err := newTTS(p.TtsProvider, p.TtsVoice, p.Language, r.TTS)
+		if err != nil {
+			return nil, err
+		}
+		return pipeline.NewStreamVoice(s.Out, synth, r.Log.With("call_id", s.CallID)), nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("speech-to-text: %w", err)
+		return nil, err
 	}
-	return c, nil
+	go conv.Talk(ctx)
+	return conv, nil
 }
 
-// conversation is one call's exchange with an agent; it receives the
-// caller's audio.
-type conversation struct {
-	r         *Runner
-	callID    string
-	profile   *store.AgentProfile
-	responder llm.Responder
-	voice     Voice
-	sess      stt.Session
-	heard     chan string
-	failed    atomic.Bool
-	log       *slog.Logger
-}
-
-// talk greets the caller and answers each utterance until ctx ends.
-func (c *conversation) talk(ctx context.Context) {
-	defer c.sess.Close()
-	p := c.profile
-	c.log.Info("ai agent answering", "name", p.Name, "stt", p.SttProvider, "llm", p.LlmProvider, "model", p.LlmModel)
-	if p.Greeting != "" {
-		c.say(ctx, p.Greeting)
+// startRealtime runs a realtime agent on a two-way stream.
+func (r *Runner) startRealtime(ctx context.Context, s mediastream.Stream, p *store.AgentProfile) (mediastream.Consumer, error) {
+	newRealtime := r.newRealtime
+	if newRealtime == nil {
+		newRealtime = realtime.New
 	}
-	for {
-		select {
-		case <-ctx.Done():
-			c.log.Info("ai agent call ended")
-			return
-		case text := <-c.heard:
-			c.r.Lines.Add(c.callID, mediastream.Caller, text)
-			reply, err := c.responder.Respond(ctx, text)
-			if err != nil {
-				if ctx.Err() == nil {
-					c.log.Warn("ai agent reply failed", "err", err)
-				}
-				continue
-			}
-			if reply != "" {
-				c.say(ctx, reply)
-			}
-		}
+	provider, err := newRealtime(p.RealtimeProvider, r.Realtime)
+	if err != nil {
+		return nil, err
 	}
+	log := r.Log.With("call_id", s.CallID, "agent", p.ID)
+	log.Info("ai agent answering", "name", p.Name, "mode", p.Mode, "provider", p.RealtimeProvider, "model", p.RealtimeModel)
+	o := realtime.Options{Model: p.RealtimeModel, Voice: p.RealtimeVoice, Language: p.Language,
+		Instructions: p.SystemPrompt, Greeting: p.Greeting}
+	return realtime.Start(ctx, s.CallID, provider, o, s.Out, r.Lines, log)
 }
-
-func (c *conversation) say(ctx context.Context, text string) {
-	c.r.Lines.Add(c.callID, mediastream.Agent, text)
-	c.voice.Say(ctx, text)
-}
-
-func (c *conversation) Audio(pcm []byte) {
-	if c.failed.Load() {
-		return
-	}
-	if err := c.sess.Send(pcm); err != nil {
-		c.failed.Store(true)
-		c.log.Warn("speech-to-text stopped", "err", err)
-	}
-}
-
-func (c *conversation) Close() {}
 
 // streamCall ends a cloud stream's conversation when the stream ends.
 type streamCall struct {
-	*conversation
+	mediastream.Consumer
 	cancel context.CancelFunc
 }
 
-func (s *streamCall) Close() { s.cancel() }
+func (s *streamCall) Close() {
+	s.Consumer.Close()
+	s.cancel()
+}

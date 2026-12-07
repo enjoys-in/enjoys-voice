@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Plus, Pencil, Trash2, Save, Loader2, Bot, Mic, Brain, Volume2 } from "lucide-react";
+import { Plus, Pencil, Trash2, Save, Loader2, Bot, Mic, Brain, Volume2, AudioLines } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,7 @@ import {
   FormField,
   InfoBanner,
   PageHeader,
+  SegmentedTabs,
   StatusBadge,
   ToggleRow,
 } from "../../components/ui/saas-kit";
@@ -31,9 +32,24 @@ import {
   GO_AI_AGENT_STT_PROVIDERS,
   GO_AI_AGENT_LLM_PROVIDERS,
   GO_AI_AGENT_TTS_PROVIDERS,
+  GO_AI_AGENT_REALTIME_PROVIDERS,
+  GO_AI_AGENT_REALTIME_VOICES,
   type GoAiAgent,
   type GoAiAgentInput,
+  type GoAiAgentMode,
 } from "../../lib/go-api";
+import { VoicePicker } from "./VoicePicker";
+
+const MODE_OPTIONS: { value: GoAiAgentMode; label: string }[] = [
+  { value: "pipeline", label: "Pipeline" },
+  { value: "realtime", label: "Realtime" },
+];
+
+const MODE_HINTS: Record<GoAiAgentMode, string> = {
+  pipeline: "Speech-to-text → LLM → text-to-speech, each provider swappable.",
+  realtime:
+    "One speech-to-speech model, lowest latency. Works on Twilio/Plivo calls today; FreeSWITCH/IVR calls need two-way audio.",
+};
 
 export function AiAgentsTab() {
   const [agents, setAgents] = useState<GoAiAgent[] | null>(null);
@@ -59,6 +75,7 @@ export function AiAgentsTab() {
     setDraft({
       id: 0,
       ownerExtension: "",
+      mode: "pipeline",
       name: "",
       greeting: "",
       language: "en",
@@ -69,6 +86,9 @@ export function AiAgentsTab() {
       temperature: 0.7,
       ttsProvider: GO_AI_AGENT_TTS_PROVIDERS[1],
       ttsVoice: "",
+      realtimeProvider: GO_AI_AGENT_REALTIME_PROVIDERS[0],
+      realtimeModel: "",
+      realtimeVoice: "",
       enabled: true,
       createdAt: "",
       updatedAt: "",
@@ -136,6 +156,7 @@ export function AiAgentsTab() {
                     <Bot className="h-4 w-4 shrink-0 text-cyan-500" />
                     <span className="truncate font-semibold">{a.name}</span>
                     <Badge variant="outline" className="text-[10px] uppercase">{a.language}</Badge>
+                    <Badge variant="outline" className="text-[10px]">{a.mode === "realtime" ? "Realtime" : "Pipeline"}</Badge>
                     <StatusBadge
                       label={a.enabled ? "Active" : "Paused"}
                       tone={a.enabled ? "success" : "neutral"}
@@ -145,15 +166,7 @@ export function AiAgentsTab() {
                   {a.greeting && (
                     <p className="line-clamp-1 text-xs italic text-muted-foreground">“{a.greeting}”</p>
                   )}
-                  <div className="flex flex-wrap gap-1.5">
-                    <Badge variant="secondary" className="gap-1 text-[10px]"><Mic className="h-2.5 w-2.5" /> {a.sttProvider}</Badge>
-                    <Badge variant="secondary" className="gap-1 text-[10px]">
-                      <Brain className="h-2.5 w-2.5" /> {a.llmProvider}{a.llmModel ? ` · ${a.llmModel}` : ""}
-                    </Badge>
-                    <Badge variant="secondary" className="gap-1 text-[10px]">
-                      <Volume2 className="h-2.5 w-2.5" /> {a.ttsProvider}{a.ttsVoice ? ` · ${a.ttsVoice}` : ""}
-                    </Badge>
-                  </div>
+                  <ProviderBadges agent={a} />
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   <Switch checked={a.enabled} onCheckedChange={() => void toggleEnabled(a)} aria-label="Toggle agent" />
@@ -192,6 +205,31 @@ export function AiAgentsTab() {
   );
 }
 
+function ProviderBadges({ agent: a }: { agent: GoAiAgent }) {
+  if (a.mode === "realtime") {
+    return (
+      <div className="flex flex-wrap gap-1.5">
+        <Badge variant="secondary" className="gap-1 text-[10px]">
+          <AudioLines className="h-2.5 w-2.5" /> {a.realtimeProvider}
+          {a.realtimeModel ? ` · ${a.realtimeModel}` : ""}
+          {a.realtimeVoice ? ` · ${a.realtimeVoice}` : ""}
+        </Badge>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      <Badge variant="secondary" className="gap-1 text-[10px]"><Mic className="h-2.5 w-2.5" /> {a.sttProvider}</Badge>
+      <Badge variant="secondary" className="gap-1 text-[10px]">
+        <Brain className="h-2.5 w-2.5" /> {a.llmProvider}{a.llmModel ? ` · ${a.llmModel}` : ""}
+      </Badge>
+      <Badge variant="secondary" className="gap-1 text-[10px]">
+        <Volume2 className="h-2.5 w-2.5" /> {a.ttsProvider}{a.ttsVoice ? ` · ${a.ttsVoice}` : ""}
+      </Badge>
+    </div>
+  );
+}
+
 function ChipSelect({ options, value, onChange }: { options: readonly string[]; value: string; onChange: (v: string) => void }) {
   return (
     <div className="flex flex-wrap gap-1.5">
@@ -225,6 +263,7 @@ function AgentDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const [mode, setMode] = useState<GoAiAgentMode>("pipeline");
   const [name, setName] = useState("");
   const [greeting, setGreeting] = useState("");
   const [language, setLanguage] = useState("en");
@@ -235,11 +274,15 @@ function AgentDialog({
   const [temperature, setTemperature] = useState("0.7");
   const [ttsProvider, setTtsProvider] = useState<string>(GO_AI_AGENT_TTS_PROVIDERS[1]);
   const [ttsVoice, setTtsVoice] = useState("");
+  const [realtimeProvider, setRealtimeProvider] = useState<string>(GO_AI_AGENT_REALTIME_PROVIDERS[0]);
+  const [realtimeModel, setRealtimeModel] = useState("");
+  const [realtimeVoice, setRealtimeVoice] = useState("");
   const [enabled, setEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!draft) return;
+    setMode(draft.mode || "pipeline");
     setName(draft.name);
     setGreeting(draft.greeting);
     setLanguage(draft.language || "en");
@@ -250,17 +293,28 @@ function AgentDialog({
     setTemperature(String(draft.temperature ?? 0.7));
     setTtsProvider(draft.ttsProvider || GO_AI_AGENT_TTS_PROVIDERS[1]);
     setTtsVoice(draft.ttsVoice);
+    setRealtimeProvider(draft.realtimeProvider || GO_AI_AGENT_REALTIME_PROVIDERS[0]);
+    setRealtimeModel(draft.realtimeModel ?? "");
+    setRealtimeVoice(draft.realtimeVoice ?? "");
     setEnabled(draft.enabled);
   }, [draft]);
 
+  const realtime = mode === "realtime";
   const tempNum = Number(temperature);
   const tempValid = Number.isFinite(tempNum) && tempNum >= 0 && tempNum <= 2;
-  const valid = name.trim() !== "" && tempValid;
+  const valid = name.trim() !== "" && (realtime || tempValid);
+
+  const pickTtsProvider = (provider: string) => {
+    if (provider === ttsProvider) return;
+    setTtsProvider(provider);
+    setTtsVoice("");
+  };
 
   const handleSave = async () => {
     if (!draft || saving || !valid) return;
     setSaving(true);
     const payload: GoAiAgentInput = {
+      mode,
       name: name.trim(),
       greeting: greeting.trim(),
       language: language.trim() || "en",
@@ -268,9 +322,12 @@ function AgentDialog({
       llmProvider,
       llmModel: llmModel.trim(),
       systemPrompt: systemPrompt.trim(),
-      temperature: tempNum,
+      temperature: tempValid ? tempNum : undefined,
       ttsProvider,
       ttsVoice: ttsVoice.trim(),
+      realtimeProvider,
+      realtimeModel: realtimeModel.trim(),
+      realtimeVoice: realtimeVoice.trim(),
       enabled,
     };
     try {
@@ -287,9 +344,12 @@ function AgentDialog({
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{creating ? "New AI voice agent" : "Edit AI voice agent"}</DialogTitle>
-          <DialogDescription>Configure persona, STT, LLM, and TTS providers.</DialogDescription>
+          <DialogDescription>Configure the persona and how the agent listens and speaks.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3.5 py-1">
+          <FormField label="Mode" hint={MODE_HINTS[mode]}>
+            <SegmentedTabs value={mode} options={MODE_OPTIONS} onChange={setMode} className="w-fit" />
+          </FormField>
           <FormField label="Agent name">
             <Input value={name} maxLength={120} placeholder="Front desk concierge" onChange={(e) => setName(e.target.value)} />
           </FormField>
@@ -300,28 +360,51 @@ function AgentDialog({
             <FormField label="Language">
               <Input value={language} maxLength={16} placeholder="en" onChange={(e) => setLanguage(e.target.value)} />
             </FormField>
-            <FormField label="Temperature" error={!tempValid ? "Must be 0–2" : undefined}>
-              <Input type="number" min={0} max={2} step={0.1} value={temperature} onChange={(e) => setTemperature(e.target.value)} />
-            </FormField>
+            {!realtime && (
+              <FormField label="Temperature" error={!tempValid ? "Must be 0–2" : undefined}>
+                <Input type="number" min={0} max={2} step={0.1} value={temperature} onChange={(e) => setTemperature(e.target.value)} />
+              </FormField>
+            )}
           </div>
-          <FormField label="Speech-to-text">
-            <ChipSelect options={GO_AI_AGENT_STT_PROVIDERS} value={sttProvider} onChange={setSttProvider} />
-          </FormField>
-          <FormField label="Language model">
-            <ChipSelect options={GO_AI_AGENT_LLM_PROVIDERS} value={llmProvider} onChange={setLlmProvider} />
-          </FormField>
-          <FormField label="Model ID">
-            <Input value={llmModel} maxLength={120} placeholder="gpt-4o-mini" onChange={(e) => setLlmModel(e.target.value)} />
-          </FormField>
           <FormField label="System prompt">
             <Textarea value={systemPrompt} maxLength={4000} rows={4} placeholder="You are a concise, friendly phone receptionist." onChange={(e) => setSystemPrompt(e.target.value)} />
           </FormField>
-          <FormField label="Text-to-speech">
-            <ChipSelect options={GO_AI_AGENT_TTS_PROVIDERS} value={ttsProvider} onChange={setTtsProvider} />
-          </FormField>
-          <FormField label="Voice ID">
-            <Input value={ttsVoice} maxLength={120} placeholder="aura-2-thalia-en" onChange={(e) => setTtsVoice(e.target.value)} />
-          </FormField>
+          {realtime ? (
+            <>
+              <FormField label="Realtime provider">
+                <ChipSelect options={GO_AI_AGENT_REALTIME_PROVIDERS} value={realtimeProvider} onChange={setRealtimeProvider} />
+              </FormField>
+              <FormField label="Model ID" hint="Empty uses the server default.">
+                <Input value={realtimeModel} maxLength={120} placeholder="Server default" onChange={(e) => setRealtimeModel(e.target.value)} />
+              </FormField>
+              <FormField label="Voice" hint="Pick a prebuilt voice or type another; empty uses the provider default.">
+                <ChipSelect options={GO_AI_AGENT_REALTIME_VOICES[realtimeProvider] ?? []} value={realtimeVoice} onChange={setRealtimeVoice} />
+                <Input value={realtimeVoice} maxLength={120} placeholder="Provider default" onChange={(e) => setRealtimeVoice(e.target.value)} />
+              </FormField>
+            </>
+          ) : (
+            <>
+              <FormField label="Speech-to-text">
+                <ChipSelect options={GO_AI_AGENT_STT_PROVIDERS} value={sttProvider} onChange={setSttProvider} />
+              </FormField>
+              <FormField label="Language model">
+                <ChipSelect options={GO_AI_AGENT_LLM_PROVIDERS} value={llmProvider} onChange={setLlmProvider} />
+              </FormField>
+              <FormField label="Model ID">
+                <Input value={llmModel} maxLength={120} placeholder="gpt-4o-mini" onChange={(e) => setLlmModel(e.target.value)} />
+              </FormField>
+              <FormField label="Text-to-speech">
+                <ChipSelect options={GO_AI_AGENT_TTS_PROVIDERS} value={ttsProvider} onChange={pickTtsProvider} />
+              </FormField>
+              <VoicePicker
+                provider={ttsProvider}
+                value={ttsVoice}
+                language={language.trim() || "en"}
+                sampleText={greeting}
+                onChange={setTtsVoice}
+              />
+            </>
+          )}
           <div className="rounded-lg border border-border/50 px-3 py-1.5">
             <ToggleRow label="Agent enabled" checked={enabled} onChange={setEnabled} />
           </div>

@@ -13,16 +13,16 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/cloudtrunk"
 	"github.com/enjoys-in/enjoys-voice/api/internal/config"
 	"github.com/enjoys-in/enjoys-voice/api/internal/database"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/tts"
 	"github.com/enjoys-in/enjoys-voice/api/internal/handler"
 	"github.com/enjoys-in/enjoys-voice/api/internal/middleware"
 	"github.com/enjoys-in/enjoys-voice/api/internal/models"
 	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
 	"github.com/enjoys-in/enjoys-voice/api/internal/router"
 	"github.com/enjoys-in/enjoys-voice/api/internal/service"
-	"github.com/enjoys-in/enjoys-voice/api/internal/smsrelay"
 	"github.com/enjoys-in/enjoys-voice/api/internal/sipsecret"
+	"github.com/enjoys-in/enjoys-voice/api/internal/smsrelay"
 	"github.com/enjoys-in/enjoys-voice/api/internal/token"
-	"github.com/enjoys-in/enjoys-voice/api/internal/tts"
 	"github.com/enjoys-in/enjoys-voice/api/internal/twilio"
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/postgres"
@@ -116,8 +116,13 @@ func main() {
 
 	// ─── TTS ─────────────────────────────────────────────
 	ttsDir := filepath.Join(cfg.IvrDir, "tts")
-	kokoro := tts.NewKokoro(cfg.Tts.KokoroURL, cfg.Tts.KokoroModel, cfg.Tts.Timeout)
-	ttsSvc := service.NewTtsService(kokoro, transcoder, valkey, ttsDir, cfg.Tts.Voice)
+	t := cfg.Tts
+	ttsSvc := service.NewTtsService(tts.Config{
+		KokoroURL: t.KokoroURL, KokoroModel: t.KokoroModel, Timeout: t.Timeout,
+		DeepgramKey: t.DeepgramKey, SarvamKey: t.SarvamKey,
+		SpeechmaticsKey: t.SpeechmaticsKey, SpeechmaticsURL: t.SpeechmaticsURL, SpeechmaticsRate: t.SpeechmaticsRate,
+		CartesiaKey: t.CartesiaKey, CartesiaVersion: t.CartesiaVersion, CartesiaModel: t.CartesiaModel,
+	}, t.Provider, t.Voice, transcoder, valkey, ttsDir)
 	ttsSvc.StartJanitor(context.Background(), time.Hour)
 
 	// ─── Services ────────────────────────────────────────
@@ -188,7 +193,7 @@ func main() {
 		Webhook:        handler.NewWebhookHandler(webhookSvc),
 		AiAgent:        handler.NewAiAgentHandler(aiAgentSvc),
 		Edge:           handler.NewEdgeHandler(edgeSvc, cfg.VoicemailDir),
-		Tts:            handler.NewTtsHandler(ttsSvc),
+		Tts:            handler.NewTtsHandler(ttsSvc, middleware.RateLimitBy(valkey, "tts-preview", 10, time.Minute, middleware.ByExtension)),
 		Transcript:     handler.NewTranscriptHandler(transcriptSvc),
 		SMSRelay:       handler.NewSMSRelayHandler(smsRelay),
 		Push:           handler.NewPushHandler(service.NewPushTokenService(repository.NewPushTokenRepository(db))),

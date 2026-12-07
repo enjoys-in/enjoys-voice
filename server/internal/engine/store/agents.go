@@ -8,17 +8,21 @@ import (
 
 // AgentProfile is an enabled AI voice agent's configuration.
 type AgentProfile struct {
-	ID           uint
-	Name         string
-	Greeting     string
-	Language     string
-	SttProvider  string
-	LlmProvider  string
-	LlmModel     string
-	SystemPrompt string
-	Temperature  float64
-	TtsProvider  string
-	TtsVoice     string
+	ID               uint
+	Name             string
+	Greeting         string
+	Language         string
+	Mode             string
+	RealtimeProvider string
+	RealtimeModel    string
+	RealtimeVoice    string
+	SttProvider      string
+	LlmProvider      string
+	LlmModel         string
+	SystemPrompt     string
+	Temperature      float64
+	TtsProvider      string
+	TtsVoice         string
 }
 
 type Agents struct {
@@ -31,7 +35,10 @@ func NewAgents(db *gorm.DB) *Agents { return &Agents{db: db} }
 func (a *Agents) Get(ctx context.Context, id uint) (*AgentProfile, error) {
 	var p AgentProfile
 	res := a.db.WithContext(ctx).Raw(`
-		SELECT id, name, COALESCE(greeting, '') AS greeting, language, stt_provider, llm_provider, llm_model,
+		SELECT id, name, COALESCE(greeting, '') AS greeting, language,
+		       COALESCE(mode, 'pipeline') AS mode, COALESCE(realtime_provider, '') AS realtime_provider,
+		       COALESCE(realtime_model, '') AS realtime_model, COALESCE(realtime_voice, '') AS realtime_voice,
+		       stt_provider, llm_provider, llm_model,
 		       COALESCE(system_prompt, '') AS system_prompt, temperature,
 		       tts_provider, COALESCE(tts_voice, '') AS tts_voice
 		  FROM ai_agents WHERE id = ? AND enabled`, id).Scan(&p)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/tts"
 	"github.com/enjoys-in/enjoys-voice/api/internal/models"
 	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
 )
@@ -291,11 +292,23 @@ type TranscriptService interface {
 }
 
 type TtsService interface {
-	// Render returns the IVR-sound-dir relative path of the cached prompt.
-	// Ephemeral renders (per-call ${var} text) expire after an hour.
-	Render(ctx context.Context, text, voice string, ephemeral bool) (string, error)
+	// Render returns the IVR-sound-dir relative path of the cached prompt;
+	// an empty provider or voice is the workspace default. Ephemeral renders
+	// (per-call ${var} text) expire after an hour.
+	Render(ctx context.Context, text, provider, voice string, ephemeral bool) (string, error)
+	// Preview synthesizes a short sample as WAV, without caching it.
+	Preview(ctx context.Context, text, provider, voice, language string) ([]byte, error)
+	Providers() []TtsProvider
+	// Voices lists a provider's voices, cached for a few minutes.
+	Voices(ctx context.Context, provider string) ([]tts.Voice, error)
 	PrewarmGraph(graph models.JSONB)
 	StartJanitor(ctx context.Context, every time.Duration)
+}
+
+// TtsProvider is a text-to-speech provider and whether it has credentials.
+type TtsProvider struct {
+	ID         string `json:"id"`
+	Configured bool   `json:"configured"`
 }
 
 type AuditService interface {

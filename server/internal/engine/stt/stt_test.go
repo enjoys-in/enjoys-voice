@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -187,9 +188,48 @@ func TestSpeechmaticsRefused(t *testing.T) {
 	}
 }
 
+func TestCartesia(t *testing.T) {
+	var query url.Values
+	var key string
+	var received int
+	var end map[string]any
+	u := fakeService(t, func(r *http.Request, c *websocket.Conn) {
+		query, key = r.URL.Query(), r.Header.Get("X-API-Key")
+		ctx := r.Context()
+		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"connected","request_id":"r"}`))
+		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"turn.start","turn_id":1}`))
+		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"turn.update","transcript":"I need to"}`))
+		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"turn.eager_end","transcript":"I need to cancel"}`))
+		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"turn.end","transcript":"I need to cancel."}`))
+		_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"turn.end","transcript":""}`))
+		received, end = audioUntilText(ctx, c)
+		if end["type"] == "close" {
+			_ = c.Write(ctx, websocket.MessageText, []byte(`{"type":"turn.end","transcript":" Thanks. "}`))
+		}
+		c.Close(websocket.StatusNormalClosure, "")
+	})
+	got := run(t, &Cartesia{Key: "ck", URL: u}, 3)
+	if strings.Join(got, "|") != "I need to cancel.|Thanks." {
+		t.Fatalf("finals %q", got)
+	}
+	if key != "ck" || received != 3 {
+		t.Fatalf("key %q frames %d", key, received)
+	}
+	want := url.Values{"model": {"ink-2"}, "encoding": {"pcm_s16le"}, "sample_rate": {"8000"}, "cartesia_version": {"2026-08-14"}}
+	if query.Encode() != want.Encode() {
+		t.Fatalf("query %s", query.Encode())
+	}
+}
+
 func TestNew(t *testing.T) {
 	if _, err := New("deepgram", Config{}); !errors.Is(err, ErrNotConfigured) {
 		t.Fatalf("deepgram without key: %v", err)
+	}
+	if _, err := New("cartesia", Config{}); !errors.Is(err, ErrNotConfigured) {
+		t.Fatalf("cartesia without key: %v", err)
+	}
+	if p, err := New("cartesia", Config{CartesiaKey: "k", CartesiaModel: "ink-preview"}); err != nil || p.(*Cartesia).Model != "ink-preview" {
+		t.Fatalf("cartesia %v", err)
 	}
 	if _, err := New("whisperx", Config{}); err == nil {
 		t.Fatal("unknown provider")

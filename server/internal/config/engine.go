@@ -79,6 +79,15 @@ type MediaStreamConfig struct {
 	SarvamKey           string
 	SpeechmaticsTTSURL  string
 	SpeechmaticsTTSRate int
+	// Cartesia serves both TTS (Sonic) and STT (Ink); empty models and
+	// version use the provider package defaults.
+	CartesiaKey      string
+	CartesiaVersion  string
+	CartesiaTTSModel string
+	CartesiaSTTModel string
+	// GeminiLiveModel is the speech-to-speech model for realtime agents
+	// (reuses GeminiKey); empty uses the package default.
+	GeminiLiveModel string
 }
 
 // TranscriptionConfig points at an OpenAI-compatible faster-whisper server.
@@ -289,6 +298,11 @@ func LoadEngine() EngineConfig {
 			SarvamKey:           getEnv("SARVAM_API_KEY", ""),
 			SpeechmaticsTTSURL:  getEnv("SPEECHMATICS_TTS_URL", ""),
 			SpeechmaticsTTSRate: getEnvInt("SPEECHMATICS_TTS_SAMPLE_RATE", 16000),
+			CartesiaKey:         getEnv("CARTESIA_API_KEY", ""),
+			CartesiaVersion:     getEnv("CARTESIA_VERSION", ""),
+			CartesiaTTSModel:    getEnv("CARTESIA_TTS_MODEL", ""),
+			CartesiaSTTModel:    getEnv("CARTESIA_STT_MODEL", ""),
+			GeminiLiveModel:     getEnv("GEMINI_LIVE_MODEL", ""),
 		},
 		Webhooks: WebhooksConfig{
 			AllowPrivate: getEnvBool("WEBHOOK_ALLOW_PRIVATE", false),

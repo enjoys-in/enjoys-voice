@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,25 +11,33 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/audio"
 	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/tts"
 	"github.com/enjoys-in/enjoys-voice/api/internal/models"
-	"github.com/enjoys-in/enjoys-voice/api/internal/tts"
 	"golang.org/x/sync/singleflight"
 )
 
 var (
 	ErrTtsEmptyText    = errors.New("text is required")
-	ErrTtsTextTooLong  = fmt.Errorf("text exceeds %d characters", maxTtsChars)
+	ErrTtsTextTooLong  = errors.New("text is too long")
 	ErrTtsInvalidVoice = errors.New("invalid voice")
+	errTtsNoAudio      = errors.New("text-to-speech provider returned no audio")
 )
 
 const (
 	maxTtsChars     = 1000
+	maxPreviewChars = 300
 	ttsRenderBudget = 60 * time.Second
 	ttsSubdir       = "tts"
+	// ttsRate is the FreeSWITCH prompt rate (audio.Transcoder), which every
+	// provider can render to.
+	ttsRate      = 16000
+	ttsVoicesTTL = 5 * time.Minute
 
 	// Cache-entry lifetimes. The Node engine renews ttsStaticTTL on every play
 	// (keep in sync with src/services/tts/prompt-cache.ts); ephemeral renders
@@ -44,46 +53,53 @@ var (
 )
 
 type ttsService struct {
-	synth      tts.Synthesizer
+	cfg        tts.Config
+	provider   string
+	voice      string
 	transcoder *audio.Transcoder
 	cache      cache.Cache
 	dir        string
-	voice      string
 	inflight   singleflight.Group
+
+	mu     sync.Mutex
+	voices map[string]voiceList
+}
+
+type voiceList struct {
+	list    []tts.Voice
+	expires time.Time
 }
 
 // NewTtsService renders prompts into dir (the "tts" folder under the
 // FreeSWITCH-readable IVR sound dir) and indexes them in the shared cache.
-func NewTtsService(synth tts.Synthesizer, transcoder *audio.Transcoder, c cache.Cache, dir, voice string) TtsService {
-	return &ttsService{synth: synth, transcoder: transcoder, cache: c, dir: dir, voice: voice}
+// provider (Kokoro when empty) is the workspace default; voice is Kokoro's.
+func NewTtsService(cfg tts.Config, provider, voice string, transcoder *audio.Transcoder, c cache.Cache, dir string) TtsService {
+	cfg.Rate = ttsRate
+	return &ttsService{cfg: cfg, provider: cmp.Or(provider, "kokoro"), voice: voice, transcoder: transcoder,
+		cache: c, dir: dir, voices: map[string]voiceList{}}
 }
 
-func (s *ttsService) Render(ctx context.Context, text, voice string, ephemeral bool) (string, error) {
-	text = normalizeSpeech(text)
-	if text == "" {
-		return "", ErrTtsEmptyText
+func (s *ttsService) Render(ctx context.Context, text, provider, voice string, ephemeral bool) (string, error) {
+	text, err := speechText(text, maxTtsChars)
+	if err != nil {
+		return "", err
 	}
-	if len([]rune(text)) > maxTtsChars {
-		return "", ErrTtsTextTooLong
+	if provider, voice, err = s.choose(provider, voice); err != nil {
+		return "", err
 	}
-	if voice == "" {
-		voice = s.voice
-	}
-	if !ttsVoicePattern.MatchString(voice) {
-		return "", ErrTtsInvalidVoice
-	}
-	if !s.synth.Enabled() {
-		return "", tts.ErrDisabled
+	synth, err := tts.New(provider, voice, "", s.cfg)
+	if err != nil {
+		return "", err
 	}
 
-	hash := cache.TtsHash(voice, text)
+	hash := cache.TtsHashFor(provider, voice, text)
 	name := hash + ".wav"
 	rel := ttsSubdir + "/" + name
 
-	_, err, _ := s.inflight.Do(hash, func() (any, error) {
+	_, err, _ = s.inflight.Do(hash, func() (any, error) {
 		dst := filepath.Join(s.dir, name)
 		if _, err := os.Stat(dst); err != nil {
-			if err := s.synthesize(ctx, text, voice, dst); err != nil {
+			if err := s.synthesize(ctx, synth, text, dst); err != nil {
 				return nil, err
 			}
 		}
@@ -96,8 +112,68 @@ func (s *ttsService) Render(ctx context.Context, text, voice string, ephemeral b
 	return rel, nil
 }
 
+func (s *ttsService) Preview(ctx context.Context, text, provider, voice, language string) ([]byte, error) {
+	text, err := speechText(text, maxPreviewChars)
+	if err != nil {
+		return nil, err
+	}
+	if provider, voice, err = s.choose(provider, voice); err != nil {
+		return nil, err
+	}
+	synth, err := tts.New(provider, voice, language, s.cfg)
+	if err != nil {
+		return nil, err
+	}
+	pcm, err := synth.Synthesize(ctx, text)
+	if err != nil {
+		return nil, err
+	}
+	if len(pcm) == 0 {
+		return nil, errTtsNoAudio
+	}
+	return tts.WAV(pcm, ttsRate), nil
+}
+
+func (s *ttsService) Providers() []TtsProvider {
+	out := make([]TtsProvider, len(tts.Providers))
+	for i, id := range tts.Providers {
+		out[i] = TtsProvider{ID: id, Configured: s.cfg.Check(id) == nil}
+	}
+	return out
+}
+
+func (s *ttsService) Voices(ctx context.Context, provider string) ([]tts.Voice, error) {
+	provider = cmp.Or(provider, s.provider)
+	s.mu.Lock()
+	cached, ok := s.voices[provider]
+	s.mu.Unlock()
+	if ok && time.Now().Before(cached.expires) {
+		return cached.list, nil
+	}
+	list, err := tts.Voices(ctx, provider, s.cfg)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.voices[provider] = voiceList{list: list, expires: time.Now().Add(ttsVoicesTTL)}
+	s.mu.Unlock()
+	return list, nil
+}
+
+// choose fills in the workspace default provider, and Kokoro's default voice.
+func (s *ttsService) choose(provider, voice string) (string, string, error) {
+	provider = cmp.Or(provider, s.provider)
+	if provider == "kokoro" {
+		voice = cmp.Or(voice, s.voice)
+	}
+	if voice != "" && !ttsVoicePattern.MatchString(voice) {
+		return "", "", ErrTtsInvalidVoice
+	}
+	return provider, voice, nil
+}
+
 func (s *ttsService) PrewarmGraph(graph models.JSONB) {
-	if !s.synth.Enabled() {
+	if s.cfg.Check(s.provider) != nil {
 		return
 	}
 	texts := speechTexts(graph)
@@ -106,7 +182,7 @@ func (s *ttsService) PrewarmGraph(graph models.JSONB) {
 	}
 	go func() {
 		for _, text := range texts {
-			if _, err := s.Render(context.Background(), text, "", false); err != nil {
+			if _, err := s.Render(context.Background(), text, "", "", false); err != nil {
 				log.Printf("tts prewarm: %v", err)
 			}
 		}
@@ -173,13 +249,16 @@ func (s *ttsService) sweep(ctx context.Context) int {
 	return removed
 }
 
-func (s *ttsService) synthesize(ctx context.Context, text, voice, dst string) error {
+func (s *ttsService) synthesize(ctx context.Context, synth tts.Synthesizer, text, dst string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ttsRenderBudget)
 	defer cancel()
 
-	data, err := s.synth.Synthesize(ctx, text, voice)
+	pcm, err := synth.Synthesize(ctx, text)
 	if err != nil {
 		return err
+	}
+	if len(pcm) == 0 {
+		return errTtsNoAudio
 	}
 
 	raw, err := os.CreateTemp(s.dir, ".raw-*.wav")
@@ -187,7 +266,7 @@ func (s *ttsService) synthesize(ctx context.Context, text, voice, dst string) er
 		return err
 	}
 	defer os.Remove(raw.Name())
-	if _, err := raw.Write(data); err != nil {
+	if _, err := raw.Write(tts.WAV(pcm, ttsRate)); err != nil {
 		raw.Close()
 		return err
 	}
@@ -208,6 +287,18 @@ func (s *ttsService) synthesize(ctx context.Context, text, voice, dst string) er
 
 func normalizeSpeech(text string) string {
 	return strings.Join(strings.Fields(text), " ")
+}
+
+// speechText normalizes text and checks it is at most limit characters.
+func speechText(text string, limit int) (string, error) {
+	text = normalizeSpeech(text)
+	if text == "" {
+		return "", ErrTtsEmptyText
+	}
+	if utf8.RuneCountInString(text) > limit {
+		return "", fmt.Errorf("%w (max %d characters)", ErrTtsTextTooLong, limit)
+	}
+	return text, nil
 }
 
 // speechTexts collects every TTS prompt ({mode:"tts", text}) from a flow graph's node data.

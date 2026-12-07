@@ -20,7 +20,7 @@ func parseWAV(b []byte) (pcm, error) {
 	}
 	out := pcm{rate: 8000, channels: 1}
 	bits := 16
-	for off := 12; off+8 <= len(b); {
+	for off := 12; off+8 <= len(b) && out.data == nil; {
 		id, size := string(b[off:off+4]), int(binary.LittleEndian.Uint32(b[off+4:]))
 		body := off + 8
 		switch id {
@@ -44,9 +44,9 @@ func parseWAV(b []byte) (pcm, error) {
 	return out, nil
 }
 
-// to8k mixes to mono and resamples to 8 kHz by linear interpolation, which
+// resample mixes to mono and converts to rate by linear interpolation, which
 // is enough for speech.
-func (a pcm) to8k() []byte {
+func (a pcm) resample(rate int) []byte {
 	mono := a.data
 	if a.channels > 1 {
 		frames := len(a.data) / (2 * a.channels)
@@ -60,10 +60,10 @@ func (a pcm) to8k() []byte {
 		}
 	}
 	in := len(mono) / 2
-	if a.rate == 8000 || a.rate <= 0 || in == 0 {
+	if a.rate == rate || a.rate <= 0 || rate <= 0 || in == 0 {
 		return mono[:in*2]
 	}
-	n := max(1, int(int64(in)*8000/int64(a.rate)))
+	n := max(1, int(int64(in)*int64(rate)/int64(a.rate)))
 	out := make([]byte, n*2)
 	ratio := float64(in-1) / float64(max(1, n-1))
 	for i := range n {
@@ -77,4 +77,22 @@ func (a pcm) to8k() []byte {
 		binary.LittleEndian.PutUint16(out[i*2:], uint16(int16(s0+(s1-s0)*(pos-float64(idx)))))
 	}
 	return out
+}
+
+// WAV wraps 16-bit mono PCM at rate in a RIFF/WAVE header.
+func WAV(data []byte, rate int) []byte {
+	b := make([]byte, 44, 44+len(data))
+	copy(b, "RIFF")
+	binary.LittleEndian.PutUint32(b[4:], uint32(36+len(data)))
+	copy(b[8:], "WAVEfmt ")
+	binary.LittleEndian.PutUint32(b[16:], 16)
+	binary.LittleEndian.PutUint16(b[20:], 1)
+	binary.LittleEndian.PutUint16(b[22:], 1)
+	binary.LittleEndian.PutUint32(b[24:], uint32(rate))
+	binary.LittleEndian.PutUint32(b[28:], uint32(rate*2))
+	binary.LittleEndian.PutUint16(b[32:], 2)
+	binary.LittleEndian.PutUint16(b[34:], 16)
+	copy(b[36:], "data")
+	binary.LittleEndian.PutUint32(b[40:], uint32(len(data)))
+	return append(b, data...)
 }

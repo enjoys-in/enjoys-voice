@@ -322,6 +322,12 @@ func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool
 			protected.GET("/routing-prompts", h.Schedule.GetPrompts)
 			protected.PUT("/routing-prompts", h.Schedule.SavePrompts)
 
+			// Text-to-speech choices for IVR prompts. Previews are throttled
+			// per extension: cloud providers bill for them.
+			protected.GET("/tts/providers", h.Tts.Providers)
+			protected.GET("/tts/voices", h.Tts.Voices)
+			protected.POST("/tts/preview", h.Tts.PreviewLimit, h.Tts.Preview)
+
 			// Sounds (upload). A user reads only their own uploaded sounds.
 			protected.POST("/sounds/upload", h.Sound.Upload)
 			protected.GET("/sounds/:ext", selfOrAdmin, h.Sound.GetByExtension)

@@ -94,11 +94,11 @@ export function refreshAccessToken(): Promise<string | null> {
   return refreshInFlight;
 }
 
-async function rawGoRequest<T>(
+async function goFetch(
   endpoint: string,
   options: RequestInit = {},
   retryOn401 = true
-): Promise<T> {
+): Promise<Response> {
   const { token } = authTokens();
   // Multipart uploads must NOT carry a JSON Content-Type — the browser sets the
   // multipart boundary itself when the body is FormData.
@@ -119,7 +119,7 @@ async function rawGoRequest<T>(
   if (res.status === 401 && retryOn401) {
     const newToken = await refreshAccessToken();
     if (newToken) {
-      return rawGoRequest<T>(endpoint, options, false);
+      return goFetch(endpoint, options, false);
     }
     // Refresh failed → session is dead; clear it.
     if (typeof window !== "undefined") {
@@ -127,6 +127,16 @@ async function rawGoRequest<T>(
       useAuthStore.getState().logout();
     }
   }
+
+  return res;
+}
+
+async function rawGoRequest<T>(
+  endpoint: string,
+  options: RequestInit = {},
+  retryOn401 = true
+): Promise<T> {
+  const res = await goFetch(endpoint, options, retryOn401);
 
   let body: GoEnvelope<T> | null = null;
   try {
@@ -141,6 +151,14 @@ async function rawGoRequest<T>(
   }
 
   return body.data;
+}
+
+/** For endpoints that answer with raw bytes; errors still arrive as the JSON envelope. */
+async function goBlobRequest(endpoint: string, options: RequestInit = {}): Promise<Blob> {
+  const res = await goFetch(endpoint, options);
+  if (res.ok) return res.blob();
+  const body = (await res.json().catch(() => null)) as GoEnvelope<unknown> | null;
+  throw new GoApiError(res.status, body?.message || res.statusText || "Request failed", body);
 }
 
 /**
@@ -774,16 +792,26 @@ export interface GoWebhookInput {
 
 // ─── AI voice agents (per-user configurable speech agents) ──────────
 
+/** Pipeline = STT → LLM → TTS; realtime = one speech-to-speech model session. */
+export const GO_AI_AGENT_MODES = ["pipeline", "realtime"] as const;
 /** Selectable speech-to-text providers for an AI agent. */
-export const GO_AI_AGENT_STT_PROVIDERS = ["speechmatics", "deepgram", "vosk"] as const;
+export const GO_AI_AGENT_STT_PROVIDERS = ["speechmatics", "deepgram", "vosk", "cartesia"] as const;
 /** Selectable LLM providers for an AI agent. */
 export const GO_AI_AGENT_LLM_PROVIDERS = ["openai", "gemini"] as const;
 /** Selectable text-to-speech providers for an AI agent. */
-export const GO_AI_AGENT_TTS_PROVIDERS = ["sarvam", "deepgram", "speechmatics"] as const;
+export const GO_AI_AGENT_TTS_PROVIDERS = ["sarvam", "deepgram", "speechmatics", "cartesia"] as const;
+/** Selectable speech-to-speech providers for a realtime agent. */
+export const GO_AI_AGENT_REALTIME_PROVIDERS = ["gemini"] as const;
+/** Prebuilt voices per realtime provider (free text is still accepted). */
+export const GO_AI_AGENT_REALTIME_VOICES: Record<string, readonly string[]> = {
+  gemini: ["Puck", "Charon", "Kore", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr"],
+};
 
+export type GoAiAgentMode = (typeof GO_AI_AGENT_MODES)[number];
 export type GoAiAgentSttProvider = (typeof GO_AI_AGENT_STT_PROVIDERS)[number];
 export type GoAiAgentLlmProvider = (typeof GO_AI_AGENT_LLM_PROVIDERS)[number];
 export type GoAiAgentTtsProvider = (typeof GO_AI_AGENT_TTS_PROVIDERS)[number];
+export type GoAiAgentRealtimeProvider = (typeof GO_AI_AGENT_REALTIME_PROVIDERS)[number];
 
 /** A per-user AI voice agent (owner-scoped). Provider API keys are NOT stored
  * here — they live server-side in the engine's env — so this view has no
@@ -791,6 +819,7 @@ export type GoAiAgentTtsProvider = (typeof GO_AI_AGENT_TTS_PROVIDERS)[number];
 export interface GoAiAgent {
   id: number;
   ownerExtension: string;
+  mode: GoAiAgentMode;
   name: string;
   /** Spoken greeting the agent opens the call with. */
   greeting: string;
@@ -807,6 +836,12 @@ export interface GoAiAgent {
   ttsProvider: string;
   /** Provider-specific voice id (empty = provider default). */
   ttsVoice: string;
+  /** Realtime mode only; STT / LLM / TTS are ignored there. */
+  realtimeProvider: string;
+  /** Empty = server default model. */
+  realtimeModel: string;
+  /** Empty = provider default voice. */
+  realtimeVoice: string;
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
@@ -814,6 +849,7 @@ export interface GoAiAgent {
 
 /** Partial create/update of an AI voice agent. Only sent fields are applied. */
 export interface GoAiAgentInput {
+  mode?: GoAiAgentMode;
   name?: string;
   greeting?: string;
   language?: string;
@@ -824,7 +860,34 @@ export interface GoAiAgentInput {
   temperature?: number;
   ttsProvider?: string;
   ttsVoice?: string;
+  realtimeProvider?: string;
+  realtimeModel?: string;
+  realtimeVoice?: string;
   enabled?: boolean;
+}
+
+// ─── Text-to-speech (standalone speech layer) ──────────
+
+export type GoTtsProviderId = "kokoro" | "cartesia" | "deepgram" | "sarvam" | "speechmatics";
+
+export interface GoTtsProvider {
+  id: GoTtsProviderId;
+  /** False when the server has no API key / endpoint for it. */
+  configured: boolean;
+}
+
+export interface GoTtsVoice {
+  id: string;
+  name: string;
+  language?: string;
+  gender?: string;
+}
+
+export interface GoTtsPreviewInput {
+  text: string;
+  provider: string;
+  voice: string;
+  language: string;
 }
 
 // ─── Routing schedules (business hours + per-user availability) ──────────
@@ -1534,6 +1597,23 @@ export const goApi = {
       return goRequest<unknown>(`/ai-agents/${id}`, {
         method: "DELETE",
       }).then(() => undefined);
+    },
+  },
+
+  // Standalone TTS: provider status, voice catalogs and rate-limited previews.
+  tts: {
+    providers(): Promise<GoTtsProvider[]> {
+      return goRequest<GoTtsProvider[]>(`/tts/providers`);
+    },
+    voices(provider: string): Promise<GoTtsVoice[]> {
+      return goRequest<GoTtsVoice[]>(`/tts/voices?provider=${encodeURIComponent(provider)}`);
+    },
+    /** WAV bytes; throws GoApiError (429 rate-limited, 503 provider not configured). */
+    preview(input: GoTtsPreviewInput): Promise<Blob> {
+      return goBlobRequest(`/tts/preview`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
     },
   },
 

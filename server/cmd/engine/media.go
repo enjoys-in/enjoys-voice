@@ -9,6 +9,7 @@ import (
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/config"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/agent"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/agent/realtime"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/llm"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/mediastream"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
@@ -31,6 +32,7 @@ func newMediaPipeline(cfg config.EngineConfig, db *gorm.DB, rdb *redis.Client, t
 	sttCfg := stt.Config{
 		VoskURL: ms.VoskURL, DeepgramKey: ms.DeepgramKey, DeepgramModel: ms.DeepgramModel,
 		SpeechmaticsKey: ms.SpeechmaticsKey, SpeechmaticsURL: ms.SpeechmaticsURL,
+		CartesiaKey: ms.CartesiaKey, CartesiaVersion: ms.CartesiaVersion, CartesiaModel: ms.CartesiaSTTModel,
 	}
 	lines := &mediastream.Lines{Store: store.NewTranscripts(db), RDB: rdb, Log: log}
 	taps := &mediastream.Taps{}
@@ -40,10 +42,12 @@ func newMediaPipeline(cfg config.EngineConfig, db *gorm.DB, rdb *redis.Client, t
 		STT:      sttCfg,
 		Keys:     llm.Keys{OpenAI: ms.OpenAIKey, Gemini: ms.GeminiKey},
 		TTS: tts.Config{DeepgramKey: ms.DeepgramKey, SarvamKey: ms.SarvamKey, SpeechmaticsKey: ms.SpeechmaticsKey,
-			SpeechmaticsURL: ms.SpeechmaticsTTSURL, SpeechmaticsRate: ms.SpeechmaticsTTSRate},
-		Lines: lines,
-		Taps:  taps,
-		Log:   log.With("component", "agent"),
+			SpeechmaticsURL: ms.SpeechmaticsTTSURL, SpeechmaticsRate: ms.SpeechmaticsTTSRate,
+			CartesiaKey: ms.CartesiaKey, CartesiaVersion: ms.CartesiaVersion, CartesiaModel: ms.CartesiaTTSModel},
+		Realtime: realtime.Config{GeminiKey: ms.GeminiKey, GeminiModel: ms.GeminiLiveModel},
+		Lines:    lines,
+		Taps:     taps,
+		Log:      log.With("component", "agent"),
 	}
 	handlers := map[string]mediastream.Handler{"log": &mediastream.Log{Log: log}, "ai": agents, "bridge": bridge}
 

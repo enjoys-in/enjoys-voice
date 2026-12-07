@@ -1,31 +1,66 @@
 package service
 
 import (
-	"strconv"
 	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/audio"
 	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/tts"
 	"github.com/enjoys-in/enjoys-voice/api/internal/models"
 )
 
-type fakeSynth struct {
-	mu    sync.Mutex
-	calls int
+// fakeProvider answers every request with reply and counts them.
+type fakeProvider struct {
+	mu     sync.Mutex
+	calls  int
+	paths  []string
+	voices []string
 }
 
-func (f *fakeSynth) Enabled() bool { return true }
-
-func (f *fakeSynth) Synthesize(context.Context, string, string) ([]byte, error) {
+func (f *fakeProvider) count() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls++
-	return []byte("RIFF0000WAVEdata"), nil
+	return f.calls
+}
+
+func fakeServer(t *testing.T, reply []byte) (*fakeProvider, string) {
+	f := &fakeProvider{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Voice string `json:"voice"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		f.calls++
+		f.paths, f.voices = append(f.paths, r.URL.Path), append(f.voices, body.Voice)
+		f.mu.Unlock()
+		_, _ = w.Write(reply)
+	}))
+	t.Cleanup(srv.Close)
+	return f, srv.URL
+}
+
+// kokoro serves 0.1 s of 24 kHz speech.
+func kokoro(t *testing.T) (*fakeProvider, tts.Config) {
+	f, u := fakeServer(t, tts.WAV(make([]byte, 4800), 24000))
+	return f, tts.Config{KokoroURL: u}
+}
+
+func newTts(cfg tts.Config, dir string) (*ttsService, *memCache) {
+	kv := &memCache{data: map[string]string{}}
+	return NewTtsService(cfg, "", "af_heart", audio.NewTranscoder(""), kv, dir).(*ttsService), kv
 }
 
 type memCache struct {
@@ -84,17 +119,26 @@ func TestTtsHashMatchesNodeEngine(t *testing.T) {
 	}
 }
 
+func TestTtsHashForKeepsKokoroHashes(t *testing.T) {
+	legacy := cache.TtsHash("af_heart", "Hi")
+	if cache.TtsHashFor("", "af_heart", "Hi") != legacy || cache.TtsHashFor("kokoro", "af_heart", "Hi") != legacy {
+		t.Fatal("Kokoro prompts rendered before providers existed must keep their files")
+	}
+	if got := cache.TtsHashFor("cartesia", "af_heart", "Hi"); got == legacy || got != cache.TtsHash("cartesia:af_heart", "Hi") {
+		t.Fatal("other providers hash provider:voice")
+	}
+}
+
 func TestRenderCachesAndReusesFile(t *testing.T) {
 	dir := t.TempDir()
-	synth := &fakeSynth{}
-	kv := &memCache{data: map[string]string{}}
-	svc := NewTtsService(synth, audio.NewTranscoder(""), kv, dir, "af_heart")
+	k, cfg := kokoro(t)
+	svc, kv := newTts(cfg, dir)
 
-	first, err := svc.Render(context.Background(), "  Welcome   to Enjoys Voice. ", "", false)
+	first, err := svc.Render(context.Background(), "  Welcome   to Enjoys Voice. ", "", "", false)
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
-	second, err := svc.Render(context.Background(), "Welcome to Enjoys Voice.", "af_heart", false)
+	second, err := svc.Render(context.Background(), "Welcome to Enjoys Voice.", "kokoro", "af_heart", false)
 	if err != nil {
 		t.Fatalf("render again: %v", err)
 	}
@@ -104,26 +148,60 @@ func TestRenderCachesAndReusesFile(t *testing.T) {
 	if first != wantRel || second != wantRel {
 		t.Fatalf("paths = %q, %q; want %q", first, second, wantRel)
 	}
-	if synth.calls != 1 {
-		t.Fatalf("synthesized %d times, want 1", synth.calls)
+	if k.count() != 1 || k.voices[0] != "af_heart" {
+		t.Fatalf("synthesized %d times (%v), want once", k.count(), k.voices)
 	}
-	if _, err := os.Stat(filepath.Join(dir, hash+".wav")); err != nil {
-		t.Fatalf("cached file missing: %v", err)
+	b, err := os.ReadFile(filepath.Join(dir, hash+".wav"))
+	if err != nil || len(b) < 44 || binary.LittleEndian.Uint32(b[24:]) != 16000 {
+		t.Fatalf("cached file must be a 16 kHz WAV: %v", err)
 	}
 	if kv.data[cache.TtsKey(hash)] != wantRel {
 		t.Fatalf("cache entry = %q", kv.data[cache.TtsKey(hash)])
 	}
 }
 
+func TestRenderWithProvider(t *testing.T) {
+	sm, u := fakeServer(t, make([]byte, 3200))
+	svc, kv := newTts(tts.Config{SpeechmaticsKey: "k", SpeechmaticsURL: u, SpeechmaticsRate: 16000}, t.TempDir())
+	ctx := context.Background()
+
+	rel, err := svc.Render(ctx, "Hello", "speechmatics", "megan", false)
+	hash := cache.TtsHashFor("speechmatics", "megan", "Hello")
+	if err != nil || rel != "tts/"+hash+".wav" || sm.paths[0] != "/megan" {
+		t.Fatalf("%q %v %v", rel, err, sm.paths)
+	}
+	if _, ok := kv.data[cache.TtsKey(hash)]; !ok {
+		t.Fatal("render not indexed")
+	}
+
+	for name, tc := range map[string]struct {
+		provider string
+		want     error
+	}{
+		"default kokoro without KOKORO_URL": {"", tts.ErrNotConfigured},
+		"cartesia without a key":            {"cartesia", tts.ErrNotConfigured},
+		"unknown":                           {"polly", tts.ErrUnknownProvider},
+	} {
+		if _, err := svc.Render(ctx, "Hello", tc.provider, "", false); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestRenderRejectsBadInput(t *testing.T) {
-	svc := NewTtsService(&fakeSynth{}, audio.NewTranscoder(""), &memCache{data: map[string]string{}}, t.TempDir(), "af_heart")
-	cases := map[string]struct{ text, voice string }{
-		"empty":     {"   ", ""},
-		"bad voice": {"hello", "../etc"},
+	_, cfg := kokoro(t)
+	svc, _ := newTts(cfg, t.TempDir())
+	cases := map[string]struct {
+		text, voice string
+		want        error
+	}{
+		"empty":     {"   ", "", ErrTtsEmptyText},
+		"bad voice": {"hello", "../etc", ErrTtsInvalidVoice},
+		"too long":  {strings.Repeat("a", maxTtsChars+1), "", ErrTtsTextTooLong},
 	}
 	for name, tc := range cases {
-		if _, err := svc.Render(context.Background(), tc.text, tc.voice, false); err == nil {
-			t.Errorf("%s: expected error", name)
+		if _, err := svc.Render(context.Background(), tc.text, "", tc.voice, false); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
@@ -142,21 +220,21 @@ func TestSpeechTextsCollectsTtsPrompts(t *testing.T) {
 }
 
 func TestRenderLifetimes(t *testing.T) {
-	kv := &memCache{data: map[string]string{}}
-	svc := NewTtsService(&fakeSynth{}, audio.NewTranscoder(""), kv, t.TempDir(), "af_heart")
+	_, cfg := kokoro(t)
+	svc, kv := newTts(cfg, t.TempDir())
 	ctx := context.Background()
 
-	if _, err := svc.Render(ctx, "Your balance is 42", "", true); err != nil {
+	if _, err := svc.Render(ctx, "Your balance is 42", "", "", true); err != nil {
 		t.Fatal(err)
 	}
 	if got := kv.ttl[cache.TtsKey(cache.TtsHash("af_heart", "Your balance is 42"))]; got != ttsEphemeralTTL {
 		t.Fatalf("ephemeral ttl = %v", got)
 	}
 
-	if _, err := svc.Render(ctx, "Welcome", "", false); err != nil {
+	if _, err := svc.Render(ctx, "Welcome", "", "", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Render(ctx, "Welcome", "", true); err != nil {
+	if _, err := svc.Render(ctx, "Welcome", "", "", true); err != nil {
 		t.Fatal(err)
 	}
 	if got := kv.ttl[cache.TtsKey(cache.TtsHash("af_heart", "Welcome"))]; got != ttsStaticTTL {
@@ -164,10 +242,49 @@ func TestRenderLifetimes(t *testing.T) {
 	}
 }
 
+func TestPreview(t *testing.T) {
+	k, cfg := kokoro(t)
+	svc, kv := newTts(cfg, t.TempDir())
+	ctx := context.Background()
+
+	wav, err := svc.Preview(ctx, "Hi there", "", "", "en")
+	if err != nil || string(wav[:4]) != "RIFF" || binary.LittleEndian.Uint32(wav[24:]) != 16000 {
+		t.Fatalf("preview must be a 16 kHz WAV: %v", err)
+	}
+	if k.count() != 1 || len(kv.data) != 0 {
+		t.Fatalf("calls %d, cached %v: previews are not cached", k.count(), kv.data)
+	}
+	if _, err := svc.Preview(ctx, strings.Repeat("a", maxPreviewChars+1), "", "", ""); !errors.Is(err, ErrTtsTextTooLong) {
+		t.Fatalf("long preview: %v", err)
+	}
+}
+
+func TestProvidersAndVoices(t *testing.T) {
+	k, u := fakeServer(t, []byte(`{"voices":["af_heart","bm_george"]}`))
+	svc, _ := newTts(tts.Config{KokoroURL: u}, t.TempDir())
+
+	providers := svc.Providers()
+	if len(providers) != len(tts.Providers) || providers[0] != (TtsProvider{ID: "kokoro", Configured: true}) || providers[1].Configured {
+		t.Fatalf("providers %+v", providers)
+	}
+
+	for range 2 {
+		voices, err := svc.Voices(context.Background(), "")
+		if err != nil || len(voices) != 2 || voices[1].ID != "bm_george" {
+			t.Fatalf("%+v %v", voices, err)
+		}
+	}
+	if k.count() != 1 || k.paths[0] != "/v1/audio/voices" {
+		t.Fatalf("voices fetched %d times from %v, want once", k.count(), k.paths)
+	}
+	if _, err := svc.Voices(context.Background(), "cartesia"); !errors.Is(err, tts.ErrNotConfigured) {
+		t.Fatalf("unconfigured: %v", err)
+	}
+}
+
 func TestSweepRemovesExpiredFilesOnly(t *testing.T) {
 	dir := t.TempDir()
-	kv := &memCache{data: map[string]string{}}
-	svc := NewTtsService(&fakeSynth{}, audio.NewTranscoder(""), kv, dir, "af_heart").(*ttsService)
+	svc, kv := newTts(tts.Config{}, dir)
 	ctx := context.Background()
 
 	live := cache.TtsHash("af_heart", "live")

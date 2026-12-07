@@ -73,13 +73,24 @@ type Config struct {
 	Tts            TtsConfig
 }
 
-// TtsConfig points at the Kokoro TTS server used to pre-render IVR prompts.
-// An empty KokoroURL disables rendering and the engine falls back to Piper.
+// TtsConfig holds the TTS providers that pre-render IVR prompts. A prompt
+// whose provider is not configured falls back to Piper on the engine.
 type TtsConfig struct {
+	// Provider renders prompts that don't choose one (TTS_PROVIDER).
+	Provider    string
 	KokoroURL   string
 	KokoroModel string
 	Voice       string
 	Timeout     time.Duration
+	// Cloud TTS providers an IVR prompt or phrase may choose instead of Kokoro.
+	DeepgramKey      string
+	SarvamKey        string
+	SpeechmaticsKey  string
+	SpeechmaticsURL  string
+	SpeechmaticsRate int
+	CartesiaKey      string
+	CartesiaVersion  string
+	CartesiaModel    string
 }
 
 // BillingConfig controls the prepaid wallet. When PrepaidEnabled is false the
@@ -311,10 +322,20 @@ func Load() *Config {
 		CallerIDVerifyTTL: time.Duration(getEnvInt("CALLER_ID_VERIFY_TTL_DAYS", 90)) * 24 * time.Hour,
 		InternalAPIKey:    getEnv("INTERNAL_API_KEY", ""),
 		Tts: TtsConfig{
+			Provider:    getEnv("TTS_PROVIDER", "kokoro"),
 			KokoroURL:   getEnv("KOKORO_URL", ""),
 			KokoroModel: getEnv("KOKORO_MODEL", "kokoro"),
 			Voice:       getEnv("KOKORO_VOICE", "af_heart"),
 			Timeout:     getEnvDuration("KOKORO_TIMEOUT", 45*time.Second),
+
+			DeepgramKey:      getEnv("DEEPGRAM_API_KEY", ""),
+			SarvamKey:        getEnv("SARVAM_API_KEY", ""),
+			SpeechmaticsKey:  getEnv("SPEECHMATICS_API_KEY", ""),
+			SpeechmaticsURL:  getEnv("SPEECHMATICS_TTS_URL", ""),
+			SpeechmaticsRate: getEnvInt("SPEECHMATICS_TTS_SAMPLE_RATE", 16000),
+			CartesiaKey:      getEnv("CARTESIA_API_KEY", ""),
+			CartesiaVersion:  getEnv("CARTESIA_VERSION", ""),
+			CartesiaModel:    getEnv("CARTESIA_TTS_MODEL", ""),
 		},
 	}
 }

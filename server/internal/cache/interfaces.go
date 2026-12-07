@@ -60,4 +60,13 @@ func TtsHash(voice, text string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
+// TtsHashFor is TtsHash for a provider's voice. Kokoro (or no provider) keeps
+// the plain voice, so prompts rendered before providers existed stay valid.
+func TtsHashFor(provider, voice, text string) string {
+	if provider != "" && provider != "kokoro" {
+		voice = provider + ":" + voice
+	}
+	return TtsHash(voice, text)
+}
+
 func TtsKey(hash string) string { return KeyTts + hash }

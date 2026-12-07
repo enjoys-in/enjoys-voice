@@ -6,16 +6,19 @@ import (
 	"io"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/agent/realtime"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/llm"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/mediastream"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/stt"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/tts"
+	"github.com/enjoys-in/enjoys-voice/api/internal/models"
 )
 
 type profiles map[uint]*store.AgentProfile
@@ -79,11 +82,16 @@ func (f *fakeLLM) Respond(_ context.Context, text string) (string, error) {
 
 func runner(rec *record, asr *fakeSTT, model *fakeLLM, taps *mediastream.Taps) *Runner {
 	return &Runner{
-		Profiles: profiles{4: {ID: 4, Name: "Front desk", Greeting: "Hi, how can I help?", Language: "en-IN", SttProvider: "deepgram", LlmProvider: "openai", LlmModel: "gpt-4o-mini"}},
-		Lines:    lines{rec},
-		Taps:     taps,
-		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
-		newSTT:   func(string, stt.Config) (stt.Provider, error) { return asr, nil },
+		Profiles: profiles{
+			4: {ID: 4, Name: "Front desk", Greeting: "Hi, how can I help?", Language: "en-IN", Mode: models.AiAgentPipeline,
+				SttProvider: "deepgram", LlmProvider: "openai", LlmModel: "gpt-4o-mini"},
+			5: {ID: 5, Name: "Concierge", Greeting: "Hello!", Language: "hi", Mode: models.AiAgentRealtime, SystemPrompt: "Be brief.",
+				RealtimeProvider: "gemini", RealtimeModel: "gemini-4-live", RealtimeVoice: "Kore"},
+		},
+		Lines:  lines{rec},
+		Taps:   taps,
+		Log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		newSTT: func(string, stt.Config) (stt.Provider, error) { return asr, nil },
 		newLLM: func(_ llm.Keys, o llm.Options) (llm.Responder, error) {
 			model.opts = o
 			return model, nil
@@ -178,9 +186,10 @@ func waitFor(t *testing.T, ok func() bool) {
 }
 
 type streamOut struct {
-	mu    sync.Mutex
-	plays []int
-	clear int
+	mu      sync.Mutex
+	plays   []int
+	clear   int
+	hangups int
 }
 
 func (o *streamOut) Play(pcm []byte) error {
@@ -197,7 +206,11 @@ func (o *streamOut) Clear() error {
 	return nil
 }
 
-func (o *streamOut) Hangup() {}
+func (o *streamOut) Hangup() {
+	o.mu.Lock()
+	o.hangups++
+	o.mu.Unlock()
+}
 
 func (o *streamOut) snapshot() ([]int, int) {
 	o.mu.Lock()
@@ -251,5 +264,85 @@ func TestCloudStream(t *testing.T) {
 
 	if _, err := r.Open(context.Background(), mediastream.Stream{UUID: "chan-x", Params: url.Values{"agentId": {"4"}}}); err == nil {
 		t.Fatal("a one-way stream with nobody waiting is refused")
+	}
+}
+
+// fakeRealtime is a speech-to-speech model the test speaks for.
+type fakeRealtime struct {
+	opts   realtime.Options
+	ev     realtime.Events
+	heard  int
+	closed bool
+}
+
+func (f *fakeRealtime) Open(_ context.Context, o realtime.Options, ev realtime.Events) (realtime.Session, error) {
+	f.opts, f.ev = o, ev
+	return f, nil
+}
+
+func (f *fakeRealtime) Send(pcm []byte) error { f.heard += len(pcm); return nil }
+func (f *fakeRealtime) Close() error          { f.closed = true; return nil }
+
+func TestRealtimeStream(t *testing.T) {
+	rec := &record{}
+	r := runner(rec, &fakeSTT{}, &fakeLLM{}, &mediastream.Taps{})
+	r.newSTT = func(string, stt.Config) (stt.Provider, error) {
+		return nil, errors.New("realtime agents need no speech-to-text")
+	}
+	model := &fakeRealtime{}
+	var provider string
+	r.newRealtime = func(name string, _ realtime.Config) (realtime.Provider, error) {
+		provider = name
+		return model, nil
+	}
+
+	out := &streamOut{}
+	c, err := r.Open(context.Background(), mediastream.Stream{Provider: mediastream.Twilio, UUID: "MZ2", CallID: "CA2",
+		Params: url.Values{"agentId": {"5"}}, Out: out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := realtime.Options{Model: "gemini-4-live", Voice: "Kore", Language: "hi", Instructions: "Be brief.", Greeting: "Hello!"}
+	if provider != "gemini" || model.opts != want {
+		t.Fatalf("provider %q options %+v", provider, model.opts)
+	}
+
+	for range 3 {
+		c.Audio(make([]byte, 320))
+	}
+	model.ev.Audio(make([]byte, 8000))
+	model.ev.Caller("what are your hours")
+	model.ev.Agent("We are open nine to five.")
+	model.ev.Interrupted()
+	if plays, cleared := out.snapshot(); model.heard != 960 || !slices.Equal(plays, []int{3200, 3200, 1600}) || cleared != 1 {
+		t.Fatalf("heard %d, played %v, cleared %d", model.heard, plays, cleared)
+	}
+	if got := rec.get(); strings.Join(got, "\n") != "CA2 caller: what are your hours\nCA2 agent: We are open nine to five." {
+		t.Fatalf("transcript %v", got)
+	}
+
+	model.ev.End(nil)
+	if out.hangups != 1 {
+		t.Fatal("the call hangs up when the model ends the session")
+	}
+	c.Close()
+	if !model.closed {
+		t.Fatal("the session closes with the stream")
+	}
+
+	r.newRealtime = nil
+	if _, err := r.Open(context.Background(), mediastream.Stream{UUID: "MZ3", Params: url.Values{"agentId": {"5"}}, Out: out}); !errors.Is(err, realtime.ErrNotConfigured) {
+		t.Fatalf("no gemini key: %v", err)
+	}
+}
+
+func TestRealtimeNeedsTwoWay(t *testing.T) {
+	rec := &record{}
+	r := runner(rec, &fakeSTT{}, &fakeLLM{}, &mediastream.Taps{})
+	streamed := false
+	err := r.Run(context.Background(), Call{ID: "c", Channel: "ch", AgentID: "5", Voice: voice{rec},
+		Stream: func(context.Context) error { streamed = true; return nil }})
+	if !errors.Is(err, ErrRealtimeNeedsTwoWay) || streamed || len(rec.get()) != 0 {
+		t.Fatalf("a FreeSWITCH call must refuse a realtime agent up front: %v streamed %v said %v", err, streamed, rec.get())
 	}
 }

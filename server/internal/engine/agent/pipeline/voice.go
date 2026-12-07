@@ -1,4 +1,4 @@
-package agent
+package pipeline
 
 import (
 	"context"
@@ -18,6 +18,11 @@ type streamVoice struct {
 	out   mediastream.Output
 	synth tts.Synthesizer
 	log   *slog.Logger
+}
+
+// NewStreamVoice speaks with synth on a two-way stream.
+func NewStreamVoice(out mediastream.Output, synth tts.Synthesizer, log *slog.Logger) Voice {
+	return &streamVoice{out: out, synth: synth, log: log}
 }
 
 func (v *streamVoice) Say(ctx context.Context, text string) {

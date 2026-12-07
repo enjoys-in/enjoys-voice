@@ -1,6 +1,7 @@
 package prompt
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -41,23 +42,63 @@ func (m *memCache) Exists(_ context.Context, k string) (bool, error) {
 	return ok, nil
 }
 
-func TestResolve(t *testing.T) {
-	var rendered []map[string]any
-	status := http.StatusOK
+// api mimics /internal/tts/render, filling in its default provider and voice.
+func api(t *testing.T, defaultProvider *string, status *int, rendered *[]map[string]any) string {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Internal-Key") != "k" || r.URL.Path != "/internal/tts/render" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		rendered = append(rendered, body)
-		w.WriteHeader(status)
+		var body struct {
+			Text, Provider, Voice string
+			Ephemeral             bool
+		}
+		raw, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(raw, &body)
+		var m map[string]any
+		_ = json.Unmarshal(raw, &m)
+		*rendered = append(*rendered, m)
+		provider := cmp.Or(body.Provider, *defaultProvider)
+		if provider == "kokoro" {
+			body.Voice = cmp.Or(body.Voice, "af_heart")
+		}
+		w.WriteHeader(*status)
+		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": map[string]string{"file": "tts/" + cache.TtsHashFor(provider, body.Voice, body.Text) + ".wav"}})
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
 
+func TestResolveWith(t *testing.T) {
+	var rendered []map[string]any
+	status, apiDefault := http.StatusOK, "kokoro"
 	store := &memCache{keys: map[string]string{}}
-	c := New(Config{Enabled: true, RenderURL: srv.URL, InternalKey: "k", Voice: "af_heart", SoundsPath: "/snd/", Timeout: time.Second},
+	c := New(Config{Enabled: true, RenderURL: api(t, &apiDefault, &status, &rendered), InternalKey: "k", Voice: "af_heart", SoundsPath: "/snd", Timeout: time.Second},
+		store, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx := context.Background()
+
+	hash := cache.TtsHashFor("cartesia", "v1", "Hello there")
+	want := "/snd/ivr/tts/" + hash + ".wav"
+	if got := c.ResolveWith(ctx, "say:Hello there", "cartesia", "v1"); got != want || rendered[0]["provider"] != "cartesia" || rendered[0]["voice"] != "v1" {
+		t.Fatalf("explicit provider: %q %v", got, rendered)
+	}
+	_ = store.Set(ctx, cache.TtsKey(hash), "x", 0)
+	if got := c.ResolveWith(ctx, "say:Hello there", "cartesia", "v1"); got != want || len(rendered) != 1 {
+		t.Fatalf("cache hit should not render: %q %d", got, len(rendered))
+	}
+
+	// The API's default can differ from the engine's guess: play what it rendered.
+	apiDefault = "deepgram"
+	if got := c.Resolve(ctx, "say:Hi"); got != "/snd/ivr/tts/"+cache.TtsHashFor("deepgram", "", "Hi")+".wav" {
+		t.Fatalf("api default: %q", got)
+	}
+}
+
+func TestResolve(t *testing.T) {
+	var rendered []map[string]any
+	status, apiDefault := http.StatusOK, "kokoro"
+	store := &memCache{keys: map[string]string{}}
+	c := New(Config{Enabled: true, RenderURL: api(t, &apiDefault, &status, &rendered), InternalKey: "k", Voice: "af_heart", SoundsPath: "/snd/", Timeout: time.Second},
 		store, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx := context.Background()
 
@@ -67,7 +108,7 @@ func TestResolve(t *testing.T) {
 
 	hash := cache.TtsHash("af_heart", "Hello there")
 	want := "/snd/ivr/tts/" + hash + ".wav"
-	if got := c.Resolve(ctx, "say:  Hello   there "); got != want || len(rendered) != 1 || rendered[0]["ephemeral"] != false {
+	if got := c.Resolve(ctx, "say:  Hello   there "); got != want || len(rendered) != 1 || rendered[0]["ephemeral"] != false || rendered[0]["provider"] != "" {
 		t.Fatalf("render miss: %q %v", got, rendered)
 	}
 
