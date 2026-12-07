@@ -81,46 +81,35 @@
 > Speechmatics). Either way the prompt is rendered once to a cached WAV and
 > FreeSWITCH plays the file.
 >
-> **Today — two TTS paths that share no providers:**
->   - **FreeSWITCH prompts:** `say:` text → Kokoro render on the API
->     (`server/internal/tts/kokoro.go`, `service/tts_service.go`,
->     `POST /internal/tts/render`) → cached `ivr/tts/<hash>.wav` on the
->     FS-shared sound dir (`engine/prompt`) → FS plays the file. Fallback: FS's
->     own `say:` (Piper via `tts_commandline`).
->   - **Agent voice on cloud streams:** `engine/tts` (Deepgram / Sarvam /
->     Speechmatics → 8 kHz PCM), used only on Twilio/Plivo streams. Agents on
->     FreeSWITCH calls ignore their `ttsProvider` and always speak through
->     Kokoro/Piper (`ivrcall/media.go` `agentVoice.Say`).
->   - STT (`engine/stt`: Vosk / Deepgram / Speechmatics) is already standalone
->     and shared by live transcription and agents.
+> **Today:** one TTS registry in `engine/tts` (kokoro, cartesia, deepgram,
+> sarvam, speechmatics). `POST /internal/tts/render` takes an optional
+> provider + voice, the cache key includes the provider
+> (`cache.TtsHashFor`), and `prompt.Cache.ResolveWith` renders with a chosen
+> provider. `GET /api/g/tts/providers`, `/tts/voices`, `POST /tts/preview`
+> exist. STT (`engine/stt`): vosk, deepgram, speechmatics, cartesia. Nothing
+> picks a non-default provider for IVR prompts yet (`TTS_PROVIDER`, default
+> kokoro, applies to all).
 
 ### TTS
-- [ ] One provider registry for both paths: `kokoro`, `deepgram`, `sarvam`,
-      `speechmatics`, **`cartesia`**; Piper stays the FS-side last fallback.
-      One interface: `Synthesize(ctx, text, voice, language) → PCM + rate`.
-      Fold `internal/tts` (Kokoro) into `engine/tts`.
-- [ ] **Cartesia** (Sonic) provider: HTTP bytes endpoint for file renders,
-      WebSocket for streaming agent replies; raw `pcm_s16le` at 8/16 kHz.
-      `CARTESIA_API_KEY`; voice id chosen per agent / phrase.
-- [ ] Render any provider to FreeSWITCH: PCM → WAV → existing
-      `audio.Transcoder.ToFreeswitchWav` (16 kHz mono) into `ivr/tts/`.
-      Cache key must include the provider —
-      `TtsHash(provider + ":" + voice, text)` (today voice + text only).
 - [ ] **TTS choice per IVR flow:** flow settings in the IVR builder pick the
       provider (Kokoro or a cloud TTS) + voice; optional per-prompt override in
       `PromptEditor.tsx`; unset → workspace default (Kokoro). Stored on the
       flow; `PrewarmGraph` and the per-call `say-once:` renders use the flow's
-      provider + voice. Piper stays the last fallback.
+      provider + voice (`ResolveWith`). Piper stays the last fallback.
 - [ ] Agents on FreeSWITCH calls speak in their chosen voice: `agentVoice.Say`
-      renders through the agent's provider (ephemeral cache) and plays the
-      file; Kokoro → Piper stays the fallback.
-- [ ] `GET /api/g/tts/voices?provider=` (voice list) and
-      `POST /api/g/tts/preview` (text + provider + voice → audio). Admin-only
-      and rate-limited — cloud providers are billable.
+      (`ivrcall/media.go`) still renders through Kokoro; render through the
+      agent's provider (ephemeral cache) and play the file, Kokoro → Piper as
+      the fallback.
+- [~] **Cartesia** streaming: the bytes endpoint is in; WebSocket TTS for
+      streaming agent replies is not.
+- [ ] Decide: `/tts/voices` + `/tts/preview` are open to every signed-in user
+      (preview rate-limited 10/min per extension); make them admin-only?
+- [ ] Sarvam still uses `bulbul:v2`; its docs now cover only `bulbul:v3` /
+      `bulbul:v4-flash` (update model + curated voices).
+- [ ] Render endpoint has no language yet (Sarvam renders default to
+      `en-IN`) — needed for per-language prompts.
 
 ### STT
-- [ ] **`cartesia`** (Ink, streaming) provider in `engine/stt`, next to Vosk /
-      Deepgram / Speechmatics; add to `AiAgentSttProviders` + dashboard.
 - [ ] Partial results + speech-start events on `stt.Session` (today only
       finished utterances) — needed for faster agent barge-in.
 
@@ -169,50 +158,32 @@
 >     No separate STT / LLM / TTS. First provider: **Gemini Live API**
 >     (`GEMINI_API_KEY`; model id from config, not hard-coded).
 >
-> **Code status:** the Go engine runs pipeline (`engine/agent/agent.go`): STT
-> finals → `llm.Respond` (whole reply, no streaming) → `Voice.Say`. Providers —
-> STT: speechmatics / deepgram / vosk; LLM: openai / gemini; TTS: sarvam /
-> deepgram / speechmatics. Runs on IVR `ai_agent` nodes (FreeSWITCH) and
-> Twilio/Plivo streams. Realtime is the Go work below (`src/agents/gemini` is
-> only a Node Gemini Live sample, not wired).
+> **Code status:** both modes run. `engine/agent` routes by `mode` to
+> `engine/agent/pipeline` (STT finals → `llm.Respond`, whole reply, no
+> streaming → `Voice.Say`) or `engine/agent/realtime` (Gemini Live:
+> barge-in, transcripts → `Lines`, session resumption past ~10 min).
+> Realtime works on Twilio/Plivo streams; on a FreeSWITCH call it returns
+> `ErrRealtimeNeedsTwoWay` and the IVR `ai_agent` node takes its
+> `unavailable` edge.
 
 ### Audio back into FreeSWITCH (existing `freeswitch-audiostream` image)
-> The image (`docker/freeswitch-audiostream/`) already streams caller audio
-> **out** to the engine. Its README notes the build is the **community**
-> `mod_audio_stream`, which does not play audio back into the call.
-- [ ] **Pipeline:** speak by rendering each reply (sentence by sentence) to a
-      WAV and playing it on the channel (`uuid_broadcast`) — works on the
-      image as built.
-- [ ] **Realtime:** needs continuous playback — enable bidirectional
-      `streamAudio` (the module's commercial edition, free up to 10 concurrent
-      channels) in the same image, then the engine sends the model's PCM back
-      on the same WebSocket. Image change = infra, needs your OK.
-- [ ] Twilio/Plivo streams are already two-way (`mediastream.Output.Play/Clear`)
-      → realtime can ship there first, no image change.
+> The image (`docker/freeswitch-audiostream/`) streams caller audio **out**
+> to the engine; the **community** `mod_audio_stream` build does not play
+> audio back into the call.
+- [ ] **Realtime on FreeSWITCH:** enable bidirectional `streamAudio` (the
+      module's commercial edition, free up to 10 concurrent channels) in the
+      same image, then send the model's PCM back on the same WebSocket and
+      drop the `ErrRealtimeNeedsTwoWay` refusal. Image change = infra, needs
+      your OK.
 
-### Data model + API
-- [ ] `AiAgent.Mode` (`pipeline` default | `realtime`) + `RealtimeProvider`,
-      `RealtimeModel`, `RealtimeVoice` (`server/internal/models/ai_agent.go`);
-      additive migration, existing agents stay `pipeline`.
-- [ ] Per-mode validation in `ai_agent_service.go`: pipeline needs STT / LLM /
-      TTS; realtime needs only the realtime fields.
-      `AiAgentRealtimeProviders = ["gemini"]`; add `cartesia` to the STT + TTS
-      lists.
-- [ ] `store.AgentProfile` carries the mode + realtime fields.
-
-### Engine layout (modes kept apart)
-- [ ] `engine/agent` = mode router only: loads the profile, starts a pipeline
-      or realtime conversation behind the same `mediastream.Consumer`
-      (Audio / Close) — IVR and cloud-stream wiring unchanged.
-- [ ] `engine/agent/pipeline` — today's conversation loop, moved as is.
-- [ ] `engine/agent/realtime` — `Session` interface: `SendAudio(pcm)` +
-      callbacks for audio out, transcripts (caller/agent), interrupted, tool
-      call, end. One goroutine per call for the provider socket, small
-      buffers, no per-frame allocations.
-- [ ] Gemini Live provider: WebSocket session; system prompt, voice, language
-      in setup; resample 8 kHz ↔ provider rates; "interrupted" →
-      `Voice.Interrupt` (`Clear` / `uuid_break`); transcripts → `Lines`
-      (live transcript feed + `call_transcripts`).
+### Realtime follow-ups
+- [ ] Map agent language to Gemini Live codes (bare `hi`, `en`; a code like
+      `hi-IN` may be rejected at setup; legacy 2.5 native-audio models take no
+      `languageCode`).
+- [ ] Greeting is sent as a prompt, so the model may paraphrase it; consider
+      playing the exact greeting via TTS first.
+- [ ] Tool-call events on the realtime `Session` (needed by agent tools below).
+- [ ] Not yet tried against the live Gemini API (tested on a fake socket).
 - [ ] (Later) OpenAI Realtime as a second realtime provider.
 
 ### Shared agent features (both modes)
@@ -224,12 +195,14 @@
 
 ### Pipeline-mode improvements
 - [ ] Stream LLM replies and speak sentence by sentence (lower first-audio
-      latency); streaming TTS (Cartesia / Deepgram) on two-way streams.
+      latency); on FreeSWITCH render each sentence to a WAV and
+      `uuid_broadcast` it; streaming TTS (Cartesia / Deepgram) on two-way
+      streams.
 - [ ] Barge-in on speech start / partials, not on the finished utterance.
 
-### Dashboard + docs
-- [ ] `AiAgentsTab.tsx`: mode switch first; pipeline shows STT / LLM / TTS
-      pickers, realtime shows provider / model / voice only. Voices from
-      `/tts/voices`, "Test voice" via `/tts/preview`.
+### Docs
 - [ ] `AI_AGENT_SETUP.md`: both modes, keys (`GEMINI_API_KEY`,
-      `CARTESIA_API_KEY`), and the FreeSWITCH audio decision.
+      `GEMINI_LIVE_MODEL`, `CARTESIA_API_KEY`), and the FreeSWITCH audio
+      decision.
+- [ ] `.env.example`: add `CARTESIA_*`, `GEMINI_LIVE_MODEL`, `TTS_PROVIDER`,
+      `WHATSAPP_OTP_API_KEY`, `WHATSAPP_API_URL`.
