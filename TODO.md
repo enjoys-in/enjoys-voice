@@ -25,6 +25,74 @@
       negative. Operational: set per-rate `IncrementSecs` / `MinSecs` /
       `SetupFee` + buy/sell from each carrier's rate sheet.
 
+## Call Queues (ACD)
+> Today: queues come from the `QUEUES` env (`engine/acd`). Agents are
+> registered extensions. Strategies: longest-idle, round-robin, sequential.
+> `QueuesTab.tsx` shows live stats and can pause or unpause agents. Callers
+> reach a queue by dialling `queue<id>`, or from an IVR `transfer` node whose
+> department matches a queue id.
+- [ ] Queue model, API and Control Plane CRUD (name, members, strategy) to
+      replace the `QUEUES` env.
+- [ ] Per-queue hold music, ring timeout and max wait (today one global
+      `QueueConfig`).
+- [ ] Ring-all strategy.
+- [ ] Position and estimated-wait announcements while the caller holds.
+- [ ] Overflow destination for direct `queue<id>` calls when the wait times
+      out (extension, voicemail, another queue or a flow).
+- [ ] Callback offer while waiting ("press 1 to be called back"). The caller
+      keeps their place in the queue.
+- [ ] Agent wrap-up time after each call.
+- [ ] Caller priority (VIP) and agent skills.
+- [ ] Historical stats per queue and per agent: abandon rate, average answer
+      time, service level.
+
+## Routing
+> Today: an inbound DID goes to an extension or an IVR flow. Routing rules
+> match all numbers or one exact number, and send the call to ivr, extension,
+> pstn or voicemail. Business hours are global (timezone and holidays).
+> Each extension has forwarding (busy / no answer / unavailable), a block
+> list, DND and a mobile fallback.
+- [ ] Routing rule conditions: time of day / business hours, caller ID
+      (prefix or list), and a priority order.
+- [ ] Ring groups (simultaneous or sequential) with a no-answer destination.
+- [ ] Follow-me: an ordered list of numbers (today one mobile fallback).
+- [ ] Company-wide block list; option to reject anonymous callers.
+- [ ] `ai_agent` rule destination: the API accepts it but
+      `dispatch.applyRule` ignores it. Reject it in the API.
+
+## Transfer
+> Today: the IVR `transfer` node rings a registered extension. The transfer
+> is blind; "attended" only means screening (the callee presses 1 to accept).
+> A department goes to its queue. The softphone does blind and warm transfer
+> through conference rooms (`signal/conference.go`), and hold / resume.
+- [ ] SIP REFER (RFC 3515, Replaces RFC 3891, flows per RFC 5589) so desk
+      phones and SIP clients can transfer.
+- [ ] Attended transfer with a consult step: talk to the target privately,
+      then complete the transfer or return to the caller.
+- [ ] IVR transfer to external / PSTN numbers (caller-ID policy and billing).
+- [ ] Transfer straight to a mailbox (today the "unavailable" branch goes to
+      a voicemail node).
+- [ ] Call park and pickup: park slot, retrieve by code, return to the
+      parker on timeout.
+
+## Conference
+> Today: Redis rooms (`engine/rooms`) with PIN, lock, mute / deaf, host
+> hand-over, member cap and PIN lockout. Server-side recording through
+> `confcontrol`. IVR `conference_join` node; dialling `conf<room>`;
+> softphone controls.
+- [ ] Dial out to PSTN numbers to invite them (today extensions only).
+- [ ] Join and leave tones; optional recorded-name announcement.
+- [ ] Hold music until the host joins.
+- [ ] Member cap per room (today one global `MaxMembers`).
+- [ ] Control Plane Conferences tab: live rooms with roster and controls,
+      scheduled rooms, recordings.
+
+## Recording & Voicemail
+- [ ] Server-side call recording per flow, queue or extension (today 1:1
+      calls are recorded only in the browser). Set retention; play back in
+      the Calls tab.
+- [ ] Voicemail to email, with the WAV and transcript attached.
+
 ## IVR Flow Builder
 > Builder: `web/app/control-plane/ivr/` (templates in `ivr.templates.ts`, node
 > metadata in `ivr.constants.ts`). Runtime: Go `server/internal/engine/ivr/`
@@ -41,8 +109,9 @@
 - [ ] **Voicemail to email** — voicemail → email node to the team
 
 ### New nodes
-- [ ] **Queue** — send the caller to an ACD queue with hold music
-- [ ] **Callback** — "press 1 to be called back" instead of waiting
+- [~] **Queue** — a dedicated node with a queue picker, max wait and an
+      overflow branch (today: a `transfer` node with department = queue id)
+- [ ] **Callback** — the node form of the queue callback offer (see Call Queues)
 - [ ] **Language select** — pick a language once; prompts follow it
 - [ ] **SMS** — text a link/confirmation (see `features/FEATURE_SMS.md`)
 - [ ] **Speech input** — accept spoken answers via STT (reuse the standalone
@@ -56,9 +125,6 @@
 - [ ] **Order / account status lookup** (Collect + Webhook + Play)
 - [ ] **Post-call survey** — rate 1–5, store score, email low scores
 - [ ] **Language selector flow** (Language select)
-- [~] **AI receptionist** — AI agent answers, hands off to a human when needed
-      (`ai_concierge` template exists; hand-off needs agent tools — see AI
-      Voice Agents below)
 - [ ] **After-hours emergency** — announcement; 9 rings the on-call number
 - [ ] **Department directory** — dial by name / extension, then transfer
 - [ ] **Meeting dial-in** — Zoom / Meet / Teams template (`meeting_join` node)
@@ -70,10 +136,8 @@
 - [ ] Graph linter on save (dead ends, unmapped digits, unreachable nodes, cycles)
 
 ## Speech Layer — TTS & STT as standalone services
-> **Goal:** TTS and STT are their own reusable services, separate from the AI
-> agent. IVR prompts, system phrases, voicemail, live transcription and the
-> agent's **pipeline** mode use them. The agent's **realtime** mode does not
-> use them at all (see AI Voice Agents below).
+> **Goal:** TTS and STT are reusable services for IVR prompts, system
+> phrases, voicemail and live transcription.
 >
 > **IVR without AI:** a user building a plain IVR (no AI agent) still needs TTS
 > for its prompts, and picks the engine themselves — **Kokoro** (self-hosted,
@@ -94,22 +158,12 @@
 > Prebuilt Phrases.
 
 ### TTS
-- [ ] Agents on FreeSWITCH calls speak in their chosen voice: `agentVoice.Say`
-      (`ivrcall/media.go`) still renders through Kokoro; render through the
-      agent's provider (ephemeral cache) and play the file, Kokoro → Piper as
-      the fallback.
-- [~] **Cartesia** streaming: the bytes endpoint is in; WebSocket TTS for
-      streaming agent replies is not.
 - [ ] Decide: `/tts/voices` + `/tts/preview` are open to every signed-in user
       (preview rate-limited 10/min per extension); make them admin-only?
 - [ ] Sarvam still uses `bulbul:v2`; its docs now cover only `bulbul:v3` /
       `bulbul:v4-flash` (update model + curated voices).
 - [ ] Render endpoint has no language yet (Sarvam renders default to
       `en-IN`) — needed for per-language prompts.
-
-### STT
-- [ ] Partial results + speech-start events on `stt.Session` (today only
-      finished utterances) — needed for faster agent barge-in.
 
 ## Prebuilt Phrases → TTS → FreeSWITCH
 > **Goal:** every fixed system announcement is a named phrase, rendered ahead
@@ -146,61 +200,11 @@
       `POST /internal/calls/:id/say` (text or phrase key → render →
       `uuid_broadcast` the WAV) for operators / automations.
 
-## AI Voice Agents — Pipeline vs Realtime (Gemini, Cartesia)
-> **Goal:** we support **both** modes side by side; each agent picks one:
->   - **Pipeline** (`mode: "pipeline"`): caller audio → STT → LLM (text) →
->     TTS → caller. Each stage is a swappable provider from the Speech Layer.
->     **Cartesia** fits here: Sonic TTS + Ink STT with any LLM (e.g. Gemini).
->   - **Realtime** (`mode: "realtime"`): caller audio ↔ one speech-to-speech
->     model session (audio in, audio out, built-in turn-taking and barge-in).
->     No separate STT / LLM / TTS. First provider: **Gemini Live API**
->     (`GEMINI_API_KEY`; model id from config, not hard-coded).
->
-> **Code status:** both modes run. `engine/agent` routes by `mode` to
-> `engine/agent/pipeline` (STT finals → `llm.Respond`, whole reply, no
-> streaming → `Voice.Say`) or `engine/agent/realtime` (Gemini Live:
-> barge-in, transcripts → `Lines`, session resumption past ~10 min).
-> Realtime works on Twilio/Plivo streams; on a FreeSWITCH call it returns
-> `ErrRealtimeNeedsTwoWay` and the IVR `ai_agent` node takes its
-> `unavailable` edge.
+## AI Voice Agents — frozen
+> Scope decision: this is an IVR product. The basic AI agent (pipeline +
+> Gemini Live realtime, agent form, IVR `ai_agent` node) is good enough — no
+> further AI agent work is planned.
 
-### Audio back into FreeSWITCH (existing `freeswitch-audiostream` image)
-> The image (`docker/freeswitch-audiostream/`) streams caller audio **out**
-> to the engine; the **community** `mod_audio_stream` build does not play
-> audio back into the call.
-- [ ] **Realtime on FreeSWITCH:** enable bidirectional `streamAudio` (the
-      module's commercial edition, free up to 10 concurrent channels) in the
-      same image, then send the model's PCM back on the same WebSocket and
-      drop the `ErrRealtimeNeedsTwoWay` refusal. Image change = infra, needs
-      your OK.
-
-### Realtime follow-ups
-- [ ] Map agent language to Gemini Live codes (bare `hi`, `en`; a code like
-      `hi-IN` may be rejected at setup; legacy 2.5 native-audio models take no
-      `languageCode`).
-- [ ] Greeting is sent as a prompt, so the model may paraphrase it; consider
-      playing the exact greeting via TTS first.
-- [ ] Tool-call events on the realtime `Session` (needed by agent tools below).
-- [ ] Not yet tried against the live Gemini API (tested on a fake socket).
-- [ ] (Later) OpenAI Realtime as a second realtime provider.
-
-### Shared agent features (both modes)
-- [ ] Tools: transfer to extension / queue / human, hang up, webhook lookup —
-      unlocks the IVR "AI receptionist" hand-off.
-- [ ] Silence timeout, max call length, spoken goodbye + hangup by the agent.
-- [ ] Per-call usage (STT/TTS seconds, LLM tokens, realtime minutes) on the
-      call record, for cost.
-
-### Pipeline-mode improvements
-- [ ] Stream LLM replies and speak sentence by sentence (lower first-audio
-      latency); on FreeSWITCH render each sentence to a WAV and
-      `uuid_broadcast` it; streaming TTS (Cartesia / Deepgram) on two-way
-      streams.
-- [ ] Barge-in on speech start / partials, not on the finished utterance.
-
-### Docs
-- [ ] `AI_AGENT_SETUP.md`: both modes, keys (`GEMINI_API_KEY`,
-      `GEMINI_LIVE_MODEL`, `CARTESIA_API_KEY`), and the FreeSWITCH audio
-      decision.
-- [ ] `.env.example`: add `CARTESIA_*`, `GEMINI_LIVE_MODEL`, `TTS_PROVIDER`,
-      `WHATSAPP_OTP_API_KEY`, `WHATSAPP_API_URL`.
+## Docs
+- [ ] `.env.example`: add `CARTESIA_*`, `TTS_PROVIDER`, `WHATSAPP_OTP_API_KEY`,
+      `WHATSAPP_API_URL`.
