@@ -23,6 +23,7 @@ import { getGoApiBase } from "../../../lib/runtime-config";
 import { useAuthStore } from "../../../stores";
 import type { Prompt } from "../ivr.types";
 import { AudioRecorderModal, recorderSupported } from "./AudioRecorderModal";
+import { VoiceChoice } from "./VoiceChoice";
 
 // Shared across PromptEditor mounts so switching nodes doesn't refetch the
 // user's sound list. Reset to null to force a reload after a new upload.
@@ -61,6 +62,7 @@ export function PromptEditor({
   const [recorderOpen, setRecorderOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [previewing, setPreviewing] = useState<string | null>(null);
+  const [voiceOpen, setVoiceOpen] = useState(!!value.provider);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const loadSounds = async () => {
@@ -212,13 +214,34 @@ export function PromptEditor({
         ))}
       </div>
       {value.mode === "tts" ? (
-        <Textarea
-          rows={3}
-          value={value.text ?? ""}
-          placeholder="What the caller hears…"
-          onChange={(e) => onChange({ ...value, text: e.target.value })}
-          className="text-sm"
-        />
+        <div className="space-y-1.5">
+          <Textarea
+            rows={3}
+            value={value.text ?? ""}
+            placeholder="What the caller hears…"
+            onChange={(e) => onChange({ ...value, text: e.target.value })}
+            className="text-sm"
+          />
+          <button
+            type="button"
+            onClick={() => setVoiceOpen((v) => !v)}
+            className="text-[11px] text-muted-foreground hover:text-foreground"
+          >
+            Voice: {value.provider ? `${value.provider}${value.voice ? ` · ${value.voice}` : ""}` : "flow voice"}
+            {voiceOpen ? " ▴" : " ▾"}
+          </button>
+          {voiceOpen && (
+            <VoiceChoice
+              provider={value.provider ?? ""}
+              voice={value.voice ?? ""}
+              inheritLabel="Flow voice"
+              sampleText={value.text ?? ""}
+              onChange={(provider, voice) =>
+                onChange({ ...value, provider: provider || undefined, voice: voice || undefined })
+              }
+            />
+          )}
+        </div>
       ) : (
         <div className="space-y-1.5">
           {/* Search */}

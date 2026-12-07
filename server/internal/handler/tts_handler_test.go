@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/tts"
 	"github.com/enjoys-in/enjoys-voice/api/internal/middleware"
 	"github.com/enjoys-in/enjoys-voice/api/internal/models"
@@ -32,7 +33,7 @@ func (f *fakeTts) Providers() []service.TtsProvider {
 func (f *fakeTts) Voices(context.Context, string) ([]tts.Voice, error) {
 	return []tts.Voice{{ID: "af_heart", Name: "Heart"}}, f.err
 }
-func (f *fakeTts) PrewarmGraph(models.JSONB)                   {}
+func (f *fakeTts) PrewarmGraph(models.JSONB, ivr.Voice)        {}
 func (f *fakeTts) StartJanitor(context.Context, time.Duration) {}
 
 // counter is the part of the cache a rate limit uses.

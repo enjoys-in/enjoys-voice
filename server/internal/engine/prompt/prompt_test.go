@@ -86,6 +86,12 @@ func TestResolveWith(t *testing.T) {
 	if got := c.ResolveWith(ctx, "say:Hello there", "cartesia", "v1"); got != want || len(rendered) != 1 {
 		t.Fatalf("cache hit should not render: %q %d", got, len(rendered))
 	}
+	if got := c.Resolve(ctx, "say@cartesia/v1:Hello there"); got != want || len(rendered) != 1 {
+		t.Fatalf("voice carried in the prompt: %q %d", got, len(rendered))
+	}
+	if got := c.Resolve(ctx, "say-once@sarvam/anushka:Bye"); len(rendered) != 2 || rendered[1]["provider"] != "sarvam" || rendered[1]["voice"] != "anushka" || rendered[1]["ephemeral"] != true || got == "say:Bye" {
+		t.Fatalf("per-call prompt with a voice: %q %v", got, rendered)
+	}
 
 	// The API's default can differ from the engine's guess: play what it rendered.
 	apiDefault = "deepgram"

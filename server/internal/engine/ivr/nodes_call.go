@@ -120,7 +120,7 @@ func meetingJoinNode(ctx context.Context, n *Node, s *State) Outcome {
 		return *stop
 	}
 	if target == "" {
-		s.Media.Play(ctx, SayPrefix+"We could not verify that meeting ID.")
+		s.Media.Play(ctx, s.Voiced(SayPrefix+"We could not verify that meeting ID."))
 		return fallback
 	}
 	s.Media.Transfer(ctx, TransferTarget{Extension: target, ExternalSIP: true})
@@ -162,7 +162,7 @@ func externalMeeting(ctx context.Context, d meetingData, s *State, fallback Outc
 		}
 	}
 	if domain == "" {
-		s.Media.Play(ctx, SayPrefix+"Invalid selection.")
+		s.Media.Play(ctx, s.Voiced(SayPrefix+"Invalid selection."))
 		return "", &fallback
 	}
 

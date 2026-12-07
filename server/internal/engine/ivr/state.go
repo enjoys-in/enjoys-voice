@@ -84,22 +84,32 @@ func (s *State) Prompt(p *Prompt) string {
 	if text == "" {
 		return ""
 	}
+	voice := Voice{Provider: p.Provider, ID: p.Voice}.Or(s.flow.Voice)
 	if strings.Contains(text, "${") {
 		empty := ""
 		rendered := strings.TrimSpace(substitute(text, s.Vars, &empty))
 		if rendered == "" {
 			return ""
 		}
-		return SayOncePrefix + rendered
+		return Say(rendered, true, voice)
 	}
-	return SayPrefix + text
+	return Say(text, false, voice)
 }
 
 func (s *State) PromptOr(p *Prompt, fallback string) string {
 	if v := s.Prompt(p); v != "" {
 		return v
 	}
-	return fallback
+	return s.Voiced(fallback)
+}
+
+// Voiced speaks a built-in prompt in the flow's voice, so a flow sounds the
+// same in its default prompts as in its own.
+func (s *State) Voiced(prompt string) string {
+	if text, once, v, ok := ParseSay(prompt); ok && v == (Voice{}) {
+		return Say(text, once, s.flow.Voice)
+	}
+	return prompt
 }
 
 func audioPath(base, file string) string {

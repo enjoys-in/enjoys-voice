@@ -11,8 +11,10 @@ type Flow struct {
 	Name      string `json:"name"`
 	Extension string `json:"extension"`
 	Enabled   bool   `json:"enabled"`
-	Nodes     []Node `json:"nodes"`
-	Edges     []Edge `json:"edges"`
+	// Voice speaks the flow's text prompts; empty is the workspace default.
+	Voice Voice  `json:"voice,omitzero"`
+	Nodes []Node `json:"nodes"`
+	Edges []Edge `json:"edges"`
 
 	index map[string]*Node
 }
@@ -34,6 +36,9 @@ type Prompt struct {
 	Mode      string `json:"mode"`
 	Text      string `json:"text,omitempty"`
 	AudioFile string `json:"audioFile,omitempty"`
+	// Provider and Voice override the flow's voice for this prompt.
+	Provider string `json:"provider,omitempty"`
+	Voice    string `json:"voice,omitempty"`
 }
 
 func ParseFlow(id, name, extension string, enabled bool, graph []byte) (*Flow, error) {

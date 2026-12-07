@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/audio"
 	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/tts"
 	"github.com/enjoys-in/enjoys-voice/api/internal/models"
 )
@@ -211,11 +213,33 @@ func TestSpeechTextsCollectsTtsPrompts(t *testing.T) {
 		{"data":{"kind":"start","greeting":{"mode":"tts","text":"Hi there"}}},
 		{"data":{"kind":"menu","prompt":{"mode":"tts","text":"Press 1"},"invalidPrompt":{"mode":"audio","audioFile":"x.wav"}}},
 		{"data":{"kind":"play","prompt":{"mode":"tts","text":"Hi   there"}}},
-		{"data":{"kind":"play","prompt":{"mode":"tts","text":"Your balance is ${balance}"}}}
+		{"data":{"kind":"play","prompt":{"mode":"tts","text":"Your balance is ${balance}"}}},
+		{"data":{"kind":"play","prompt":{"mode":"tts","text":"Press 1","provider":"cartesia","voice":"v1"}}},
+		{"data":{"kind":"play","prompt":{"mode":"tts","text":"Bye","voice":"af_bella"}}}
 	]}`)
-	got := speechTexts(graph)
-	if len(got) != 2 || got[0] != "Hi there" || got[1] != "Press 1" {
+	flow := ivr.Voice{Provider: "kokoro", ID: "af_heart"}
+	got := speechTexts(graph, flow)
+	want := []speech{
+		{"Hi there", flow},
+		{"Press 1", flow},
+		{"Press 1", ivr.Voice{Provider: "cartesia", ID: "v1"}},
+		{"Bye", ivr.Voice{Provider: "kokoro", ID: "af_bella"}},
+	}
+	if !slices.Equal(got, want) {
 		t.Fatalf("speechTexts = %v", got)
+	}
+}
+
+func TestCheckVoice(t *testing.T) {
+	for v, want := range map[ivr.Voice]error{
+		{}: nil,
+		{Provider: "cartesia", ID: "db6b0ed5-d5d3-463d-ae85-518a07d3c2b4"}: nil,
+		{Provider: "polly"}:             tts.ErrUnknownProvider,
+		{Provider: "kokoro", ID: "a b"}: ErrTtsInvalidVoice,
+	} {
+		if err := CheckVoice(v); !errors.Is(err, want) {
+			t.Errorf("CheckVoice(%+v) = %v, want %v", v, err, want)
+		}
 	}
 }
 

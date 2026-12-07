@@ -86,16 +86,14 @@
 > provider + voice, the cache key includes the provider
 > (`cache.TtsHashFor`), and `prompt.Cache.ResolveWith` renders with a chosen
 > provider. `GET /api/g/tts/providers`, `/tts/voices`, `POST /tts/preview`
-> exist. STT (`engine/stt`): vosk, deepgram, speechmatics, cartesia. Nothing
-> picks a non-default provider for IVR prompts yet (`TTS_PROVIDER`, default
-> kokoro, applies to all).
+> exist. STT (`engine/stt`): vosk, deepgram, speechmatics, cartesia. Each IVR
+> flow picks its voice (`ivr_flows.tts_provider/tts_voice`, builder toolbar)
+> and a prompt may override it; the engine carries the choice as
+> `say@provider/voice:text`. Engine system phrases (transfer failed, queue,
+> voicemail default greeting, …) still use the workspace default — see
+> Prebuilt Phrases.
 
 ### TTS
-- [ ] **TTS choice per IVR flow:** flow settings in the IVR builder pick the
-      provider (Kokoro or a cloud TTS) + voice; optional per-prompt override in
-      `PromptEditor.tsx`; unset → workspace default (Kokoro). Stored on the
-      flow; `PrewarmGraph` and the per-call `say-once:` renders use the flow's
-      provider + voice (`ResolveWith`). Piper stays the last fallback.
 - [ ] Agents on FreeSWITCH calls speak in their chosen voice: `agentVoice.Say`
       (`ivrcall/media.go`) still renders through Kokoro; render through the
       agent's provider (ephemeral cache) and play the file, Kokoro → Piper as

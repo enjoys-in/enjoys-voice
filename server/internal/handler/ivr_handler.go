@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/tts"
 	"github.com/enjoys-in/enjoys-voice/api/internal/middleware"
 	"github.com/enjoys-in/enjoys-voice/api/internal/models"
 	"github.com/enjoys-in/enjoys-voice/api/internal/response"
@@ -30,12 +31,14 @@ type ivrGraph struct {
 }
 
 type ivrFlowRequest struct {
-	ID        string          `json:"id"`
-	Name      string          `json:"name" binding:"required"`
-	Extension string          `json:"extension" binding:"required"`
-	Enabled   *bool           `json:"enabled"`
-	Nodes     json.RawMessage `json:"nodes"`
-	Edges     json.RawMessage `json:"edges"`
+	ID          string          `json:"id"`
+	Name        string          `json:"name" binding:"required"`
+	Extension   string          `json:"extension" binding:"required"`
+	Enabled     *bool           `json:"enabled"`
+	TtsProvider string          `json:"ttsProvider"`
+	TtsVoice    string          `json:"ttsVoice"`
+	Nodes       json.RawMessage `json:"nodes"`
+	Edges       json.RawMessage `json:"edges"`
 }
 
 type ivrFlowResponse struct {
@@ -44,6 +47,8 @@ type ivrFlowResponse struct {
 	Extension      string          `json:"extension"`
 	OwnerExtension string          `json:"ownerExtension,omitempty"`
 	Enabled        bool            `json:"enabled"`
+	TtsProvider    string          `json:"ttsProvider"`
+	TtsVoice       string          `json:"ttsVoice"`
 	Nodes          json.RawMessage `json:"nodes"`
 	Edges          json.RawMessage `json:"edges"`
 	CreatedAt      time.Time       `json:"createdAt"`
@@ -84,6 +89,8 @@ func toFlowResponse(f *models.IvrFlow) ivrFlowResponse {
 		Extension:      f.Extension,
 		OwnerExtension: f.OwnerExtension,
 		Enabled:        f.Enabled,
+		TtsProvider:    f.TtsProvider,
+		TtsVoice:       f.TtsVoice,
 		Nodes:          g.Nodes,
 		Edges:          g.Edges,
 		CreatedAt:      f.CreatedAt,
@@ -207,10 +214,16 @@ func (h *IvrHandler) Save(c *gin.Context) {
 		Extension:      req.Extension,
 		OwnerExtension: owner,
 		Enabled:        enabled,
+		TtsProvider:    req.TtsProvider,
+		TtsVoice:       req.TtsVoice,
 		Graph:          models.JSONB(rawGraph),
 	}
 
 	if err := h.ivrSvc.Save(ctx, flow); err != nil {
+		if errors.Is(err, tts.ErrUnknownProvider) || errors.Is(err, service.ErrTtsInvalidVoice) {
+			response.BadRequest(c, "Invalid TTS voice: "+err.Error())
+			return
+		}
 		response.Error(c, http.StatusConflict, "Failed to save IVR flow: "+err.Error())
 		return
 	}

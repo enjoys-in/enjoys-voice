@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/tts"
 	"github.com/enjoys-in/enjoys-voice/api/internal/models"
 	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
@@ -301,7 +302,8 @@ type TtsService interface {
 	Providers() []TtsProvider
 	// Voices lists a provider's voices, cached for a few minutes.
 	Voices(ctx context.Context, provider string) ([]tts.Voice, error)
-	PrewarmGraph(graph models.JSONB)
+	// PrewarmGraph renders a flow's fixed prompts in their voice, else voice.
+	PrewarmGraph(graph models.JSONB, voice ivr.Voice)
 	StartJanitor(ctx context.Context, every time.Duration)
 }
 

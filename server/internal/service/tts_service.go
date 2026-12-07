@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/audio"
 	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/tts"
 	"github.com/enjoys-in/enjoys-voice/api/internal/models"
 	"golang.org/x/sync/singleflight"
@@ -172,21 +174,37 @@ func (s *ttsService) choose(provider, voice string) (string, string, error) {
 	return provider, voice, nil
 }
 
-func (s *ttsService) PrewarmGraph(graph models.JSONB) {
-	if s.cfg.Check(s.provider) != nil {
-		return
+// PrewarmGraph renders a flow's fixed prompts ahead of the first call, each
+// in its own voice or else the flow's. Prompts whose provider isn't
+// configured are skipped; the engine falls back to FreeSWITCH TTS for them.
+func (s *ttsService) PrewarmGraph(graph models.JSONB, voice ivr.Voice) {
+	var todo []speech
+	for _, sp := range speechTexts(graph, voice) {
+		if s.cfg.Check(cmp.Or(sp.voice.Provider, s.provider)) == nil {
+			todo = append(todo, sp)
+		}
 	}
-	texts := speechTexts(graph)
-	if len(texts) == 0 {
+	if len(todo) == 0 {
 		return
 	}
 	go func() {
-		for _, text := range texts {
-			if _, err := s.Render(context.Background(), text, "", "", false); err != nil {
+		for _, sp := range todo {
+			if _, err := s.Render(context.Background(), sp.text, sp.voice.Provider, sp.voice.ID, false); err != nil {
 				log.Printf("tts prewarm: %v", err)
 			}
 		}
 	}()
+}
+
+// CheckVoice reports whether a flow or prompt may use voice.
+func CheckVoice(v ivr.Voice) error {
+	if v.Provider != "" && !slices.Contains(tts.Providers, v.Provider) {
+		return tts.ErrUnknownProvider
+	}
+	if v.ID != "" && !ttsVoicePattern.MatchString(v.ID) {
+		return ErrTtsInvalidVoice
+	}
+	return nil
 }
 
 // remember indexes a rendered file. An ephemeral render never shortens the
@@ -301,8 +319,14 @@ func speechText(text string, limit int) (string, error) {
 	return text, nil
 }
 
-// speechTexts collects every TTS prompt ({mode:"tts", text}) from a flow graph's node data.
-func speechTexts(graph models.JSONB) []string {
+type speech struct {
+	text  string
+	voice ivr.Voice
+}
+
+// speechTexts collects every TTS prompt ({mode:"tts", text}) from a flow
+// graph's node data, with the voice it is spoken in (its own, else flow's).
+func speechTexts(graph models.JSONB, flow ivr.Voice) []speech {
 	var g struct {
 		Nodes []struct {
 			Data map[string]json.RawMessage `json:"data"`
@@ -312,24 +336,21 @@ func speechTexts(graph models.JSONB) []string {
 		return nil
 	}
 
-	seen := make(map[string]bool)
-	var texts []string
+	seen := make(map[speech]bool)
+	var out []speech
 	for _, node := range g.Nodes {
 		for _, field := range node.Data {
-			var p struct {
-				Mode string `json:"mode"`
-				Text string `json:"text"`
-			}
+			var p ivr.Prompt
 			if len(field) == 0 || field[0] != '{' || json.Unmarshal(field, &p) != nil {
 				continue
 			}
-			text := normalizeSpeech(p.Text)
+			sp := speech{text: normalizeSpeech(p.Text), voice: ivr.Voice{Provider: p.Provider, ID: p.Voice}.Or(flow)}
 			// ${var} prompts are filled in per call, so they can't be rendered ahead of time.
-			if p.Mode == "tts" && text != "" && !strings.Contains(text, "${") && !seen[text] {
-				seen[text] = true
-				texts = append(texts, text)
+			if p.Mode == "tts" && sp.text != "" && !strings.Contains(sp.text, "${") && !seen[sp] {
+				seen[sp] = true
+				out = append(out, sp)
 			}
 		}
 	}
-	return texts
+	return out
 }

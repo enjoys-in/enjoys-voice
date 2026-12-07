@@ -58,6 +58,7 @@ func (f *Flows) Load(ctx context.Context, extension string) (*ivr.Flow, error) {
 	if err != nil {
 		return nil, err
 	}
+	flow.Voice = ivr.Voice{Provider: row.TtsProvider, ID: row.TtsVoice}
 	if b, err := json.Marshal(flow); err == nil {
 		_ = f.cache.Set(ctx, key, string(b), flowCacheTTL)
 	}

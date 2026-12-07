@@ -87,6 +87,10 @@ export type Prompt = {
   text?: string;
   /** Uploaded file name when mode = "audio". */
   audioFile?: string;
+  /** TTS provider for this prompt only; unset = the flow's voice. */
+  provider?: string;
+  /** Voice id for this prompt only; unset = the provider's default. */
+  voice?: string;
 };
 
 export function emptyPrompt(text = ""): Prompt {
@@ -384,6 +388,10 @@ export type IvrFlow = {
   name: string;
   extension: string;
   enabled: boolean;
+  /** TTS provider for the flow's text prompts; "" = workspace default. */
+  ttsProvider?: string;
+  /** Voice id for that provider; "" = the provider's default. */
+  ttsVoice?: string;
   nodes: IvrNode[];
   edges: IvrEdge[];
   createdAt: string;
@@ -409,6 +417,8 @@ export type IvrFlowExport = {
   name: string;
   extension: string;
   enabled: boolean;
+  ttsProvider?: string;
+  ttsVoice?: string;
   nodes: IvrNode[];
   edges: IvrEdge[];
 };

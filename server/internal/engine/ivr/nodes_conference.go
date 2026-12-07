@@ -36,7 +36,7 @@ func conferenceJoinNode(ctx context.Context, n *Node, s *State) Outcome {
 		return failed
 	}
 	if blocked, _ := rooms.GuestBlocked(ctx, s.Call.Caller); blocked {
-		s.Media.Play(ctx, conferenceBlocked)
+		s.Media.Play(ctx, s.Voiced(conferenceBlocked))
 		return failed
 	}
 
@@ -68,7 +68,7 @@ func conferenceJoinNode(ctx context.Context, n *Node, s *State) Outcome {
 		switch admission {
 		case "ok":
 			s.SetVar("conference_room", room)
-			s.Media.Play(ctx, conferenceJoining)
+			s.Media.Play(ctx, s.Voiced(conferenceJoining))
 			if s.Media.JoinConference(ctx, room) {
 				return end(Completed)
 			}
@@ -78,9 +78,9 @@ func conferenceJoinNode(ctx context.Context, n *Node, s *State) Outcome {
 			return failed
 		case "invalid":
 			s.Services.Log.Warn("ivr conference invalid room or pin", "call_id", s.Call.ID, "attempt", attempt, "tries", tries)
-			s.Media.Play(ctx, conferenceInvalid)
+			s.Media.Play(ctx, s.Voiced(conferenceInvalid))
 		default:
-			s.Media.Play(ctx, conferenceRefusals[admission])
+			s.Media.Play(ctx, s.Voiced(conferenceRefusals[admission]))
 			return failed
 		}
 	}

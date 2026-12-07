@@ -42,20 +42,21 @@ func New(cfg Config, store cache.Cache, log *slog.Logger) *Cache {
 	return &Cache{cfg: cfg, store: store, client: &http.Client{Timeout: cfg.Timeout}, log: log}
 }
 
-// Resolve speaks the prompt with the workspace default provider and voice.
+// Resolve speaks the prompt in the voice it carries ("say@provider/voice:"),
+// or the workspace default.
 func (c *Cache) Resolve(ctx context.Context, prompt string) string {
 	return c.ResolveWith(ctx, prompt, "", "")
 }
 
-// ResolveWith speaks the prompt with provider and voice; empty ones are the
-// workspace default.
+// ResolveWith speaks the prompt with provider and voice; when both are empty
+// the prompt's own voice, then the workspace default, is used.
 func (c *Cache) ResolveWith(ctx context.Context, prompt, provider, voice string) string {
-	raw, ephemeral := strings.CutPrefix(prompt, ivr.SayOncePrefix)
-	if !ephemeral {
-		var ok bool
-		if raw, ok = strings.CutPrefix(prompt, ivr.SayPrefix); !ok {
-			return prompt
-		}
+	raw, ephemeral, own, ok := ivr.ParseSay(prompt)
+	if !ok {
+		return prompt
+	}
+	if provider == "" && voice == "" {
+		provider, voice = own.Provider, own.ID
 	}
 	fallback := ivr.SayPrefix + raw
 	text := strings.Join(strings.Fields(raw), " ")

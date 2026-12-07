@@ -13,6 +13,7 @@ import {
   Play,
   AlertTriangle,
   CheckCircle2,
+  AudioLines,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -21,6 +22,7 @@ import { Label } from "@/components/ui/label";
 import { StatusBadge } from "@/app/components/ui/saas-kit";
 import { useBuilderStore } from "../store/builder.store";
 import { validateIvrFlow } from "../ivr.templates";
+import { VoiceChoice } from "./VoiceChoice";
 
 function safeFileStem(name: string, extension: string): string {
   const base = (name || extension || "ivr-flow").trim();
@@ -40,6 +42,8 @@ export function Toolbar({
   const name = useBuilderStore((s) => s.name);
   const extension = useBuilderStore((s) => s.extension);
   const enabled = useBuilderStore((s) => s.enabled);
+  const ttsProvider = useBuilderStore((s) => s.ttsProvider);
+  const ttsVoice = useBuilderStore((s) => s.ttsVoice);
   const dirty = useBuilderStore((s) => s.dirty);
   const saving = useBuilderStore((s) => s.saving);
   const readOnly = useBuilderStore((s) => s.readOnly);
@@ -60,6 +64,7 @@ export function Toolbar({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [showIssues, setShowIssues] = useState(false);
+  const [showVoice, setShowVoice] = useState(false);
 
   const issues = useMemo(() => validateIvrFlow(nodes, edges), [nodes, edges]);
 
@@ -116,6 +121,40 @@ export function Toolbar({
       <div className="flex items-center gap-1.5 px-1">
         <Switch checked={enabled} disabled={readOnly} onCheckedChange={(v) => setMeta({ enabled: v })} />
         <Label className="text-xs text-muted-foreground">{enabled ? "Live" : "Paused"}</Label>
+      </div>
+
+      <div className="relative">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setShowVoice((v) => !v)}
+          title="Voice for this flow's text prompts"
+        >
+          <AudioLines className="h-3.5 w-3.5" />
+          {ttsProvider ? `Voice: ${ttsProvider}` : "Voice: default"}
+        </Button>
+
+        {showVoice && (
+          <div className="absolute top-9 left-0 z-50 w-80 space-y-2 rounded-xl border border-border bg-popover p-3 shadow-xl">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
+              <span>Flow voice</span>
+              <button type="button" onClick={() => setShowVoice(false)} className="hover:text-foreground">
+                Close
+              </button>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Every text prompt in this flow is spoken with this voice, unless a prompt picks its own.
+            </p>
+            <VoiceChoice
+              provider={ttsProvider}
+              voice={ttsVoice}
+              inheritLabel="Workspace default"
+              sampleText={`Thanks for calling ${name || "us"}.`}
+              disabled={readOnly}
+              onChange={(provider, voice) => setMeta({ ttsProvider: provider, ttsVoice: voice })}
+            />
+          </div>
+        )}
       </div>
 
       {/* Validation badge */}

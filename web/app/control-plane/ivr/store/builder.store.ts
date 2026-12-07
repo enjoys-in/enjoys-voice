@@ -129,7 +129,7 @@ export function createEmptyFlow(name: string, extension: string): IvrFlow {
  */
 function normalizeImport(
   data: unknown,
-): Pick<IvrFlow, "name" | "extension" | "enabled" | "nodes" | "edges"> | null {
+): Pick<IvrFlow, "name" | "extension" | "enabled" | "ttsProvider" | "ttsVoice" | "nodes" | "edges"> | null {
   if (!data || typeof data !== "object") return null;
   const obj = data as Record<string, unknown>;
   const { nodes, edges } = obj;
@@ -159,6 +159,8 @@ function normalizeImport(
     name: typeof obj.name === "string" ? obj.name : "",
     extension: typeof obj.extension === "string" ? obj.extension : "",
     enabled: typeof obj.enabled === "boolean" ? obj.enabled : true,
+    ttsProvider: typeof obj.ttsProvider === "string" ? obj.ttsProvider : undefined,
+    ttsVoice: typeof obj.ttsVoice === "string" ? obj.ttsVoice : undefined,
     nodes: nodes as IvrNode[],
     edges: edges as IvrEdge[],
   };
@@ -171,6 +173,8 @@ interface BuilderState {
   name: string;
   extension: string;
   enabled: boolean;
+  ttsProvider: string;
+  ttsVoice: string;
   nodes: IvrNode[];
   edges: IvrEdge[];
   selectedNodeId: string | null;
@@ -194,7 +198,7 @@ interface BuilderState {
   autoLayout: () => void;
 
   // flow meta
-  setMeta: (patch: Partial<Pick<IvrFlow, "name" | "extension" | "enabled">>) => void;
+  setMeta: (patch: Partial<Pick<BuilderState, "name" | "extension" | "enabled" | "ttsProvider" | "ttsVoice">>) => void;
 
   // import / export (portable JSON — excludes server id/timestamps)
   exportFlow: () => IvrFlowExport;
@@ -239,6 +243,8 @@ export const useBuilderStore = create<BuilderState>((set, get) => ({
   name: "",
   extension: "",
   enabled: true,
+  ttsProvider: "",
+  ttsVoice: "",
   nodes: [],
   edges: [],
   selectedNodeId: null,
@@ -256,6 +262,8 @@ export const useBuilderStore = create<BuilderState>((set, get) => ({
       name: flow.name,
       extension: flow.extension,
       enabled: flow.enabled,
+      ttsProvider: flow.ttsProvider ?? "",
+      ttsVoice: flow.ttsVoice ?? "",
       nodes: flow.nodes.map((n, i) => {
         const node = withSafePosition(n, i);
         return node.type === "start"
@@ -277,6 +285,8 @@ export const useBuilderStore = create<BuilderState>((set, get) => ({
       name: flow.name,
       extension: flow.extension,
       enabled: flow.enabled,
+      ttsProvider: flow.ttsProvider ?? "",
+      ttsVoice: flow.ttsVoice ?? "",
       nodes: flow.nodes,
       edges: flow.edges,
       selectedNodeId: null,
@@ -297,6 +307,8 @@ export const useBuilderStore = create<BuilderState>((set, get) => ({
         name: s.name,
         extension: s.extension,
         enabled: s.enabled,
+        ttsProvider: s.ttsProvider,
+        ttsVoice: s.ttsVoice,
         nodes: s.nodes,
         edges: s.edges,
         createdAt: new Date().toISOString(), // preserved server-side on update
@@ -317,6 +329,8 @@ export const useBuilderStore = create<BuilderState>((set, get) => ({
       name: "",
       extension: "",
       enabled: true,
+      ttsProvider: "",
+      ttsVoice: "",
       nodes: [],
       edges: [],
       selectedNodeId: null,
@@ -378,6 +392,8 @@ export const useBuilderStore = create<BuilderState>((set, get) => ({
       name: s.name,
       extension: s.extension,
       enabled: s.enabled,
+      ttsProvider: s.ttsProvider,
+      ttsVoice: s.ttsVoice,
       nodes: s.nodes,
       edges: s.edges,
     };
@@ -396,6 +412,8 @@ export const useBuilderStore = create<BuilderState>((set, get) => ({
       name: parsed.name || s.name,
       extension: parsed.extension || s.extension,
       enabled: parsed.enabled,
+      ttsProvider: parsed.ttsProvider ?? s.ttsProvider,
+      ttsVoice: parsed.ttsVoice ?? s.ttsVoice,
       nodes: parsed.nodes.map((n, i) => {
         const node = withSafePosition(n, i);
         return node.type === "start"

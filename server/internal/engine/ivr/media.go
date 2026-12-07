@@ -3,6 +3,8 @@ package ivr
 import (
 	"context"
 	"log/slog"
+	"regexp"
+	"strings"
 	"time"
 )
 
@@ -21,6 +23,69 @@ const (
 	SayPrefix     = "say:"
 	SayOncePrefix = "say-once:"
 )
+
+var voiceToken = regexp.MustCompile(`^[A-Za-z0-9_.+-]{0,64}$`)
+
+// Voice picks the TTS engine for spoken prompts; empty fields fall back to
+// the flow's choice, then the workspace default.
+type Voice struct {
+	Provider string `json:"provider,omitempty"`
+	ID       string `json:"voice,omitempty"`
+}
+
+// Or fills what v leaves empty from base. A provider brings its own voice;
+// a voice alone keeps base's provider.
+func (v Voice) Or(base Voice) Voice {
+	switch {
+	case v.Provider != "":
+		return v
+	case v.ID != "":
+		return Voice{Provider: base.Provider, ID: v.ID}
+	}
+	return base
+}
+
+func (v Voice) valid() bool {
+	return voiceToken.MatchString(v.Provider) && voiceToken.MatchString(v.ID)
+}
+
+// Say is a spoken prompt: "say:text", or "say-once:text" for per-call text
+// that is not cached long-term. A chosen voice rides in the prefix as
+// "say@provider/voice:text"; an invalid one is dropped.
+func Say(text string, once bool, v Voice) string {
+	prefix := "say"
+	if once {
+		prefix = "say-once"
+	}
+	if v != (Voice{}) && v.valid() {
+		prefix += "@" + v.Provider + "/" + v.ID
+	}
+	return prefix + ":" + text
+}
+
+// ParseSay splits a spoken prompt made by Say; ok is false for anything
+// else, such as a file path.
+func ParseSay(prompt string) (text string, once bool, v Voice, ok bool) {
+	head, text, found := strings.Cut(prompt, ":")
+	if !found {
+		return "", false, Voice{}, false
+	}
+	kind, spec, voiced := strings.Cut(head, "@")
+	switch kind {
+	case "say":
+	case "say-once":
+		once = true
+	default:
+		return "", false, Voice{}, false
+	}
+	if voiced {
+		v.Provider, v.ID, _ = strings.Cut(spec, "/")
+		if !v.valid() {
+			v = Voice{}
+		}
+	}
+	return text, once, v, true
+}
 
 type Call struct {
 	ID         string
