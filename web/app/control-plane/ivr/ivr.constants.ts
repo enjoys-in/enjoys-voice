@@ -21,6 +21,7 @@ import {
   Workflow,
   PhoneOff,
   Users,
+  Headphones,
   type LucideIcon,
 } from "lucide-react";
 
@@ -90,6 +91,15 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
     accent: "text-indigo-500 border-indigo-500/40",
     addable: true,
     output: "custom",
+  },
+  queue: {
+    kind: "queue",
+    title: "Queue",
+    description: "Hold the caller in a call queue until an agent answers.",
+    icon: Headphones,
+    accent: "text-sky-600 border-sky-600/40",
+    addable: true,
+    output: "branches",
   },
   transfer: {
     kind: "transfer",
@@ -211,6 +221,7 @@ export const PALETTE_KINDS: IvrNodeKind[] = [
   "condition",
   "business_hours",
   "set_variable",
+  "queue",
   "transfer",
   "voicemail",
   "email",
@@ -244,6 +255,10 @@ export const NODE_BRANCHES: Partial<Record<IvrNodeKind, NodeBranch[]>> = {
     { id: "open", label: "open", color: "#10b981" },
     { id: "closed", label: "closed", color: "#f43f5e" },
     { id: "holiday", label: "holiday", color: "#f59e0b" },
+  ],
+  queue: [
+    { id: "timeout", label: "if nobody answers in time", color: "#f59e0b" },
+    { id: "unavailable", label: "if closed / no agents", color: "#f43f5e" },
   ],
   transfer: [{ id: "unavailable", label: "if no answer", color: "#f59e0b" }],
   goto_flow: [{ id: "unavailable", label: "if unavailable", color: "#f59e0b" }],
@@ -325,6 +340,15 @@ export function defaultNodeData(kind: IvrNodeKind, extension = ""): IvrNodeData 
         operator: "contains",
         value: "",
         ignoreCase: true,
+      };
+    case "queue":
+      return {
+        kind: "queue",
+        label: "Queue",
+        queue: "",
+        priority: 0,
+        skills: "",
+        maxWaitSecs: 0,
       };
     case "transfer":
       return {

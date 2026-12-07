@@ -61,6 +61,54 @@ func transferNode(ctx context.Context, n *Node, s *State) Outcome {
 	return end(Announced)
 }
 
+// queueNode holds the caller in a call queue. The flow ends once an agent
+// answers or the caller asks to be called back; "timeout" and "unavailable"
+// (closed or nobody online) branch, falling back to the queue's overflow.
+func queueNode(ctx context.Context, n *Node, s *State) Outcome {
+	d := decode[struct {
+		Queue       string `json:"queue"`
+		Priority    int    `json:"priority"`
+		Skills      string `json:"skills"`
+		MaxWaitSecs int    `json:"maxWaitSecs"`
+	}](n)
+	timeout, unavailable := s.Next(n.ID, "timeout"), s.Next(n.ID, "unavailable")
+	if unavailable == "" {
+		unavailable = timeout
+	}
+	r := s.Media.Queue(ctx, QueueRequest{
+		Queue:               strings.ToLower(strings.TrimSpace(d.Queue)),
+		Priority:            min(max(d.Priority, 0), 9),
+		Skills:              splitSkills(d.Skills),
+		MaxWait:             time.Duration(max(d.MaxWaitSecs, 0)) * time.Second,
+		OverflowTimeout:     timeout == "",
+		OverflowUnavailable: unavailable == "",
+	})
+	s.SetVar("queue_result", string(r))
+	switch {
+	case r == QueueConnected || r == QueueOverflowed:
+		return end(Transferred)
+	case r == QueueCallback:
+		return end(Completed)
+	case s.Media.HungUp():
+		return end(Hangup)
+	case r == QueueTimeout && timeout != "":
+		return next(timeout)
+	case r == QueueUnavailable && unavailable != "":
+		return next(unavailable)
+	}
+	return end(Announced)
+}
+
+func splitSkills(raw string) []string {
+	var out []string
+	for _, sk := range strings.Split(raw, ",") {
+		if sk = strings.ToLower(strings.TrimSpace(sk)); sk != "" {
+			out = append(out, sk)
+		}
+	}
+	return out
+}
+
 func voicemailNode(ctx context.Context, n *Node, s *State) Outcome {
 	d := decode[struct {
 		Mailbox    string  `json:"mailbox"`

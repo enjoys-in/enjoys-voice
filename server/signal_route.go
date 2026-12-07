@@ -37,10 +37,13 @@ type signalDeps struct {
 
 // mountSignal serves the signaling WebSocket and starts relaying its Valkey
 // feeds for the life of the process. Conferences need GO_ENGINE_URL and
-// INTERNAL_API_KEY (the engine runs the FreeSWITCH side); queues read QUEUES.
+// INTERNAL_API_KEY (the engine runs the FreeSWITCH side); queues come from
+// the database.
 func mountSignal(r *gin.Engine, cfg *config.Config, d signalDeps) {
 	rdb := newPubSubClient(cfg)
 	logger := slog.Default()
+	queueCatalog := queues.NewCatalog(store.NewQueues(d.db), d.valkey, logger)
+	go queueCatalog.Run(context.Background())
 	deps := signal.Deps{
 		Tokens:        d.tokens,
 		Users:         d.users,
@@ -48,7 +51,7 @@ func mountSignal(r *gin.Engine, cfg *config.Config, d signalDeps) {
 		Calls:         d.calls,
 		Audit:         d.audit,
 		Rooms:         rooms.NewStore(rdb, rooms.Config{}),
-		Queues: queues.NewAgents(acd.NewStore(rdb), acd.ParseQueues(os.Getenv("QUEUES")), store.NewRegistrations(d.valkey), logger).
+		Queues: queues.NewAgents(acd.NewStore(rdb), queueCatalog, store.NewRegistrations(d.valkey), logger).
 			WithNames(store.NewUserDirectory(d.db)),
 		PubSub: rdb,
 		Log:    logger,

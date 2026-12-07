@@ -12,6 +12,7 @@ const HANDLE_COLORS: Record<string, string> = {
   menu: "#0ea5e9",
   play: "#8b5cf6",
   condition: "#6366f1",
+  queue: "#0284c7",
   transfer: "#f59e0b",
   voicemail: "#ec4899",
   email: "#14b8a6",

@@ -13,6 +13,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/cloudtrunk"
 	"github.com/enjoys-in/enjoys-voice/api/internal/config"
 	"github.com/enjoys-in/enjoys-voice/api/internal/database"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/acd"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/tts"
 	"github.com/enjoys-in/enjoys-voice/api/internal/handler"
 	"github.com/enjoys-in/enjoys-voice/api/internal/middleware"
@@ -70,6 +71,9 @@ func main() {
 		&models.EdgeDevice{},
 		&models.EdgeCDR{},
 		&models.CallTranscript{},
+		&models.CallQueue{},
+		&models.CallQueueMember{},
+		&models.QueueCall{},
 	); err != nil {
 		log.Fatalf("Failed to migrate: %v", err)
 	}
@@ -146,6 +150,12 @@ func main() {
 	scheduleSvc := service.NewScheduleService(scheduleRepo)
 	contactSvc := service.NewContactService(contactRepo)
 	routingRuleSvc := service.NewRoutingRuleService(routingRuleRepo)
+	callQueueSvc := service.NewCallQueueService(repository.NewCallQueueRepository(db), valkey)
+	if n, err := callQueueSvc.Seed(context.Background(), acd.ParseQueues(os.Getenv("QUEUES"))); err != nil {
+		log.Printf("Queue seed from QUEUES failed: %v", err)
+	} else if n > 0 {
+		log.Printf("Imported %d call queues from QUEUES", n)
+	}
 	webhookSvc := service.NewWebhookService(webhookRepo)
 	aiAgentSvc := service.NewAiAgentService(aiAgentRepo)
 	edgeSvc := service.NewEdgeService(edgeRepo)
@@ -195,6 +205,7 @@ func main() {
 		Schedule:       handler.NewScheduleHandler(scheduleSvc, cfg.AdminExtensions),
 		Contact:        handler.NewContactHandler(contactSvc),
 		RoutingRule:    handler.NewRoutingRuleHandler(routingRuleSvc),
+		CallQueue:      handler.NewCallQueueHandler(callQueueSvc),
 		Webhook:        handler.NewWebhookHandler(webhookSvc),
 		AiAgent:        handler.NewAiAgentHandler(aiAgentSvc),
 		Edge:           handler.NewEdgeHandler(edgeSvc, cfg.VoicemailDir),

@@ -74,6 +74,7 @@ func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, calls ivrc
 		Events:        pub,
 		SIP:           sip,
 		Agents:        agents,
+		History:       store.NewQueueCalls(db),
 		Registrations: store.NewRegistrations(valkey),
 		Trunk:         trunk,
 		Rooms:         conferences,

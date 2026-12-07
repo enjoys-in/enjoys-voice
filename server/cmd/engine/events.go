@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
 	"github.com/enjoys-in/enjoys-voice/api/internal/config"
@@ -35,6 +36,10 @@ func newValkeyClient(cfg *config.Config, log *slog.Logger) *redis.Client {
 	return client
 }
 
-func newQueueAgents(cfg config.EngineConfig, rdb *redis.Client, valkey cache.Cache, log *slog.Logger) *queues.Agents {
-	return queues.NewAgents(acd.NewStore(rdb), acd.ParseQueues(cfg.Queues.Definitions), store.NewRegistrations(valkey), log)
+// newQueueAgents serves the call queues saved in the database, reloading
+// them for the life of the process when they change.
+func newQueueAgents(db *gorm.DB, rdb *redis.Client, valkey cache.Cache, log *slog.Logger) *queues.Agents {
+	cat := queues.NewCatalog(store.NewQueues(db), valkey, log)
+	go cat.Run(context.Background())
+	return queues.NewAgents(acd.NewStore(rdb), cat, store.NewRegistrations(valkey), log)
 }

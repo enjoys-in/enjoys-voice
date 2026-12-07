@@ -225,7 +225,7 @@ export default function AdminPage() {
         {tab === "rates" && <RatesTab />}
         {tab === "trunks" && <TrunksTab />}
         {tab === "cloudtrunks" && <CloudTrunksTab />}
-        {tab === "queues" && <QueuesTab />}
+        {tab === "queues" && <QueuesTab users={users} />}
         {tab === "hours" && <HoursTab users={users} />}
         {tab === "apikeys" && <ApiKeysTab />}
         {tab === "webhooks" && <WebhooksTab />}

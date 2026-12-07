@@ -61,6 +61,7 @@ type Service struct {
 	events        Notifier
 	sip           func() *drachtio.Client
 	agents        QueueAgents
+	history       QueueHistory
 	registrations Registrations
 	trunk         Trunk
 	rooms         ConferenceRooms
@@ -100,6 +101,7 @@ type Deps struct {
 	Events        Notifier
 	SIP           func() *drachtio.Client
 	Agents        QueueAgents
+	History       QueueHistory
 	Registrations Registrations
 	Trunk         Trunk
 	Rooms         ConferenceRooms
@@ -123,6 +125,7 @@ func New(cfg Config, d Deps) *Service {
 		events:        d.Events,
 		sip:           d.SIP,
 		agents:        d.Agents,
+		history:       d.History,
 		registrations: d.Registrations,
 		trunk:         d.Trunk,
 		rooms:         d.Rooms,

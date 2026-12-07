@@ -35,6 +35,9 @@ func storeForTest(t *testing.T, strategy Strategy, agents ...string) (*Store, Qu
 	q := Queue{ID: fmt.Sprintf("test%d", time.Now().UnixNano()), Name: "Test", Strategy: strategy, Agents: agents}
 	t.Cleanup(func() {
 		keys, _ := rdb.Keys(context.Background(), prefix(q.ID)+":*").Result()
+		for _, a := range agents {
+			keys = append(keys, extKey(a))
+		}
 		if len(keys) > 0 {
 			rdb.Del(context.Background(), keys...)
 		}
@@ -47,35 +50,35 @@ func TestClaimStrategies(t *testing.T) {
 	ctx := context.Background()
 
 	s, q, rdb := storeForTest(t, LongestIdle, "a", "b", "c")
-	rdb.HSet(ctx, agentKey(q.ID, "a"), "idle_since", 300)
-	rdb.HSet(ctx, agentKey(q.ID, "b"), "idle_since", 100)
-	rdb.HSet(ctx, agentKey(q.ID, "c"), "idle_since", 200)
-	if got, _ := s.Claim(ctx, q, []string{"a", "b", "c"}, "call1"); got != "b" {
+	rdb.HSet(ctx, extKey("a"), "idle_since", 300)
+	rdb.HSet(ctx, extKey("b"), "idle_since", 100)
+	rdb.HSet(ctx, extKey("c"), "idle_since", 200)
+	if got, _ := claim(s, ctx, q, []string{"a", "b", "c"}, "call1"); got != "b" {
 		t.Fatalf("longest idle: got %q", got)
 	}
-	if got, _ := s.Claim(ctx, q, []string{"a", "b", "c"}, "call2"); got != "c" {
+	if got, _ := claim(s, ctx, q, []string{"a", "b", "c"}, "call2"); got != "c" {
 		t.Fatalf("ringing agent must be skipped: got %q", got)
 	}
 
-	s, q, _ = storeForTest(t, RoundRobin, "a", "b", "c")
+	s, q, _ = storeForTest(t, RoundRobin, "r1", "r2", "r3")
 	var order []string
 	for i := range 3 {
-		ext, _ := s.Claim(ctx, q, q.Agents, fmt.Sprint("c", i))
+		ext, _ := claim(s, ctx, q, q.Agents, fmt.Sprint("c", i))
 		order = append(order, ext)
-		s.Release(ctx, q.ID, ext, fmt.Sprint("c", i))
+		s.Release(ctx, ext, fmt.Sprint("c", i))
 	}
-	if fmt.Sprint(order) != "[b c a]" {
+	if fmt.Sprint(order) != "[r2 r3 r1]" {
 		t.Fatalf("round robin: %v", order)
 	}
 
-	s, q, _ = storeForTest(t, Sequential, "a", "b")
-	if got, _ := s.Claim(ctx, q, []string{"b"}, "x"); got != "b" {
+	s, q, _ = storeForTest(t, Sequential, "s1", "s2")
+	if got, _ := claim(s, ctx, q, []string{"s2"}, "x"); got != "s2" {
 		t.Fatalf("only eligible agents: got %q", got)
 	}
-	if got, _ := s.Claim(ctx, q, []string{"a", "b"}, "y"); got != "a" {
+	if got, _ := claim(s, ctx, q, []string{"s1", "s2"}, "y"); got != "s1" {
 		t.Fatalf("sequential: got %q", got)
 	}
-	if got, _ := s.Claim(ctx, q, []string{"a", "b"}, "z"); got != "" {
+	if got, _ := claim(s, ctx, q, []string{"s1", "s2"}, "z"); got != "" {
 		t.Fatalf("everyone busy: got %q", got)
 	}
 }
@@ -90,7 +93,7 @@ func TestConcurrentClaimsNeverShareAnAgent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if ext, _ := s.Claim(ctx, q, q.Agents, fmt.Sprint("call", i)); ext != "" {
+			if ext, _ := claim(s, ctx, q, q.Agents, fmt.Sprint("call", i)); ext != "" {
 				mu.Lock()
 				won[ext]++
 				mu.Unlock()
@@ -110,12 +113,12 @@ func TestAgentLifecycle(t *testing.T) {
 	if ok, _ := s.SetPaused(ctx, q.ID, "a", true); !ok {
 		t.Fatal("pause")
 	}
-	if got, _ := s.Claim(ctx, q, q.Agents, "c1"); got != "" {
+	if got, _ := claim(s, ctx, q, q.Agents, "c1"); got != "" {
 		t.Fatal("paused agent claimed")
 	}
 	s.SetPaused(ctx, q.ID, "a", false)
-	s.Claim(ctx, q, q.Agents, "c1")
-	if ok, _ := s.Release(ctx, q.ID, "a", "other"); ok {
+	claim(s, ctx, q, q.Agents, "c1")
+	if ok, _ := s.Release(ctx, "a", "other"); ok {
 		t.Fatal("released by a different call")
 	}
 	if ok, _ := s.Connect(ctx, q.ID, "a", "c1"); !ok {
@@ -131,7 +134,7 @@ func TestAgentLifecycle(t *testing.T) {
 	if agents["a"].Activity != Idle {
 		t.Fatal("expired lease must read idle")
 	}
-	if got, _ := s.Claim(ctx, q, q.Agents, "c2"); got != "a" {
+	if got, _ := claim(s, ctx, q, q.Agents, "c2"); got != "a" {
 		t.Fatal("agent with expired lease not claimable")
 	}
 }
@@ -148,5 +151,60 @@ func TestCallers(t *testing.T) {
 	}
 	if c, _ := s.GetCaller(ctx, q.ID, "old"); c != nil {
 		t.Fatal("stale caller not dropped")
+	}
+}
+
+func claim(s *Store, ctx context.Context, q Queue, eligible []string, callID string) (string, error) {
+	got, err := s.Claim(ctx, q, eligible, callID)
+	if len(got) == 0 {
+		return "", err
+	}
+	return got[0], err
+}
+
+func TestRingAllAndWrapUp(t *testing.T) {
+	ctx := context.Background()
+	s, q, _ := storeForTest(t, RingAll, "ra1", "ra2", "ra3")
+	s.SetPaused(ctx, q.ID, "ra2", true)
+	got, err := s.Claim(ctx, q, q.Agents, "c1")
+	if err != nil || fmt.Sprint(got) != "[ra1 ra3]" {
+		t.Fatalf("ring all: %v %v", got, err)
+	}
+	s.Release(ctx, "ra3", "c1")
+	s.Connect(ctx, q.ID, "ra1", "c1")
+	if ok, _ := s.Finish(ctx, q.ID, "ra1", "c1", time.Minute, 90*time.Second); !ok {
+		t.Fatal("finish")
+	}
+	agents, _ := s.Agents(ctx, q.ID, q.Agents)
+	if agents["ra1"].Activity != WrapUp || agents["ra3"].Activity != Idle {
+		t.Fatalf("after call: %+v", agents)
+	}
+	if aht, _ := s.AHT(ctx, q.ID); aht != 90*time.Second {
+		t.Fatalf("aht %v", aht)
+	}
+	other := Queue{ID: q.ID + "x", Strategy: Sequential, Agents: []string{"ra1"}}
+	if got, _ := claim(s, ctx, other, other.Agents, "c2"); got != "" {
+		t.Fatal("an agent in wrap-up was offered by another queue")
+	}
+}
+
+func TestCallbackTakeAndOrder(t *testing.T) {
+	ctx := context.Background()
+	s, q, _ := storeForTest(t, LongestIdle, "cb1")
+	now := time.Now().UnixMilli()
+	s.PutCaller(ctx, q.ID, Caller{ID: "late", EnqueuedAt: now, State: CallerWaiting, Priority: 5})
+	s.PutCaller(ctx, q.ID, Caller{ID: "early", EnqueuedAt: now - 1000, State: CallerCallback})
+	callers, _ := s.Callers(ctx, q.ID)
+	if len(callers) != 2 || callers[0].ID != "late" {
+		t.Fatalf("priority first: %+v", callers)
+	}
+	if ok, _ := s.TakeCallback(ctx, q.ID, "early", time.Minute); !ok {
+		t.Fatal("take")
+	}
+	if ok, _ := s.TakeCallback(ctx, q.ID, "early", time.Minute); ok {
+		t.Fatal("taken twice")
+	}
+	if ok, _ := s.TakeCallback(ctx, q.ID, "late", time.Minute); ok {
+		t.Fatal("took a waiting caller")
 	}
 }

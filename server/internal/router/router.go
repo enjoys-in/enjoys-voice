@@ -32,6 +32,7 @@ type Handlers struct {
 	Schedule       *handler.ScheduleHandler
 	Contact        *handler.ContactHandler
 	RoutingRule    *handler.RoutingRuleHandler
+	CallQueue      *handler.CallQueueHandler
 	Webhook        *handler.WebhookHandler
 	AiAgent        *handler.AiAgentHandler
 	Edge           *handler.EdgeHandler
@@ -169,6 +170,15 @@ func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool
 			protected.GET("/routing-rules/:id", h.RoutingRule.Get)
 			protected.PUT("/routing-rules/:id", h.RoutingRule.Update)
 			protected.DELETE("/routing-rules/:id", h.RoutingRule.Delete)
+
+			// Call queues (ACD): any signed-in user may list them (IVR builder
+			// picker); changes and history are admin-only.
+			protected.GET("/queues", h.CallQueue.List)
+			protected.GET("/queues/stats", admin, h.CallQueue.Stats)
+			protected.POST("/queues", admin, h.CallQueue.Create)
+			protected.GET("/queues/:id", admin, h.CallQueue.Get)
+			protected.PUT("/queues/:id", admin, h.CallQueue.Update)
+			protected.DELETE("/queues/:id", admin, h.CallQueue.Delete)
 
 			// Per-user outbound call-event webhooks. Self-service and strictly
 			// owner-scoped — a user only ever lists/reads/edits/deletes the

@@ -39,29 +39,32 @@ func setup(t *testing.T, reg regs, agents ...string) (*Agents, acd.Queue, *redis
 	q := acd.Queue{ID: fmt.Sprintf("qt%d", time.Now().UnixNano()), Name: "Test", Strategy: acd.Sequential, Agents: agents}
 	t.Cleanup(func() {
 		keys, _ := rdb.Keys(context.Background(), "acd:"+q.ID+"*").Result()
+		for _, a := range agents {
+			keys = append(keys, "acd:ext:"+a)
+		}
 		if len(keys) > 0 {
 			rdb.Del(context.Background(), keys...)
 		}
 		rdb.Close()
 	})
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return NewAgents(acd.NewStore(rdb), []acd.Queue{q}, reg, log), q, rdb
+	return NewAgents(acd.NewStore(rdb), StaticCatalog(q), reg, log), q, rdb
 }
 
 func TestClaimSkipsAgentsWithoutContact(t *testing.T) {
 	ctx := context.Background()
 	a, q, _ := setup(t, regs{"1001": "", "1002": `"B" <sip:1002@b.invalid;transport=ws>;expires=600`}, "1001", "1002", "1003")
-	a.Enqueue(ctx, q, "c1", "5551234", "Caller")
-	ext, contact, err := a.Claim(ctx, q, "c1")
-	if err != nil || ext != "1002" || contact != "sip:1002@b.invalid;transport=ws" {
-		t.Fatalf("claim %q %q %v", ext, contact, err)
+	a.Enqueue(ctx, q, acd.Caller{ID: "c1", From: "5551234", FromName: "Caller"})
+	got, err := a.Claim(ctx, q, "c1")
+	if err != nil || len(got) != 1 || got[0] != (acd.Target{Ext: "1002", Contact: "sip:1002@b.invalid;transport=ws"}) {
+		t.Fatalf("claim %+v %v", got, err)
 	}
 	if online, available, _ := a.Availability(ctx, q); online != 2 || available != 1 {
 		t.Fatalf("availability %d %d", online, available)
 	}
 	a.NoAnswer(ctx, q, "c1", "1002")
-	if ext, _, _ := a.Claim(ctx, q, "c1"); ext != "1002" {
-		t.Fatalf("agent not freed after no answer: %q", ext)
+	if got, _ := a.Claim(ctx, q, "c1"); len(got) != 1 || got[0].Ext != "1002" {
+		t.Fatalf("agent not freed after no answer: %+v", got)
 	}
 	a.Connected(ctx, q, "c1", "1002")
 	a.Leave(ctx, q, "c1")
@@ -156,10 +159,10 @@ func TestSnapshot(t *testing.T) {
 	ctx := context.Background()
 	a, q, _ := setup(t, regs{"1001": "<sip:1001@h>", "1002": "<sip:1002@h>", "1003": "<sip:1003@h>"}, "1001", "1002", "1003", "1004")
 	a.WithNames(names{"1001": "Alice"})
-	a.Enqueue(ctx, q, "c1", "5551234", "Caller One")
-	a.Enqueue(ctx, q, "c2", "5559999", "")
-	ext, _, _ := a.Claim(ctx, q, "c1")
-	a.Connected(ctx, q, "c1", ext)
+	a.Enqueue(ctx, q, acd.Caller{ID: "c1", From: "5551234", FromName: "Caller One"})
+	a.Enqueue(ctx, q, acd.Caller{ID: "c2", From: "5559999"})
+	got, _ := a.Claim(ctx, q, "c1")
+	a.Connected(ctx, q, "c1", got[0].Ext)
 	a.Claim(ctx, q, "c2")
 	if changed, _ := a.SetPausedAll(ctx, "1003", true); len(changed) != 1 || changed[0] != q.ID {
 		t.Fatalf("pause all: %v", changed)
@@ -191,5 +194,32 @@ func TestSnapshot(t *testing.T) {
 	}
 	if s, _ := a.Snapshot(ctx, "nope"); s != nil {
 		t.Fatal("unknown queue")
+	}
+}
+
+func TestClaimServesLineInOrder(t *testing.T) {
+	ctx := context.Background()
+	a, q, _ := setup(t, regs{"1001": "<sip:1001@h>", "1002": "<sip:1002@h>"}, "1001", "1002")
+	q.Skills = map[string][]string{"1002": {"spanish"}}
+	a.cat = StaticCatalog(q)
+	a.Enqueue(ctx, q, acd.Caller{ID: "first", From: "1"})
+	a.Enqueue(ctx, q, acd.Caller{ID: "vip", From: "2", Priority: 5})
+	a.Enqueue(ctx, q, acd.Caller{ID: "es", From: "3", Skills: []string{"spanish"}})
+
+	if got, _ := a.Claim(ctx, q, "es"); len(got) != 0 {
+		t.Fatalf("callers ahead can take 1002 first: %+v", got)
+	}
+	if got, _ := a.Claim(ctx, q, "vip"); len(got) != 1 {
+		t.Fatalf("vip goes first: %+v", got)
+	}
+	if pos, _, _ := a.Wait(ctx, q, "es"); pos != 2 {
+		t.Fatalf("position %d", pos)
+	}
+	got, _ := a.Claim(ctx, q, "first")
+	if len(got) != 1 {
+		t.Fatalf("first: %+v", got)
+	}
+	if got, _ := a.Claim(ctx, q, "es"); len(got) != 0 {
+		t.Fatalf("nobody free: %+v", got)
 	}
 }

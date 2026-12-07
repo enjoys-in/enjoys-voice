@@ -3,7 +3,6 @@ package queues
 import (
 	"context"
 	"slices"
-	"time"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/acd"
 )
@@ -26,6 +25,9 @@ type CallerSnapshot struct {
 	State       string `json:"state"`
 	Agent       string `json:"agent,omitempty"`
 	WaitingSecs int64  `json:"waitingSecs"`
+	Priority    int    `json:"priority"`
+	// Position is the 1-based place among callers still in line, 0 when not.
+	Position int `json:"position"`
 }
 
 type QueueStats struct {
@@ -34,6 +36,7 @@ type QueueStats struct {
 	AgentsAvailable int   `json:"agentsAvailable"`
 	AgentsTotal     int   `json:"agentsTotal"`
 	LongestWaitSecs int64 `json:"longestWaitSecs"`
+	Callbacks       int   `json:"callbacks"`
 }
 
 type QueueSnapshot struct {
@@ -45,19 +48,11 @@ type QueueSnapshot struct {
 	Stats    QueueStats       `json:"stats"`
 }
 
-// IDs lists the configured queues in definition order.
-func (a *Agents) IDs() []string { return slices.Clone(a.order) }
+// IDs lists the configured queues in display order.
+func (a *Agents) IDs() []string { return a.cat.IDs() }
 
 // QueuesFor lists the queues ext is an agent of.
-func (a *Agents) QueuesFor(ext string) []string {
-	var out []string
-	for _, id := range a.order {
-		if slices.Contains(a.queues[id].Agents, ext) {
-			out = append(out, id)
-		}
-	}
-	return out
-}
+func (a *Agents) QueuesFor(ext string) []string { return a.cat.QueuesFor(ext) }
 
 // Snapshot is the live view of one queue, or nil for an unknown id. An
 // agent is offline when not registered, else ringing or busy while on a
@@ -87,13 +82,21 @@ func (a *Agents) Snapshot(ctx context.Context, id string) (*QueueSnapshot, error
 	}
 	snap.Stats.AgentsTotal = len(snap.Agents)
 
-	now := time.Now().UnixMilli()
+	now := a.now().UnixMilli()
+	position := 0
 	for _, c := range waiting {
 		cs := CallerSnapshot{ID: c.ID, From: c.From, FromName: c.FromName, State: c.State, Agent: c.Agent,
-			WaitingSecs: max(0, (now-c.EnqueuedAt+500)/1000)}
-		if cs.State == "connected" {
+			WaitingSecs: max(0, (now-c.EnqueuedAt+500)/1000), Priority: c.Priority}
+		if c.InLine(now) {
+			position++
+			cs.Position = position
+		}
+		switch cs.State {
+		case acd.CallerConnected:
 			snap.Stats.Connected++
-		} else {
+		case acd.CallerCallback, acd.CallerCalling:
+			snap.Stats.Callbacks++
+		default:
 			snap.Stats.Waiting++
 			snap.Stats.LongestWaitSecs = max(snap.Stats.LongestWaitSecs, cs.WaitingSecs)
 		}
@@ -104,13 +107,16 @@ func (a *Agents) Snapshot(ctx context.Context, id string) (*QueueSnapshot, error
 
 // SnapshotAll returns every queue's snapshot in definition order.
 func (a *Agents) SnapshotAll(ctx context.Context) ([]QueueSnapshot, error) {
-	out := make([]QueueSnapshot, 0, len(a.order))
-	for _, id := range a.order {
+	ids := a.cat.IDs()
+	out := make([]QueueSnapshot, 0, len(ids))
+	for _, id := range ids {
 		s, err := a.Snapshot(ctx, id)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, *s)
+		if s != nil {
+			out = append(out, *s)
+		}
 	}
 	return out, nil
 }

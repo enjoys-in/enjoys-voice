@@ -4,7 +4,7 @@
 import { defaultNodeData, makeMenuOption } from "./ivr.constants";
 import type { IvrEdge, IvrFlow, IvrNode, IvrNodeKind } from "./ivr.types";
 
-export type IvrTemplateId = "blank" | "receptionist" | "after_hours" | "ai_concierge";
+export type IvrTemplateId = "blank" | "receptionist" | "after_hours" | "ai_concierge" | "support_queue";
 
 export type IvrTemplateMeta = {
   id: IvrTemplateId;
@@ -31,6 +31,12 @@ export const IVR_TEMPLATES: IvrTemplateMeta[] = [
     title: "AI Concierge + Fallback",
     description: "Offer an AI voice assistant on key 1 or a live agent on key 2.",
     tags: ["AI Agent", "Menu"],
+  },
+  {
+    id: "support_queue",
+    title: "Support queue with callback",
+    description: "Greeting, then the support queue; voicemail if nobody answers, a closed message if no agents.",
+    tags: ["Queue", "Voicemail"],
   },
   {
     id: "blank",
@@ -168,6 +174,46 @@ export function buildFlowFromTemplate(
     };
   }
 
+  if (templateId === "support_queue") {
+    const greetId = `n_greet_${prefix}`;
+    const queueId = `n_queue_${prefix}`;
+    const vmId = `n_vm_${prefix}`;
+    const closedId = `n_closed_${prefix}`;
+    const byeId = `n_bye_${prefix}`;
+
+    return {
+      id: flowId,
+      name,
+      extension,
+      enabled: true,
+      nodes: [
+        start,
+        node(greetId, "play", 340, 170, {
+          label: "Greeting",
+          prompt: { mode: "tts", text: "Thank you for calling support. Please hold for the next available agent." },
+          bargeIn: false,
+        }),
+        node(queueId, "queue", 640, 150, { label: "Support Queue", queue: "support", priority: 0 }),
+        node(vmId, "voicemail", 960, 60, { label: "Support Mailbox", mailbox: "1001" }),
+        node(closedId, "play", 960, 260, {
+          label: "Closed Msg",
+          prompt: { mode: "tts", text: "We are closed. Please call again during business hours." },
+          bargeIn: false,
+        }),
+        node(byeId, "hangup", 1260, 260, { label: "Hang up" }),
+      ],
+      edges: [
+        edge(startId, greetId),
+        edge(greetId, queueId),
+        edge(queueId, vmId, "timeout"),
+        edge(queueId, closedId, "unavailable"),
+        edge(closedId, byeId),
+      ],
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
   // ai_concierge
   const opt1 = makeMenuOption("1", "AI Assistant");
   const opt2 = makeMenuOption("2", "Live Agent");
@@ -229,6 +275,8 @@ export function validateIvrFlow(nodes: IvrNode[], edges: IvrEdge[]): FlowIssue[]
       }
     } else if (d.kind === "transfer" && !d.department?.trim() && !d.extension?.trim()) {
       issues.push({ nodeId: n.id, message: `"${d.label}" needs a department or extension.` });
+    } else if (d.kind === "queue" && !d.queue?.trim()) {
+      issues.push({ nodeId: n.id, message: `"${d.label}" needs a queue.` });
     } else if (d.kind === "ai_agent" && !d.agentId) {
       issues.push({ nodeId: n.id, message: `"${d.label}" has no AI agent selected.` });
     }

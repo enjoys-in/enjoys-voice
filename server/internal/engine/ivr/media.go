@@ -125,6 +125,29 @@ type TransferTarget struct {
 	ExternalSIP bool
 }
 
+// QueueRequest puts the caller in a call queue. The Overflow flags let the
+// queue's own overflow handle an outcome the flow has no branch for.
+type QueueRequest struct {
+	Queue               string
+	Priority            int
+	Skills              []string
+	MaxWait             time.Duration
+	OverflowTimeout     bool
+	OverflowUnavailable bool
+}
+
+type QueueResult string
+
+const (
+	QueueConnected   QueueResult = "connected"
+	QueueTimeout     QueueResult = "timeout"
+	QueueUnavailable QueueResult = "unavailable"
+	QueueCallback    QueueResult = "callback"
+	QueueAbandoned   QueueResult = "abandoned"
+	QueueOverflowed  QueueResult = "overflow"
+	QueueFailed      QueueResult = "failed"
+)
+
 // Media is everything a flow does on the call; play prompts are file paths,
 // "say:" text or "say-once:" (per-call) text.
 type Media interface {
@@ -136,6 +159,9 @@ type Media interface {
 	CollectDigits(ctx context.Context, prompt string, o DigitsOptions) string
 	Voicemail(ctx context.Context, mailbox string, o VoicemailOptions)
 	Transfer(ctx context.Context, t TransferTarget) bool
+	// Queue holds the caller in a call queue until an agent answers or the
+	// wait ends.
+	Queue(ctx context.Context, r QueueRequest) QueueResult
 	AIAgent(ctx context.Context, agentID string) bool
 	// JoinConference keeps the caller in a conference room until they hang
 	// up, reporting whether they got in.

@@ -3,6 +3,7 @@ package ivr
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -20,6 +21,8 @@ type fakeMedia struct {
 	transfer  bool
 	joined    string
 	joinOK    bool
+	queued    []QueueRequest
+	queue     QueueResult
 }
 
 func (m *fakeMedia) Play(_ context.Context, p string) { m.played = append(m.played, p) }
@@ -44,6 +47,10 @@ func (m *fakeMedia) Voicemail(_ context.Context, mailbox string, _ VoicemailOpti
 func (m *fakeMedia) Transfer(_ context.Context, t TransferTarget) bool {
 	m.transfers = append(m.transfers, t)
 	return m.transfer
+}
+func (m *fakeMedia) Queue(_ context.Context, r QueueRequest) QueueResult {
+	m.queued = append(m.queued, r)
+	return m.queue
 }
 func (m *fakeMedia) AIAgent(context.Context, string) bool { return false }
 func (m *fakeMedia) JoinConference(_ context.Context, room string) bool {
@@ -335,5 +342,39 @@ func TestTransferWithoutFallbackEnds(t *testing.T) {
 		Edges: []Edge{edge("s", "t", "")}}
 	if r := run(t, f, &fakeMedia{}, Services{}); r != Announced {
 		t.Fatalf("result %s", r)
+	}
+}
+
+func TestQueueNodeBranchesAndOverflow(t *testing.T) {
+	flow := func(edges ...Edge) *Flow {
+		return &Flow{Nodes: []Node{
+			node("s", "start", nil),
+			node("q", "queue", map[string]any{"queue": " Support ", "priority": 12, "skills": "Spanish, billing", "maxWaitSecs": 90}),
+			node("vm", "voicemail", map[string]any{"mailbox": "1001"}),
+		}, Edges: append([]Edge{edge("s", "q", "")}, edges...)}
+	}
+
+	m := &fakeMedia{queue: QueueTimeout}
+	if r := run(t, flow(edge("q", "vm", "timeout")), m, Services{}); r != Voicemail {
+		t.Fatalf("timeout branch: %s", r)
+	}
+	want := QueueRequest{Queue: "support", Priority: 9, Skills: []string{"spanish", "billing"}, MaxWait: 90 * time.Second}
+	if len(m.queued) != 1 || fmt.Sprint(m.queued[0]) != fmt.Sprint(want) {
+		t.Fatalf("request %+v", m.queued)
+	}
+
+	m = &fakeMedia{queue: QueueUnavailable}
+	if r := run(t, flow(edge("q", "vm", "timeout")), m, Services{}); r != Voicemail {
+		t.Fatalf("unavailable falls back to the timeout branch: %s", r)
+	}
+
+	m = &fakeMedia{queue: QueueOverflowed}
+	if r := run(t, flow(), m, Services{}); r != Transferred || !m.queued[0].OverflowTimeout || !m.queued[0].OverflowUnavailable {
+		t.Fatalf("no branches use the queue overflow: %s %+v", r, m.queued)
+	}
+
+	m = &fakeMedia{queue: QueueCallback}
+	if r := run(t, flow(edge("q", "vm", "timeout")), m, Services{}); r != Completed {
+		t.Fatalf("callback ends the flow: %s", r)
 	}
 }

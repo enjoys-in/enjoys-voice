@@ -40,6 +40,7 @@ func NewRunner() *Runner {
 	r.Register("business_hours", businessHoursNode)
 	r.Register("goto_flow", gotoFlowNode)
 	r.Register("transfer", transferNode)
+	r.Register("queue", queueNode)
 	r.Register("voicemail", voicemailNode)
 	r.Register("meeting_join", meetingJoinNode)
 	r.Register("conference_join", conferenceJoinNode)

@@ -23,7 +23,7 @@ import {
   ToggleRow,
 } from "@/app/components/ui/saas-kit";
 import { cn } from "@/lib/utils";
-import { goApi, type GoConnector, type GoAiAgent } from "../../../lib/go-api";
+import { goApi, type GoConnector, type GoAiAgent, type GoQueue } from "../../../lib/go-api";
 import { useBuilderStore } from "../store/builder.store";
 import { ivrApi } from "../ivr.api";
 import { NODE_META, OPERATOR_LABELS, VARIABLE_LABELS } from "../ivr.constants";
@@ -41,6 +41,7 @@ import {
   type IvrFlowSummary,
   type IvrNode,
   type MeetingJoinNodeData,
+  type QueueNodeData,
   type SetVariableNodeData,
   type VariableAssignment,
   type WebhookNodeData,
@@ -260,7 +261,7 @@ function NodeFields({
     case "transfer":
       return (
         <>
-          <FormField label="Department">
+          <FormField label="Department" hint="Routes to the call queue with this id">
             <Input value={data.department ?? ""} placeholder="e.g. sales" onChange={(e) => patch({ department: e.target.value })} />
           </FormField>
           <FormField label="Or extension">
@@ -270,6 +271,9 @@ function NodeFields({
           <ToggleRow label="Attended transfer" hint="Tell the person who answers who is calling; they press 1 to accept" checked={data.attended} onChange={(attended) => patch({ attended })} />
         </>
       );
+
+    case "queue":
+      return <QueueFields data={data} patch={patch} />;
 
     case "voicemail":
       return (
@@ -544,6 +548,75 @@ function GotoFlowFields({ data, patch }: { data: GotoFlowNodeData; patch: (next:
         options={targets.map((f) => ({ value: f.extension, label: `${f.name} (${f.extension})${f.enabled ? "" : " — disabled"}` }))}
         onChange={(extension) => patch({ extension })}
       />
+    </>
+  );
+}
+
+function QueueFields({ data, patch }: { data: QueueNodeData; patch: (next: Record<string, unknown>) => void }) {
+  const [queues, setQueues] = useState<GoQueue[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    goApi.queues.list().then(setQueues).catch(() => {}).finally(() => setLoading(false));
+  }, []);
+
+  const known = queues.some((q) => q.slug === data.queue);
+  const clamp = (n: number, min: number, max: number) => (Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : min);
+
+  return (
+    <>
+      <InfoBanner tone="info">
+        Holds the caller in the queue. The flow ends once an agent answers or the caller asks for a callback. Wire{" "}
+        <b>if nobody answers in time</b> and <b>if closed / no agents</b>; unwired, the queue&apos;s own overflow applies.
+      </InfoBanner>
+      {queues.length > 0 && (
+        <SelectField
+          label="Queue"
+          value={known ? data.queue : ""}
+          placeholder="Select queue"
+          options={queues.map((q) => ({ value: q.slug, label: `${q.name} (${q.slug})${q.enabled ? "" : " — disabled"}` }))}
+          onChange={(queue) => patch({ queue })}
+        />
+      )}
+      {(queues.length === 0 || !known) && (
+        <FormField
+          label={queues.length > 0 ? "Or queue id" : "Queue id"}
+          hint={loading ? "Loading queues…" : queues.length === 0 ? "No queues loaded — type the queue id" : undefined}
+        >
+          <Input
+            value={data.queue}
+            placeholder="support"
+            className="font-mono text-sm"
+            onChange={(e) => patch({ queue: e.target.value.toLowerCase().replace(/[^a-z0-9]/g, "") })}
+          />
+        </FormField>
+      )}
+      <div className="grid grid-cols-2 gap-3">
+        <NumberField
+          label="Priority (0-9)"
+          value={data.priority ?? 0}
+          min={0}
+          max={9}
+          hint="Higher is served first"
+          onChange={(n) => patch({ priority: clamp(n, 0, 9) })}
+        />
+        <NumberField
+          label="Max wait (s)"
+          value={data.maxWaitSecs ?? 0}
+          min={0}
+          max={7200}
+          hint="0 = queue default"
+          onChange={(n) => patch({ maxWaitSecs: clamp(n, 0, 7200) })}
+        />
+      </div>
+      <FormField label="Required skills" hint="Comma-separated; an agent needs all of them">
+        <Input
+          value={data.skills ?? ""}
+          placeholder="e.g. billing, spanish"
+          className="font-mono text-sm"
+          onChange={(e) => patch({ skills: e.target.value })}
+        />
+      </FormField>
     </>
   );
 }

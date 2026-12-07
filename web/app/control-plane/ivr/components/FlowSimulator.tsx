@@ -43,6 +43,10 @@ export function FlowSimulator({ onClose }: { onClose: () => void }) {
         return promptText(d.prompt);
       case "condition":
         return `Check ${d.variable === "custom" ? d.customVariable || "var" : VARIABLE_LABELS[d.variable]} ${OPERATOR_LABELS[d.operator]} "${d.value}"`;
+      case "queue":
+        return d.queue
+          ? `Queue ${d.queue} · priority ${d.priority ?? 0}${d.skills?.trim() ? ` · needs ${d.skills}` : ""} — pick an outcome`
+          : "No queue selected";
       case "transfer":
         return `Transfer (${d.attended ? "attended" : "blind"}) → ${d.department || d.extension || "unset"}`;
       case "voicemail":
@@ -120,7 +124,11 @@ export function FlowSimulator({ onClose }: { onClose: () => void }) {
       : trace;
     if (!match) {
       setTrace(updated);
-      setEnded("Flow stopped — no outgoing edge wired.");
+      setEnded(
+        current.data.kind === "queue"
+          ? "No branch wired — the queue's own overflow (or a goodbye) applies."
+          : "Flow stopped — no outgoing edge wired.",
+      );
       return;
     }
     enterNode(match.target, updated);
@@ -209,6 +217,32 @@ export function FlowSimulator({ onClose }: { onClose: () => void }) {
               </Button>
               <Button size="sm" variant="outline" className="border-destructive/30 text-destructive" onClick={() => followEdge("false", "Condition false")}>
                 Else branch
+              </Button>
+            </div>
+          )}
+
+          {current.data.kind === "queue" && (
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                className="border-success/30 text-success"
+                onClick={() => {
+                  setTrace((t) => [...t, { id: `q_${t.length}`, title: "Agent answered", detail: "Caller connected to an agent" }]);
+                  setEnded("Connected to an agent — flow ends.");
+                }}
+              >
+                connected
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setTrace((t) => [...t, { id: `q_${t.length}`, title: "Callback requested", detail: "Caller pressed 1 and keeps their place" }]);
+                  setEnded("Callback requested — flow ends.");
+                }}
+              >
+                callback
               </Button>
             </div>
           )}

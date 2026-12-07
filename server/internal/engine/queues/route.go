@@ -70,7 +70,7 @@ func (r *Route) Handle(ctx context.Context, call *dispatch.Call, req *drachtio.R
 	online, _, err := r.Agents.Availability(ctx, q)
 	if err != nil {
 		log.Warn("queue availability lookup failed", "err", err)
-	} else if online == 0 {
+	} else if online == 0 && q.Overflow.Type == "" {
 		log.Info("queue has no agents online")
 		r.Media.Announce(ctx, ic, r.prompt(ctx, "no_agents_online"), req, res)
 		r.end(call.ID, "missed")
@@ -84,6 +84,8 @@ func (r *Route) Handle(ctx context.Context, call *dispatch.Call, req *drachtio.R
 	switch outcome {
 	case ivrcall.QueueConnected:
 		r.retarget(ctx, call.ID, "agent:"+agent, log)
+		r.end(call.ID, "ended")
+	case ivrcall.QueueOverflowed, ivrcall.QueueCallback:
 		r.end(call.ID, "ended")
 	case ivrcall.QueueFailed:
 		r.end(call.ID, "failed")

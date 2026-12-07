@@ -26,25 +26,17 @@
       `SetupFee` + buy/sell from each carrier's rate sheet.
 
 ## Call Queues (ACD)
-> Today: queues come from the `QUEUES` env (`engine/acd`). Agents are
-> registered extensions. Strategies: longest-idle, round-robin, sequential.
-> `QueuesTab.tsx` shows live stats and can pause or unpause agents. Callers
-> reach a queue by dialling `queue<id>`, or from an IVR `transfer` node whose
-> department matches a queue id.
-- [ ] Queue model, API and Control Plane CRUD (name, members, strategy) to
-      replace the `QUEUES` env.
-- [ ] Per-queue hold music, ring timeout and max wait (today one global
-      `QueueConfig`).
-- [ ] Ring-all strategy.
-- [ ] Position and estimated-wait announcements while the caller holds.
-- [ ] Overflow destination for direct `queue<id>` calls when the wait times
-      out (extension, voicemail, another queue or a flow).
-- [ ] Callback offer while waiting ("press 1 to be called back"). The caller
-      keeps their place in the queue.
-- [ ] Agent wrap-up time after each call.
-- [ ] Caller priority (VIP) and agent skills.
-- [ ] Historical stats per queue and per agent: abandon rate, average answer
-      time, service level.
+> Queues live in `call_queues` / `call_queue_members` (Control Plane →
+> Queues, admin `/api/g/queues`); `QUEUES` env is only imported once into an
+> empty table. Engine: `engine/queues` (catalog reloads on
+> `acd:config:version`), `engine/acd` (Valkey state), `ivrcall/queue.go`
+> (hold, announcements, overflow), `ivrcall/queue_callback.go` (callbacks).
+> History in `queue_calls`.
+- [ ] Untested on a live call: ring-all, position/wait announcements,
+      callback placement (agent first, then customer), overflow to a flow.
+- [ ] Show the Queues tab to agents (not only admins) so they can pause
+      themselves (`USER_TABS` in `control-plane/page.tsx`).
+- [ ] Agents on a direct (non-queue) call still count as free to the queue.
 
 ## Routing
 > Today: an inbound DID goes to an extension or an IVR flow. Routing rules
@@ -109,9 +101,6 @@
 - [ ] **Voicemail to email** — voicemail → email node to the team
 
 ### New nodes
-- [~] **Queue** — a dedicated node with a queue picker, max wait and an
-      overflow branch (today: a `transfer` node with department = queue id)
-- [ ] **Callback** — the node form of the queue callback offer (see Call Queues)
 - [ ] **Language select** — pick a language once; prompts follow it
 - [ ] **SMS** — text a link/confirmation (see `features/FEATURE_SMS.md`)
 - [ ] **Speech input** — accept spoken answers via STT (reuse the standalone
@@ -120,7 +109,6 @@
       `maxHops` = 50 (`engine/ivr/runner.go`)
 
 ### Templates that need the new nodes
-- [ ] **Support queue with callback** (Queue + Callback)
 - [ ] **Appointment booking / reminder** (Collect + Webhook + SMS/email)
 - [ ] **Order / account status lookup** (Collect + Webhook + Play)
 - [ ] **Post-call survey** — rate 1–5, store score, email low scores
@@ -207,4 +195,4 @@
 
 ## Docs
 - [ ] `.env.example`: add `CARTESIA_*`, `TTS_PROVIDER`, `WHATSAPP_OTP_API_KEY`,
-      `WHATSAPP_API_URL`.
+      `WHATSAPP_API_URL`; mark `QUEUES` as a one-time import.

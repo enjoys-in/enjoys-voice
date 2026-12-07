@@ -66,7 +66,7 @@ func main() {
 		}
 		sec.widgets = dispatch.NewWidgetVerifier(cfg.JWTSecret, cfg.JWTIssuer)
 		rdb := newValkeyClient(cfg, log)
-		agents := newQueueAgents(ecfg, rdb, valkey, log)
+		agents := newQueueAgents(db, rdb, valkey, log)
 		if ecfg.Registrar {
 			e.Route("REGISTER", newRegistrar(sec, db, valkey, agents, log).Handle)
 		}

@@ -39,6 +39,8 @@ type media struct {
 	call   ivr.Call
 	hungUp *atomic.Bool
 	log    *slog.Logger
+	// overflows counts queue overflows taken, to stop overflow loops.
+	overflows int
 }
 
 func (m *media) HungUp() bool { return m.hungUp.Load() }
@@ -270,8 +272,11 @@ func (m *media) Transfer(ctx context.Context, t ivr.TransferTarget) bool {
 			m.Play(ctx, ivr.SayPrefix+companyClosed)
 			return false
 		}
-		outcome, agent := m.holdForAgent(ctx, q)
+		outcome, agent := m.queue(ctx, q, ivr.QueueRequest{Queue: q.ID})
 		m.log.Info("ivr department transfer finished", "department", t.Department, "outcome", outcome, "agent", agent)
+		if outcome == QueueTimeout {
+			m.Play(ctx, ivr.SayPrefix+queueTimedOut)
+		}
 		return outcome == QueueConnected
 	}
 	if t.Extension != "" {

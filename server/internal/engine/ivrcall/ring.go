@@ -112,7 +112,7 @@ func (m *media) transferToExtension(ctx context.Context, t ivr.TransferTarget) b
 		return false
 	}
 	m.Play(ctx, ivr.SayPrefix+transferHold)
-	m.startMOH(ctx)
+	m.startMOH(ctx, "")
 	ringFor := time.Duration(t.RingSeconds) * time.Second
 	if ringFor <= 0 {
 		ringFor = m.svc.cfg.Queue.RingTimeout

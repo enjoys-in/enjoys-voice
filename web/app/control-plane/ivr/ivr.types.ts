@@ -30,6 +30,7 @@ export const IVR_NODE_KINDS = [
   "menu",
   "play",
   "condition",
+  "queue",
   "transfer",
   "voicemail",
   "email",
@@ -162,6 +163,24 @@ export type ConditionNodeData = {
   value: string;
   /** Case-insensitive string comparison. */
   ignoreCase: boolean;
+};
+
+/**
+ * Puts the caller in a call queue. The flow ends once they are connected or ask
+ * for a callback; `timeout` / `unavailable` branches continue it, and a missing
+ * branch falls back to the queue's own overflow.
+ */
+export type QueueNodeData = {
+  kind: "queue";
+  label: string;
+  /** Queue slug. */
+  queue: string;
+  /** 0-9, higher is served first. */
+  priority: number;
+  /** Comma-separated skills; an agent needs all of them. */
+  skills: string;
+  /** 0 = the queue's own max wait. */
+  maxWaitSecs: number;
 };
 
 export type TransferNodeData = {
@@ -325,6 +344,7 @@ export type IvrNodeData =
   | MenuNodeData
   | PlayNodeData
   | ConditionNodeData
+  | QueueNodeData
   | TransferNodeData
   | VoicemailNodeData
   | EmailNodeData
@@ -344,6 +364,7 @@ export type StartNode = Node<StartNodeData, "start">;
 export type MenuNode = Node<MenuNodeData, "menu">;
 export type PlayNode = Node<PlayNodeData, "play">;
 export type ConditionNode = Node<ConditionNodeData, "condition">;
+export type QueueNode = Node<QueueNodeData, "queue">;
 export type TransferNode = Node<TransferNodeData, "transfer">;
 export type VoicemailNode = Node<VoicemailNodeData, "voicemail">;
 export type EmailNode = Node<EmailNodeData, "email">;
@@ -362,6 +383,7 @@ export type IvrNode =
   | MenuNode
   | PlayNode
   | ConditionNode
+  | QueueNode
   | TransferNode
   | VoicemailNode
   | EmailNode

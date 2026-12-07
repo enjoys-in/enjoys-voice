@@ -135,6 +135,7 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 	if cfg.Queues.Enabled {
 		q := &queues.Route{Agents: agents, Media: ivrSvc, Hours: hours, Prompts: profiles, Calls: calls, Log: log}
 		r.Handle(dialplan.Queue, q.Handle)
+		go ivrSvc.RunCallbacks(context.Background(), e.Start)
 	}
 	return r
 }

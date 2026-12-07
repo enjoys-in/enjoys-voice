@@ -110,6 +110,12 @@ func (s *Server) relayQueue(queueID string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if queueID == queues.AllQueues {
+		for _, c := range subscribers {
+			s.sendAllQueues(ctx, c)
+		}
+		return
+	}
 	snap, err := s.deps.Queues.Snapshot(ctx, queueID)
 	if err != nil || snap == nil {
 		if err != nil {

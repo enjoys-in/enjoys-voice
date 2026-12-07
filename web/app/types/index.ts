@@ -94,13 +94,14 @@ export interface ConferenceInvite {
 }
 
 /** Agent availability within a call queue (mirrors the server ACD states). */
-export type QueueAgentState = "offline" | "available" | "ringing" | "busy" | "paused";
+export type QueueAgentState = "offline" | "available" | "ringing" | "busy" | "paused" | "wrapup";
 
 /** State of a caller waiting in (or connected through) a queue. */
-export type QueueCallerState = "waiting" | "ringing" | "connected";
+/** "callback": hung up, keeps their place and waits to be called back; "calling": that callback is being placed. */
+export type QueueCallerState = "waiting" | "ringing" | "connected" | "callback" | "calling";
 
 /** Distribution policy used to pick the next agent for a waiting caller. */
-export type QueueStrategy = "longest-idle" | "round-robin" | "sequential";
+export type QueueStrategy = "longest-idle" | "round-robin" | "sequential" | "ring-all";
 
 /** A queue agent as shown on the supervisor dashboard. */
 export interface QueueAgentSnapshot {
@@ -120,6 +121,10 @@ export interface QueueCallerSnapshot {
   agent?: string;
   /** Seconds the caller has been waiting (at snapshot time). */
   waitingSecs: number;
+  /** 0-9, higher is served first. */
+  priority?: number;
+  /** 1-based place among waiting/callback callers; 0 once connected. */
+  position?: number;
 }
 
 /** Live snapshot of one call queue pushed over the signaling socket. */
@@ -135,6 +140,8 @@ export interface QueueSnapshot {
     agentsAvailable: number;
     agentsTotal: number;
     longestWaitSecs: number;
+    /** Pending callbacks. */
+    callbacks?: number;
   };
 }
 

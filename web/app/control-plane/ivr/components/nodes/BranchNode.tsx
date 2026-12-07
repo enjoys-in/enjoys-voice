@@ -36,6 +36,25 @@ export function BranchNode({ id, data, selected }: NodeProps<IvrNode>) {
 
 function BranchSummary({ data }: { data: IvrNodeData }) {
   switch (data.kind) {
+    case "queue":
+      return (
+        <>
+          <p className="truncate">
+            {data.queue ? (
+              <>
+                Queue <span className="font-mono font-medium text-foreground">{data.queue}</span>
+              </>
+            ) : (
+              <span className="italic text-warning">No queue selected</span>
+            )}
+          </p>
+          <p className="truncate text-[10px] uppercase tracking-wider text-muted-foreground/70">
+            priority {data.priority ?? 0}
+            {data.skills?.trim() ? ` · skills ${data.skills}` : ""}
+            {data.maxWaitSecs ? ` · max wait ${data.maxWaitSecs}s` : ""}
+          </p>
+        </>
+      );
     case "transfer":
       return (
         <>

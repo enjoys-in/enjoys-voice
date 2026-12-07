@@ -739,6 +739,82 @@ export interface GoRoutingRuleInput {
   enabled?: boolean;
 }
 
+// ─── Call queues (admin-managed ACD queues) ─────────────
+
+export type GoQueueStrategy = "longest-idle" | "round-robin" | "sequential" | "ring-all";
+
+/** Where a caller goes when the queue times out or is unavailable. "" = none. */
+export type GoQueueOverflow = "" | "extension" | "voicemail" | "queue" | "ivr";
+
+export interface GoQueueMember {
+  extension: string;
+  skills: string[];
+}
+
+/** A DB-backed call queue. Callers reach it by dialing `queue<slug>`. */
+export interface GoQueue {
+  id: number;
+  slug: string;
+  name: string;
+  strategy: GoQueueStrategy;
+  /** Hold music: "" = engine default, else a stream/path like local_stream://moh. */
+  moh: string;
+  /** 0 = default (20s); else 5-300. */
+  ringTimeoutSecs: number;
+  /** 0 = default (300s); else 30-7200. */
+  maxWaitSecs: number;
+  /** 0-600, agent rest after each queue call. */
+  wrapUpSecs: number;
+  /** 0 = off; else 20-600 between position/wait announcements. */
+  announceSecs: number;
+  offerCallback: boolean;
+  overflowType: GoQueueOverflow;
+  /** Extension, mailbox extension, other queue slug, or IVR flow entry extension. */
+  overflowTarget: string;
+  /** 5-600, SLA target. */
+  serviceLevelSecs: number;
+  enabled: boolean;
+  /** Order = ring order. */
+  members: GoQueueMember[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type GoQueueInput = Partial<Omit<GoQueue, "id" | "createdAt" | "updatedAt">>;
+
+export interface GoQueueStatsRow {
+  queue: string;
+  name: string;
+  offered: number;
+  answered: number;
+  abandoned: number;
+  timedOut: number;
+  overflowed: number;
+  callbacks: number;
+  callbacksDone: number;
+  /** 0..1 */
+  abandonRate: number;
+  avgAnswerSecs: number;
+  avgTalkSecs: number;
+  /** 0..1 */
+  serviceLevel: number;
+  serviceLevelSecs: number;
+}
+
+export interface GoQueueAgentStats {
+  extension: string;
+  name: string;
+  answered: number;
+  avgTalkSecs: number;
+  totalTalkSecs: number;
+}
+
+export interface GoQueueStatsReport {
+  rangeDays: number;
+  queues: GoQueueStatsRow[];
+  agents: GoQueueAgentStats[];
+}
+
 // ─── Webhooks (per-user outbound call-event callbacks) ──────────────
 
 /** Canonical call-event names a webhook can subscribe to. */
@@ -1546,6 +1622,36 @@ export const goApi = {
       return goRequest<unknown>(`/routing-rules/${id}`, {
         method: "DELETE",
       }).then(() => undefined);
+    },
+  },
+
+  // Call queues: list for any signed-in user; everything else is admin-only.
+  queues: {
+    list(): Promise<GoQueue[]> {
+      return goRequest<GoQueue[]>(`/queues`);
+    },
+    get(id: number): Promise<GoQueue> {
+      return goRequest<GoQueue>(`/queues/${id}`);
+    },
+    create(input: GoQueueInput): Promise<GoQueue> {
+      return goRequest<GoQueue>(`/queues`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+    update(id: number, input: GoQueueInput): Promise<GoQueue> {
+      return goRequest<GoQueue>(`/queues/${id}`, {
+        method: "PUT",
+        body: JSON.stringify(input),
+      });
+    },
+    remove(id: number): Promise<void> {
+      return goRequest<unknown>(`/queues/${id}`, {
+        method: "DELETE",
+      }).then(() => undefined);
+    },
+    stats(days = 7): Promise<GoQueueStatsReport> {
+      return goRequest<GoQueueStatsReport>(`/queues/stats?days=${encodeURIComponent(days)}`);
     },
   },
 
