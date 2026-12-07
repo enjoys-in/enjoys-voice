@@ -9,6 +9,7 @@ import (
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dispatch"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/media"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/transfer"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
 )
@@ -156,6 +157,12 @@ func newAnchoredCall(caller, callee *drachtio.Dialog, callerEP, calleeEP *mrf.En
 }
 
 func (ac *anchoredCall) Done() <-chan struct{} { return ac.done }
+
+// Legs returns the caller's and callee's legs, so the call can be
+// transferred.
+func (ac *anchoredCall) Legs() (caller, callee *transfer.Leg) {
+	return &transfer.Leg{Dialog: ac.caller, EP: ac.callerEP}, &transfer.Leg{Dialog: ac.callee, EP: ac.calleeEP}
+}
 
 func (ac *anchoredCall) Hangup(ctx context.Context) {
 	_ = ac.caller.Destroy(ctx, nil)

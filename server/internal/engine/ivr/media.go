@@ -114,12 +114,16 @@ type VoicemailOptions struct {
 	MaxSeconds int
 }
 
-// TransferTarget is a department (call queue) or an extension. Attended
-// transfers tell the person answering who is calling and connect only once
-// they accept.
+// TransferTarget is a department (call queue), an extension, a phone
+// number or a mailbox. Attended transfers tell the person answering who is
+// calling and connect only once they accept. Calls to phone numbers go
+// through the trunk billed to BillTo, the flow's owner.
 type TransferTarget struct {
 	Department  string
 	Extension   string
+	Number      string
+	Mailbox     string
+	BillTo      string
 	RingSeconds int
 	Attended    bool
 	ExternalSIP bool

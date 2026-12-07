@@ -49,19 +49,23 @@
 - [ ] Old `ai_agent` rules still exist in the DB; only voicehook reads them.
 
 ## Transfer
-> Today: the IVR `transfer` node rings a registered extension. The transfer
-> is blind; "attended" only means screening (the callee presses 1 to accept).
-> A department goes to its queue. The softphone does blind and warm transfer
-> through conference rooms (`signal/conference.go`), and hold / resume.
-- [ ] SIP REFER (RFC 3515, Replaces RFC 3891, flows per RFC 5589) so desk
-      phones and SIP clients can transfer.
-- [ ] Attended transfer with a consult step: talk to the target privately,
-      then complete the transfer or return to the caller.
-- [ ] IVR transfer to external / PSTN numbers (caller-ID policy and billing).
-- [ ] Transfer straight to a mailbox (today the "unavailable" branch goes to
-      a voicemail node).
-- [ ] Call park and pickup: park slot, retrieve by code, return to the
-      parker on timeout.
+> SIP REFER (RFC 3515, Replaces RFC 3891, RFC 5589 flows) works on calls
+> bridged on FreeSWITCH: queue, ring group and IVR transfers, and
+> extension calls with `ANCHOR_INTERNAL_CALLS=true`. Users can transfer to
+> extensions, phone numbers (billed to them), IVR flows, queues, ring
+> groups and park slots. Park: transfer to 700 (first free slot) or
+> 701-720; dial the slot to pick up; after `PARK_TIMEOUT` the parker is
+> rung, then their voicemail. The IVR transfer node takes a phone number
+> (billed to the flow owner) or a mailbox.
+- [ ] Untested on a live call: blind and attended REFER from desk phones
+      and SIP.js, NOTIFY sipfrag handling, park/pickup across engines.
+- [ ] Direct (not anchored) extension calls still answer REFER with 405.
+- [ ] Attended transfer finds the consult call only on the same engine.
+- [ ] Park needs every engine on the same FreeSWITCH (pickup uses
+      `uuid_bridge`).
+- [ ] Web softphone still transfers through conference rooms; it could
+      use SIP.js REFER instead. No park slot list in the web app yet
+      (apps get a `parked` event with the slot).
 
 ## Conference
 > Today: Redis rooms (`engine/rooms`) with PIN, lock, mute / deaf, host

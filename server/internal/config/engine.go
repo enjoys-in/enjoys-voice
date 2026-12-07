@@ -186,6 +186,13 @@ type RoutingConfig struct {
 	// AnchorInternal puts extension-to-extension media on FreeSWITCH (for
 	// hold, transfer, recording) instead of directly between the devices.
 	AnchorInternal bool
+	// ParkLot is dialled (or transferred to) to park a call in the first
+	// free slot; ParkSlots slots follow it (701..720 for lot 700). A slot
+	// number picks the call up. Calls unanswered after ParkTimeout ring the
+	// person who parked them.
+	ParkLot     int
+	ParkSlots   int
+	ParkTimeout time.Duration
 }
 
 type IVRConfig struct {
@@ -268,6 +275,9 @@ func LoadEngine() EngineConfig {
 			RingTimeout:      getEnvDuration("ENGINE_RING_TIMEOUT", 15*time.Second),
 			BlockedRing:      getEnvDuration("ENGINE_BLOCKED_RING", 6*time.Second),
 			AnchorInternal:   getEnvBool("ANCHOR_INTERNAL_CALLS", false),
+			ParkLot:          getEnvInt("PARK_LOT", 700),
+			ParkSlots:        getEnvInt("PARK_SLOTS", 20),
+			ParkTimeout:      getEnvDuration("PARK_TIMEOUT", 2*time.Minute),
 		},
 		Push: PushConfig{
 			Enabled:         getEnvBool("PUSH_ENABLED", false),

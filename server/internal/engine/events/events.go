@@ -28,6 +28,7 @@ const (
 	Unavailable = "unavailable"
 	Failed      = "failed"
 	Voicemail   = "voicemail"
+	Parked      = "parked"
 
 	ReasonBlocked       = "blocked"
 	ReasonBusy          = "busy"

@@ -235,6 +235,12 @@ func (r *Router) resolve(ctx context.Context, uri sip.Uri) (dialplan.Route, erro
 	return route, nil
 }
 
+// Resolve routes a dialled number as an INVITE to it would be, for
+// transfer targets.
+func (r *Router) Resolve(ctx context.Context, number string) (dialplan.Route, error) {
+	return r.resolve(ctx, sip.Uri{User: number})
+}
+
 // screen rejects probes and spoofed callers before any call record exists.
 // It returns a non-zero status to reject with.
 func (r *Router) screen(ctx context.Context, ip, caller, authorization string, route dialplan.Route) (int, drachtio.Headers, error) {
@@ -243,7 +249,7 @@ func (r *Router) screen(ctx context.Context, ip, caller, authorization string, r
 	switch route.Type {
 	case dialplan.Internal:
 		legit, err = r.Users.Exists(ctx, route.Target)
-	case dialplan.External, dialplan.SipURI, dialplan.Conference, dialplan.Queue, dialplan.Teams:
+	case dialplan.External, dialplan.SipURI, dialplan.Conference, dialplan.Queue, dialplan.Teams, dialplan.Park:
 		legit, err = r.Registrations.Active(ctx, caller)
 	case dialplan.IVR, dialplan.Emergency:
 		legit = true

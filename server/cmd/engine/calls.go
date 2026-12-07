@@ -26,9 +26,11 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/schedule"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/teams"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/transfer"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/webhooks"
 	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
 	"github.com/enjoys-in/enjoys-voice/api/internal/service"
+	"github.com/enjoys-in/enjoys-voice/api/internal/uid"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
 )
 
@@ -45,7 +47,8 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 	hours := schedule.New(service.NewScheduleService(repository.NewScheduleRepository(db)), scheduleCacheTTL)
 	subscribers := store.NewSubscribers(db, cfg.Billing.CallerIDVerifyTTL)
 	profiles := store.NewProfiles(db)
-	plan := dialplan.New(cfg.Routing.EmergencyNumbers, dialplan.ParsePeers(cfg.Routing.SipPeers))
+	plan := dialplan.New(cfg.Routing.EmergencyNumbers, dialplan.ParsePeers(cfg.Routing.SipPeers)).
+		WithPark(cfg.Routing.ParkLot, cfg.Routing.ParkSlots)
 	groups := store.NewRingGroups(db)
 
 	r := dispatch.New(dispatch.Deps{
@@ -98,7 +101,23 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 		e.Listen(cfg.MediaStream.BridgeAddr, mp.bridge)
 		ai = mp.agents
 	}
-	ivrSvc := newIVR(cfg, db, valkey, calls, hours, pub, agents, out, conferences, ai, log, sip, media)
+	ivrSvc := newIVR(cfg, db, valkey, calls, hours, pub, agents, out, groups, conferences, ai, log, sip, media)
+	transfers := transfer.New(transfer.Deps{
+		SIP:         sip,
+		Media:       media,
+		Dest:        transferDest{router: r, registrations: registrations, ivr: ivrSvc},
+		Trunk:       out,
+		Calls:       calls,
+		Events:      hookedEvents{pub, hooks},
+		RingTimeout: cfg.Routing.RingTimeout,
+		NewID:       uid.New,
+		Log:         log,
+	})
+	ivrSvc.SetTransfers(transfers)
+	if cfg.Routing.ParkLot > 0 && cfg.Routing.ParkSlots > 0 {
+		park := transfers.EnablePark(rdb, cfg.Routing.ParkLot, cfg.Routing.ParkSlots, cfg.Routing.ParkTimeout, cfg.Queues.MOH)
+		r.Handle(dialplan.Park, park.Pickup)
+	}
 	r.Handle(dialplan.IVR, func(ctx context.Context, c *dispatch.Call, req *drachtio.Request, res *drachtio.Response) {
 		ivrSvc.Answer(ctx, ivr.Call{ID: c.ID, Caller: c.Caller, CallerName: c.CallerName, Dialed: c.Dialed}, c.Route.Target, req, res)
 	})
@@ -147,6 +166,7 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 		RingTimeout:   cfg.Routing.RingTimeout,
 		BlockedRing:   cfg.Routing.BlockedRing,
 		Anchor:        internalAnchor(cfg, sip, media),
+		Transfers:     transfers,
 		Push:          newPusher(cfg.Push, db, log),
 		PushAlways:    cfg.Push.Always,
 		WakeWait:      cfg.Push.WakeWait,
@@ -168,4 +188,27 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 type mobiles struct {
 	*store.Subscribers
 	*pstn.Service
+}
+
+// transferDest resolves and reaches transfer targets for transfer.Service.
+type transferDest struct {
+	router        *dispatch.Router
+	registrations *store.Registrations
+	ivr           *ivrcall.Service
+}
+
+func (d transferDest) Resolve(ctx context.Context, number string) (dialplan.Route, error) {
+	return d.router.Resolve(ctx, number)
+}
+
+func (d transferDest) Contact(ctx context.Context, ext string) string {
+	reg, err := d.registrations.Get(ctx, ext)
+	if err != nil || reg == nil {
+		return ""
+	}
+	return reg.Contact
+}
+
+func (d transferDest) HandOff(ctx context.Context, callID string, l *transfer.Leg, route dialplan.Route) (string, bool) {
+	return d.ivr.HandOff(ctx, callID, l, route)
 }

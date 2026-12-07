@@ -10,6 +10,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	callmedia "github.com/enjoys-in/enjoys-voice/api/internal/engine/media"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/transfer"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
 )
@@ -31,6 +32,10 @@ type Registrations interface {
 type answered struct {
 	uac *drachtio.Dialog
 	leg *mrf.Endpoint
+	// user is the extension that answered, "" for a phone number.
+	user string
+	// release runs once the leg is hung up, e.g. to bill a trunk call.
+	release func()
 }
 
 func (a *answered) hangup(ctx context.Context) {
@@ -38,6 +43,10 @@ func (a *answered) hangup(ctx context.Context) {
 	defer cancel()
 	_ = a.uac.Destroy(tctx, nil)
 	_ = a.leg.Destroy(tctx)
+	if a.release != nil {
+		a.release()
+		a.release = nil
+	}
 }
 
 // ring calls contact as the IVR caller for up to timeout.
@@ -91,6 +100,13 @@ func (m *media) connectCaller(ctx context.Context, a *answered, log *slog.Logger
 		connected()
 	}
 	log.Info("ivr caller connected")
+	if t := m.svc.transfers; t != nil && m.dlg != nil {
+		caller := &transfer.Leg{Dialog: m.dlg, EP: m.ep, Number: m.call.Caller, Name: m.call.CallerName}
+		callee := &transfer.Leg{Dialog: a.uac, EP: a.leg, User: a.user, Number: a.user, OnRelease: a.release}
+		status := t.Bridge(m.call.ID, caller, callee).Run(ctx)
+		log.Info("ivr connected call ended", "status", status)
+		return true
+	}
 	select {
 	case <-ctx.Done():
 	case <-a.uac.Done():
@@ -118,6 +134,9 @@ func (m *media) transferToExtension(ctx context.Context, t ivr.TransferTarget) b
 		ringFor = m.svc.cfg.Queue.RingTimeout
 	}
 	a := m.ring(ctx, contact, ringFor, nil, log)
+	if a != nil {
+		a.user = t.Extension
+	}
 	if a != nil && t.Attended && !m.accepted(ctx, a, log) {
 		a.hangup(ctx)
 		a = nil

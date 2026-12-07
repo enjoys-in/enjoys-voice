@@ -17,6 +17,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/agent"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/events"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
+	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
 )
 
@@ -35,6 +36,7 @@ const (
 type media struct {
 	svc    *Service
 	ep     *mrf.Endpoint
+	dlg    *drachtio.Dialog
 	ms     *mrf.MediaServer
 	call   ivr.Call
 	hungUp *atomic.Bool
@@ -265,6 +267,12 @@ func (m *media) Transfer(ctx context.Context, t ivr.TransferTarget) bool {
 			return false
 		}
 		return true
+	}
+	if t.Mailbox != "" {
+		return m.svc.cfg.Voicemail.Enabled && m.record(ctx, t.Mailbox, ivr.VoicemailOptions{})
+	}
+	if t.Number != "" {
+		return m.transferToNumber(ctx, t)
 	}
 	if q, ok := m.queueFor(t.Department); ok {
 		if m.closed(ctx) {

@@ -190,6 +190,10 @@ export type TransferNodeData = {
   department?: string;
   /** Specific extension to ring (optional). */
   extension?: string;
+  /** Phone number to call through the trunk, billed to the flow's owner (optional). */
+  number?: string;
+  /** Mailbox to send the caller straight to (optional). */
+  mailbox?: string;
   /** Attended (consultative) vs blind transfer. */
   attended: boolean;
   /** Ring timeout before falling through (seconds). */

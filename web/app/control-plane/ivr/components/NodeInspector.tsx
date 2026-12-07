@@ -267,6 +267,12 @@ function NodeFields({
           <FormField label="Or extension">
             <Input value={data.extension ?? ""} placeholder="e.g. 1001" className="font-mono" onChange={(e) => patch({ extension: e.target.value })} />
           </FormField>
+          <FormField label="Or phone number" hint="Called through the trunk and billed to the flow's owner">
+            <Input value={data.number ?? ""} placeholder="e.g. +14155550100" className="font-mono" onChange={(e) => patch({ number: e.target.value })} />
+          </FormField>
+          <FormField label="Or mailbox" hint="Send the caller straight to this extension's voicemail">
+            <Input value={data.mailbox ?? ""} placeholder="e.g. 1001" className="font-mono" onChange={(e) => patch({ mailbox: e.target.value })} />
+          </FormField>
           <NumberField label="Ring timeout (s)" value={data.ringSeconds} min={5} max={120} onChange={(ringSeconds) => patch({ ringSeconds })} />
           <ToggleRow label="Attended transfer" hint="Tell the person who answers who is calling; they press 1 to accept" checked={data.attended} onChange={(attended) => patch({ attended })} />
         </>

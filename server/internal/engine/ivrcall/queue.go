@@ -309,6 +309,9 @@ func (m *media) offer(ctx context.Context, q acd.Queue, targets []acd.Target, ri
 	log := m.log.With("queue", q.ID)
 	headers := drachtio.Headers{"X-Queue": q.Name}
 	win, a := m.ringFirst(ctx, targets, ring, headers, log)
+	if a != nil {
+		a.user = win.Ext
+	}
 	exts := make([]string, 0, len(targets))
 	for _, t := range targets {
 		if t.Ext != win.Ext || a == nil {

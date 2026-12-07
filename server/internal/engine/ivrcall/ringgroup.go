@@ -33,7 +33,13 @@ func (s *Service) RingGroup(ctx context.Context, call ivr.Call, g store.RingGrou
 		return "failed"
 	}
 	defer hangup()
+	return m.ringGroup(callCtx, g, members, log)
+}
 
+// ringGroup rings members for a caller already answered.
+func (m *media) ringGroup(callCtx context.Context, g store.RingGroup, members []string, log *slog.Logger) string {
+	s := m.svc
+	call := m.call
 	ring := g.Ring
 	if ring <= 0 {
 		ring = s.cfg.Queue.RingTimeout
@@ -87,7 +93,11 @@ func (m *media) dialMember(ctx context.Context, member string, ring time.Duratio
 			log.Info("ring group member not registered")
 			return nil
 		}
-		return m.ring(ctx, contact, ring, nil, log)
+		a := m.ring(ctx, contact, ring, nil, log)
+		if a != nil {
+			a.user = member
+		}
+		return a
 	}
 	dctx, cancel := context.WithTimeout(ctx, ring)
 	defer cancel()

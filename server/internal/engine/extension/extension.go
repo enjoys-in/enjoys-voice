@@ -16,6 +16,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/media"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/transfer"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
 )
 
@@ -109,6 +110,9 @@ type Deps struct {
 	// Anchor puts internal calls' media on FreeSWITCH; nil rings the callee
 	// directly (media flows between the two devices).
 	Anchor Anchor
+	// Transfers lets the parties of anchored calls transfer with SIP REFER;
+	// nil turns it off.
+	Transfers *transfer.Service
 	// Push wakes the callee's mobile app; nil disables push. WakeWait is how
 	// long an offline callee's woken app has to register.
 	Push       Pusher
@@ -207,6 +211,10 @@ func (s *Service) ring(ctx context.Context, call *dispatch.Call, req *drachtio.R
 		switch {
 		case err == nil:
 			log.Info("media anchored through FreeSWITCH")
+			if l, ok := ac.(Transferable); ok && s.Transfers != nil {
+				s.transferable(ctx, call, target, l, log)
+				return
+			}
 			s.hold(ctx, call, target, ac.Done(), ac.Hangup, log)
 			return
 		case !errors.Is(err, ErrAnchorUnavailable):
@@ -473,6 +481,30 @@ func (s *Service) hold(ctx context.Context, call *dispatch.Call, target string, 
 	hangup(tctx)
 	log.Info("call ended")
 	s.end(call.ID, "ended")
+}
+
+// Transferable is an anchored call whose legs can be handed to transfer.
+type Transferable interface {
+	Legs() (caller, callee *transfer.Leg)
+}
+
+// transferable holds an anchored call whose parties may transfer each
+// other; callers from outside (trunk, widget) may not.
+func (s *Service) transferable(ctx context.Context, call *dispatch.Call, target string, l Transferable, log *slog.Logger) {
+	caller, callee := l.Legs()
+	caller.Number, caller.Name = call.Caller, call.CallerName
+	if !call.FromTrunk && call.Widget == nil {
+		caller.User = call.Caller
+	}
+	callee.User, callee.Number = target, target
+	log.Info("call connected")
+	s.notify(call, events.Answered, events.Data{"target": target})
+	if err := s.Calls.SetStatus(ctx, call.ID, "answered"); err != nil {
+		log.Warn("call log failed", "err", err)
+	}
+	status := s.Transfers.Bridge(call.ID, caller, callee).Run(ctx)
+	log.Info("call ended", "status", status)
+	s.end(call.ID, status)
 }
 
 // followMe rings the callee's follow-me numbers one after another, then

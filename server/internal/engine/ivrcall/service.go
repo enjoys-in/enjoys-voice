@@ -15,6 +15,7 @@ import (
 	callmedia "github.com/enjoys-in/enjoys-voice/api/internal/engine/media"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/prompt"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/transfer"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/drachtio"
 	"github.com/enjoys-in/enjoys-voice/api/pkg/mrf"
 )
@@ -65,8 +66,19 @@ type Service struct {
 	registrations Registrations
 	trunk         Trunk
 	rooms         ConferenceRooms
+	groups        RingGroups
+	transfers     *transfer.Service
 	log           *slog.Logger
 }
+
+// RingGroups reads ring groups by number.
+type RingGroups interface {
+	Get(ctx context.Context, ext string) (*store.RingGroup, error)
+}
+
+// SetTransfers lets parties of calls the IVR connects transfer each other
+// with SIP REFER.
+func (s *Service) SetTransfers(t *transfer.Service) { s.transfers = t }
 
 // AIAgents answers callers with AI voice agents.
 type AIAgents interface {
@@ -105,6 +117,7 @@ type Deps struct {
 	Registrations Registrations
 	Trunk         Trunk
 	Rooms         ConferenceRooms
+	Groups        RingGroups
 	Log           *slog.Logger
 }
 
@@ -129,6 +142,7 @@ func New(cfg Config, d Deps) *Service {
 		registrations: d.Registrations,
 		trunk:         d.Trunk,
 		rooms:         d.Rooms,
+		groups:        d.Groups,
 		log:           d.Log.With("component", "ivr"),
 	}
 }
@@ -212,7 +226,13 @@ func (s *Service) connect(ctx context.Context, call ivr.Call, req *drachtio.Requ
 		return nil, nil, nil, err
 	}
 	callmedia.RelayReinvites(dlg, callmedia.EndpointOffer(ep), log)
+	m, callCtx, hangup := s.attach(ctx, call, dlg, ep, ms, log)
+	return m, callCtx, hangup, nil
+}
 
+// attach runs IVR media on a caller already connected to ep. The returned
+// context ends when either side hangs up; hangup tears the call down.
+func (s *Service) attach(ctx context.Context, call ivr.Call, dlg *drachtio.Dialog, ep *mrf.Endpoint, ms *mrf.MediaServer, log *slog.Logger) (*media, context.Context, func()) {
 	callCtx, cancel := context.WithCancel(ctx)
 	hungUp := new(atomic.Bool)
 	onHangup := func() {
@@ -230,7 +250,14 @@ func (s *Service) connect(ctx context.Context, call ivr.Call, req *drachtio.Requ
 		_ = dlg.Destroy(tctx, nil)
 		_ = ep.Destroy(tctx)
 	}
-	return &media{svc: s, ep: ep, ms: ms, call: call, hungUp: hungUp, log: log}, callCtx, hangup, nil
+	select {
+	case <-dlg.Done():
+		onHangup()
+	case <-ep.Done():
+		onHangup()
+	default:
+	}
+	return &media{svc: s, ep: ep, dlg: dlg, ms: ms, call: call, hungUp: hungUp, log: log}, callCtx, hangup
 }
 
 func (s *Service) prepareVoice(ctx context.Context, ep *mrf.Endpoint, log *slog.Logger) {

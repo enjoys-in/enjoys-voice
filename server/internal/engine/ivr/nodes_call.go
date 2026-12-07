@@ -47,8 +47,13 @@ func transferNode(ctx context.Context, n *Node, s *State) Outcome {
 		Extension   string `json:"extension"`
 		RingSeconds int    `json:"ringSeconds"`
 		Attended    bool   `json:"attended"`
+		Number      string `json:"number"`
+		Mailbox     string `json:"mailbox"`
 	}](n)
-	t := TransferTarget{Department: d.Department, Extension: strings.TrimSpace(d.Extension), RingSeconds: d.RingSeconds, Attended: d.Attended}
+	t := TransferTarget{
+		Department: d.Department, Extension: strings.TrimSpace(d.Extension), RingSeconds: d.RingSeconds, Attended: d.Attended,
+		Number: strings.TrimSpace(d.Number), Mailbox: strings.TrimSpace(d.Mailbox), BillTo: s.flow.Owner,
+	}
 	if s.Media.Transfer(ctx, t) {
 		return end(Transferred)
 	}

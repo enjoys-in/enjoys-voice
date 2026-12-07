@@ -23,6 +23,9 @@ const (
 	Teams Type = "teams"
 	// RingGroup is a number that rings several phones.
 	RingGroup Type = "ring_group"
+	// Park parks the call (Target "" for the first free slot, else that
+	// slot) when transferred there; dialling a slot picks its call up.
+	Park Type = "park"
 )
 
 type Route struct {
@@ -44,6 +47,37 @@ var (
 type Plan struct {
 	emergency map[string]bool
 	peers     map[string]Peer
+	parkLot   int
+	parkSlots int
+}
+
+// WithPark makes lot and the slots after it park numbers.
+func (p *Plan) WithPark(lot, slots int) *Plan {
+	if lot > 0 && slots > 0 {
+		p.parkLot, p.parkSlots = lot, slots
+	}
+	return p
+}
+
+// ParkSlot reports whether n is the park lot ("" slot) or one of its slots.
+func (p *Plan) ParkSlot(n string) (slot string, ok bool) {
+	if p.parkLot == 0 || n == "" || len(n) > 7 {
+		return "", false
+	}
+	v := 0
+	for _, c := range n {
+		if c < '0' || c > '9' {
+			return "", false
+		}
+		v = v*10 + int(c-'0')
+	}
+	switch {
+	case v == p.parkLot && n[0] != '0':
+		return "", true
+	case v > p.parkLot && v <= p.parkLot+p.parkSlots && n[0] != '0':
+		return n, true
+	}
+	return "", false
 }
 
 func New(emergencyNumbers []string, peers []Peer) *Plan {
@@ -66,6 +100,9 @@ func (p *Plan) Resolve(dialed string) Route {
 	switch {
 	case p.emergency[n]:
 		return route(Emergency, n, n)
+	case p.isPark(n):
+		slot, _ := p.ParkSlot(n)
+		return route(Park, slot, "park-"+n)
 	case conferencePattern.MatchString(n):
 		room := strings.ToLower(n[len("conf"):])
 		return route(Conference, room, "conf-"+room)
@@ -81,6 +118,11 @@ func (p *Plan) Resolve(dialed string) Route {
 		return route(External, e164, e164)
 	}
 	return route(Internal, n, n)
+}
+
+func (p *Plan) isPark(n string) bool {
+	_, ok := p.ParkSlot(n)
+	return ok
 }
 
 // ResolvePeer routes a request-URI whose host is an approved SIP peer.

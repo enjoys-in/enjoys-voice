@@ -104,7 +104,7 @@ export const NODE_META: Record<IvrNodeKind, NodeMeta> = {
   transfer: {
     kind: "transfer",
     title: "Transfer",
-    description: "Ring a department or extension; attended announces the caller first.",
+    description: "Ring a department, extension or phone number, or go to a mailbox; attended announces the caller first.",
     icon: PhoneForwarded,
     accent: "text-amber-500 border-amber-500/40",
     addable: true,

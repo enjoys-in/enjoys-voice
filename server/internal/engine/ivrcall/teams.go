@@ -27,6 +27,7 @@ type TeamsConfig struct {
 // Trunk dials out through the PSTN trunk (pstn.Service).
 type Trunk interface {
 	Originate(ctx context.Context, number, localSDP, callerID string) (*drachtio.Dialog, error)
+	DialBilled(ctx context.Context, callID, payer, number, localSDP string) (*drachtio.Dialog, func(time.Duration), error)
 }
 
 // JoinTeams joins the caller to a Teams meeting as a phone participant: it

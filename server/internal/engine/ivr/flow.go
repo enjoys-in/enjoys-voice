@@ -11,6 +11,9 @@ type Flow struct {
 	Name      string `json:"name"`
 	Extension string `json:"extension"`
 	Enabled   bool   `json:"enabled"`
+	// Owner is the user who owns the flow; calls it sends to phone numbers
+	// are billed to them.
+	Owner string `json:"owner,omitempty"`
 	// Voice speaks the flow's text prompts; empty is the workspace default.
 	Voice Voice  `json:"voice,omitzero"`
 	Nodes []Node `json:"nodes"`
