@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -64,6 +65,49 @@ func TestSMSRouterPrefersRelayForIndia(t *testing.T) {
 	_ = r.SendSMS(context.Background(), "+919876543210", "x")
 	if len(twilio.sent) != 2 {
 		t.Fatal("offline relay should fall back to twilio")
+	}
+}
+
+func TestFallbackSenderTriesNext(t *testing.T) {
+	wa, sms := &fakeSMS{on: true, fail: true}, &fakeSMS{on: true}
+	s := NewFallbackSender(wa, sms)
+	if err := s.SendSMS(context.Background(), "+919876543210", "x"); err != nil || len(sms.sent) != 1 {
+		t.Fatalf("err=%v sms=%v", err, sms.sent)
+	}
+
+	sms.fail = true
+	if err := s.SendSMS(context.Background(), "+919876543210", "x"); !errors.Is(err, ErrOTPUnavailable) {
+		t.Fatalf("all senders failing: got %v, want ErrOTPUnavailable", err)
+	}
+
+	wa.on, sms.on = false, false
+	if s.SMSEnabled() {
+		t.Fatal("no enabled sender should report disabled")
+	}
+}
+
+func TestAccountMessage(t *testing.T) {
+	got := accountMessage("3210001", nationalNumber("+919876543210"), "x7Kp3mQa9z")
+	want := "Your account is ready.\nExtension: 3210001\nLogin: 9876543210 or 3210001\nPassword: x7Kp3mQa9z"
+	if got != want {
+		t.Fatalf("got %q", got)
+	}
+	if msg := accountMessage("1", "9", ""); strings.Contains(msg, "Password") {
+		t.Fatalf("chosen password must not be sent: %q", msg)
+	}
+}
+
+func TestGenPassword(t *testing.T) {
+	a, err := genPassword()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := genPassword()
+	if len(a) != 10 || a == b {
+		t.Fatalf("got %q and %q", a, b)
+	}
+	if strings.Trim(a, passwordChars) != "" {
+		t.Fatalf("%q has characters outside the alphabet", a)
 	}
 }
 

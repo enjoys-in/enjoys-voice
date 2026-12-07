@@ -46,12 +46,12 @@ type otpRequest struct {
 	Purpose string `json:"purpose"`
 }
 
-// signupVerifyRequest completes OTP-verified signup: the same fields as a
-// password signup plus the code from the SMS.
+// signupVerifyRequest completes OTP-verified signup. Without a password the
+// account gets a random one, sent to the user with the login.
 type signupVerifyRequest struct {
 	Name     string `json:"name" binding:"required"`
 	Mobile   string `json:"mobile" binding:"required"`
-	Password string `json:"password" binding:"required,min=4"`
+	Password string `json:"password" binding:"omitempty,min=4"`
 	Code     string `json:"code" binding:"required"`
 }
 
@@ -150,7 +150,7 @@ func (h *AuthHandler) RequestOTP(c *gin.Context) {
 func (h *AuthHandler) SignupVerify(c *gin.Context) {
 	var req signupVerifyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, "Missing fields: name, mobile, password, code required")
+		response.BadRequest(c, "Missing fields: name, mobile, code required")
 		return
 	}
 

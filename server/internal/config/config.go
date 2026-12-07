@@ -41,6 +41,7 @@ type Config struct {
 	CloudTrunks CloudTrunksConfig
 	Cookie      CookieConfig
 	Twilio      TwilioConfig
+	WhatsApp    WhatsAppConfig
 	// Billing holds the prepaid-wallet settings shared with the Node engine
 	// (which owns the call-path debit). Both read the same env so they agree on
 	// whether prepaid is on and which currency the workspace uses.
@@ -112,6 +113,13 @@ type TwilioConfig struct {
 	// E.164 (+1...) or a Messaging Service SID (starts with "MG"). Empty disables
 	// SMS sending (OTP endpoints then return 503 unless OTP_DEV_ECHO is set).
 	SMSFrom string
+}
+
+// WhatsAppConfig is the WA relay that delivers OTP codes and account details
+// over WhatsApp before SMS is tried. An empty APIKey disables it.
+type WhatsAppConfig struct {
+	APIKey string
+	URL    string
 }
 
 // CookieConfig controls the auth cookies set on login/signup/refresh. The
@@ -308,6 +316,10 @@ func Load() *Config {
 			AccountSID: getEnv("TWILIO_ACCOUNT_SID", ""),
 			AuthToken:  getEnv("TWILIO_AUTH_TOKEN", ""),
 			SMSFrom:    getEnv("TWILIO_SMS_FROM", ""),
+		},
+		WhatsApp: WhatsAppConfig{
+			APIKey: getEnv("WHATSAPP_OTP_API_KEY", ""),
+			URL:    getEnv("WHATSAPP_API_URL", "https://wa.enjoys.in"),
 		},
 		Billing: BillingConfig{
 			PrepaidEnabled: getEnvBool("BILLING_PREPAID_ENABLED", false),

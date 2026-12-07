@@ -24,6 +24,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/smsrelay"
 	"github.com/enjoys-in/enjoys-voice/api/internal/token"
 	"github.com/enjoys-in/enjoys-voice/api/internal/twilio"
+	"github.com/enjoys-in/enjoys-voice/api/internal/whatsapp"
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -156,9 +157,13 @@ func main() {
 	callerIDSvc := service.NewCallerIDService(settingsRepo, userRepo, twilioClient, valkey, cfg.CallerIDVerifyTTL)
 	// OTP service: SMS one-time passwords for mobile-verified signup and
 	// passwordless login. Reuses authSvc so signup-via-OTP shares account creation.
-	// +91 codes go through the paired Android phone when it is connected.
+	// Codes go out on WhatsApp first, then SMS: +91 through the paired Android
+	// phone when it is connected, everything else through Twilio.
 	smsRelay := smsrelay.NewHub(cfg.SMSRelayToken, 30*time.Second)
-	smsSender := service.NewSMSRouter(smsRelay, twilioClient)
+	smsSender := service.NewFallbackSender(
+		whatsapp.NewClient(cfg.WhatsApp.URL, cfg.WhatsApp.APIKey),
+		service.NewSMSRouter(smsRelay, twilioClient),
+	)
 	otpSvc := service.NewOTPService(authSvc, userRepo, smsSender, valkey, cfg.OTPDevEcho, cfg.OTPDailyLimit)
 
 	// ─── Tokens ──────────────────────────────────────────

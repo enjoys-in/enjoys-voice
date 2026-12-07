@@ -418,7 +418,9 @@ type OTPService interface {
 	// Returns ErrMobileRegistered if the number already has an account.
 	RequestSignupOTP(ctx context.Context, mobile string) error
 	// VerifySignupOTP validates the signup code then creates the account
-	// (delegating to AuthService.Signup) and returns the new user.
+	// (delegating to AuthService.Signup) and returns the new user. An empty
+	// password becomes a random one; the login details are then sent to the
+	// user over WhatsApp (or SMS).
 	VerifySignupOTP(ctx context.Context, name, mobile, password, code string) (*models.User, error)
 	// RequestLoginOTP sends a login code to an EXISTING user's mobile. To avoid
 	// account enumeration it reports success even when no such user exists (it

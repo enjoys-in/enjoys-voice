@@ -25,7 +25,7 @@ type Mode = "password" | "otp" | "signup";
 type Region = "india" | "other";
 type AuthResult = Awaited<ReturnType<typeof goApi.auth.login>>;
 
-// OTP is sent from an Indian SIM, so it is only offered to +91 mobiles.
+// OTP is only offered to +91 mobiles.
 const INDIAN_MOBILE = /^[6-9]\d{9}$/;
 
 const PREVIEW_BRANCHES = [
@@ -44,6 +44,8 @@ export function LoginScreen() {
   const [countryCode, setCountryCode] = useState("+1");
   const [code, setCode] = useState("");
   const [otpSent, setOtpSent] = useState(false);
+  // Sign-up is WhatsApp OTP only; the password form opens when OTP fails.
+  const [passwordSignup, setPasswordSignup] = useState(false);
   const [loading, setLoading] = useState(false);
   const [info, setInfo] = useState("");
   const [error, setError] = useState("");
@@ -122,11 +124,21 @@ export function LoginScreen() {
       setFieldErrors({ name: "Name is required" });
       return false;
     }
-    if (password.length < 4) {
+    if (passwordSignup && password.length < 4) {
       setFieldErrors({ password: "Password must be at least 4 characters" });
       return false;
     }
     return true;
+  };
+
+  // A failed OTP must not block sign-up: open the password form instead.
+  // "Already registered" is not an OTP failure, so it only shows the message.
+  const fallBackToPassword = (err: unknown) => {
+    if (err instanceof GoApiError && err.status === 409) return;
+    setPasswordSignup(true);
+    setOtpSent(false);
+    setCode("");
+    setInfo("WhatsApp verification isn't available right now. Choose a password to sign up.");
   };
 
   const requestCode = async (purpose: "login" | "signup") => {
@@ -142,9 +154,10 @@ export function LoginScreen() {
     try {
       await goApi.auth.requestOtp(fullMobile(), purpose);
       setOtpSent(true);
-      setInfo("We sent a verification code to your phone.");
+      setInfo("We sent a verification code to your WhatsApp (or SMS).");
     } catch (err) {
       fail(err);
+      if (purpose === "signup") fallBackToPassword(err);
     } finally {
       setLoading(false);
     }
@@ -153,7 +166,7 @@ export function LoginScreen() {
   const verifyCode = async (purpose: "login" | "signup") => {
     setError("");
     if (code.trim().length < 4) {
-      setFieldErrors({ code: "Enter the code from the SMS" });
+      setFieldErrors({ code: "Enter the verification code" });
       return;
     }
     setFieldErrors({});
@@ -162,10 +175,12 @@ export function LoginScreen() {
       const data =
         purpose === "login"
           ? await goApi.auth.loginOtp(fullMobile(), code.trim())
-          : await goApi.auth.signupVerify(name.trim(), fullMobile(), password, code.trim());
+          : await goApi.auth.signupVerify(name.trim(), fullMobile(), code.trim());
       applyAuth(data);
     } catch (err) {
       fail(err);
+      // A wrong or expired code (400) can be retried; anything else falls back.
+      if (purpose === "signup" && !(err instanceof GoApiError && err.status === 400)) fallBackToPassword(err);
     } finally {
       setLoading(false);
     }
@@ -174,11 +189,7 @@ export function LoginScreen() {
   const signupWithoutOtp = async () => {
     setError("");
     if (!signupFieldsValid()) return;
-    if (countryCode === "+91") {
-      setFieldErrors({ mobile: "Indian numbers sign up with OTP. Choose “Yes” above." });
-      return;
-    }
-    if (mobile.length < 6 || mobile.length > 14) {
+    if (region === "india" ? !INDIAN_MOBILE.test(mobile) : mobile.length < 6 || mobile.length > 14) {
       setFieldErrors({ mobile: "Enter a valid mobile number" });
       return;
     }
@@ -195,7 +206,7 @@ export function LoginScreen() {
 
   const submitOtpOrSignup = (e: React.FormEvent, purpose: "login" | "signup") => {
     e.preventDefault();
-    if (purpose === "signup" && region === "other") void signupWithoutOtp();
+    if (purpose === "signup" && passwordSignup) void signupWithoutOtp();
     else if (otpSent) void verifyCode(purpose);
     else void requestCode(purpose);
   };
@@ -332,7 +343,7 @@ export function LoginScreen() {
               {mode === "signup"
                 ? "Provision your extension and launch IVR flows."
                 : mode === "otp"
-                  ? `Get a one-time SMS code to sign in to ${brandName}.`
+                  ? `Get a one-time code on WhatsApp to sign in to ${brandName}.`
                   : `Sign in to ${brandName} with your extension or mobile number.`}
             </p>
 
@@ -418,17 +429,19 @@ export function LoginScreen() {
 
               {mode === "signup" && (
                 <form onSubmit={(e) => submitOtpOrSignup(e, "signup")} className="space-y-4">
-                  <FormField label="Are you from India?">
-                    <SegmentedTabs
-                      value={region}
-                      onChange={(r) => !otpSent && switchRegion(r)}
-                      className="grid w-full grid-cols-2"
-                      options={[
-                        { value: "india", label: "Yes, verify by SMS" },
-                        { value: "other", label: "No, outside India" },
-                      ]}
-                    />
-                  </FormField>
+                  {passwordSignup && (
+                    <FormField label="Are you from India?">
+                      <SegmentedTabs
+                        value={region}
+                        onChange={switchRegion}
+                        className="grid w-full grid-cols-2"
+                        options={[
+                          { value: "india", label: "Yes" },
+                          { value: "other", label: "No, outside India" },
+                        ]}
+                      />
+                    </FormField>
+                  )}
                   <FormField label="Full name" error={fieldErrors.name}>
                     <Input
                       className="h-10"
@@ -452,17 +465,24 @@ export function LoginScreen() {
                       />
                     )}
                   </FormField>
-                  <FormField label="Password" error={fieldErrors.password}>
-                    <Input
-                      className="h-10"
-                      type="password"
-                      placeholder="••••••••"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      disabled={otpSent}
-                      autoComplete="new-password"
-                    />
-                  </FormField>
+                  {passwordSignup ? (
+                    <FormField label="Password" error={fieldErrors.password}>
+                      <Input
+                        className="h-10"
+                        type="password"
+                        placeholder="••••••••"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        autoComplete="new-password"
+                      />
+                    </FormField>
+                  ) : (
+                    !otpSent && (
+                      <p className="text-xs text-muted-foreground">
+                        We&apos;ll send a code to your WhatsApp. Once you&apos;re in, your password arrives there too.
+                      </p>
+                    )
+                  )}
                   {otpSent && (
                     <FormField label="Verification code" error={fieldErrors.code}>
                       <Input
@@ -480,9 +500,9 @@ export function LoginScreen() {
                   <Button type="submit" className="h-10 w-full" disabled={loading}>
                     {loading
                       ? "Please wait…"
-                      : region === "other" || otpSent
+                      : passwordSignup || otpSent
                         ? "Create account"
-                        : "Send code"}
+                        : "Send code on WhatsApp"}
                   </Button>
                   {otpSent && (
                     <button

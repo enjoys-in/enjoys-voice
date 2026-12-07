@@ -1038,13 +1038,14 @@ export const goApi = {
       );
     },
     /**
-     * Completes mobile-verified signup with the SMS code. Issues tokens + SIP
-     * config on success, exactly like {@link signup}.
+     * Completes mobile-verified signup with the OTP. Issues tokens + SIP
+     * config on success, exactly like {@link signup}. Without a password the
+     * server sets a random one and sends the login details on WhatsApp.
      */
-    signupVerify(name: string, mobile: string, password: string, code: string): Promise<AuthResult> {
+    signupVerify(name: string, mobile: string, code: string, password?: string): Promise<AuthResult> {
       return goRequest<AuthResult>(
         "/auth/signup/verify",
-        { method: "POST", body: JSON.stringify({ name, mobile, password, code }) },
+        { method: "POST", body: JSON.stringify({ name, mobile, code, ...(password ? { password } : {}) }) },
         false
       );
     },

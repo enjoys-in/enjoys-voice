@@ -1,6 +1,45 @@
 package service
 
-import "context"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+)
+
+type fallbackSender []SMSSender
+
+// NewFallbackSender delivers through the first enabled sender that succeeds,
+// e.g. WhatsApp first and SMS when WhatsApp is down.
+func NewFallbackSender(senders ...SMSSender) SMSSender { return fallbackSender(senders) }
+
+func (f fallbackSender) SMSEnabled() bool {
+	for _, s := range f {
+		if s.SMSEnabled() {
+			return true
+		}
+	}
+	return false
+}
+
+func (f fallbackSender) SendSMS(ctx context.Context, to, body string) error {
+	var errs []error
+	for _, s := range f {
+		if !s.SMSEnabled() {
+			continue
+		}
+		err := s.SendSMS(ctx, to, body)
+		if err == nil {
+			return nil
+		}
+		log.Printf("[otp] delivery failed, trying next sender: %v", err)
+		errs = append(errs, err)
+	}
+	if len(errs) == 0 {
+		return ErrOTPUnavailable
+	}
+	return fmt.Errorf("%w: %w", ErrOTPUnavailable, errors.Join(errs...))
+}
 
 type smsRouter struct {
 	india  SMSSender

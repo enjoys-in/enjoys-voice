@@ -176,6 +176,13 @@ func (s *otpService) VerifySignupOTP(ctx context.Context, name, mobile, password
 	if err := s.verify(ctx, "signup", m, code); err != nil {
 		return nil, err
 	}
+	generated := password == ""
+	if generated {
+		var err error
+		if password, err = genPassword(); err != nil {
+			return nil, err
+		}
+	}
 	// Account creation (extension, default settings, cache warming) lives in one
 	// place. Signup re-checks the number, so a race that registered it between
 	// request and verify surfaces as its "already registered" error.
@@ -186,7 +193,55 @@ func (s *otpService) VerifySignupOTP(ctx context.Context, name, mobile, password
 		}
 		return nil, err
 	}
+	if !generated {
+		password = ""
+	}
+	s.sendAccountDetails(user, password)
 	return user, nil
+}
+
+// nationalNumber is the number as the user types it at login (9876543210).
+func nationalNumber(e164 string) string { return strings.TrimPrefix(e164, "+91") }
+
+// passwordChars leaves out look-alikes (0/O, 1/l/I) since the password is
+// read off a phone and typed in.
+const passwordChars = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+// genPassword is the starting password of an OTP signup, sent to the user
+// with their login details.
+func genPassword() (string, error) {
+	b := make([]byte, 10)
+	limit := big.NewInt(int64(len(passwordChars)))
+	for i := range b {
+		n, err := rand.Int(rand.Reader, limit)
+		if err != nil {
+			return "", err
+		}
+		b[i] = passwordChars[n.Int64()]
+	}
+	return string(b), nil
+}
+
+func accountMessage(extension, login, password string) string {
+	msg := fmt.Sprintf("Your account is ready.\nExtension: %s\nLogin: %s or %s", extension, login, extension)
+	if password != "" {
+		msg += "\nPassword: " + password
+	}
+	return msg
+}
+
+// sendAccountDetails tells the new user their login over WhatsApp (or SMS).
+// It runs after the response so a slow relay never delays signup, and a
+// failure only costs the message, not the account.
+func (s *otpService) sendAccountDetails(user *models.User, password string) {
+	text := accountMessage(user.Extension, nationalNumber(user.Mobile), password)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := s.sms.SendSMS(ctx, user.Mobile, text); err != nil {
+			log.Printf("[otp] account details for ext %s not delivered: %v", user.Extension, err)
+		}
+	}()
 }
 
 func (s *otpService) RequestLoginOTP(ctx context.Context, mobile string) error {
