@@ -41,6 +41,12 @@ func (r *soundRepo) DeleteAll(ctx context.Context, ext string) error {
 	return r.db.WithContext(ctx).Where("extension = ?", ext).Delete(&models.Sound{}).Error
 }
 
+func (r *soundRepo) CountByPath(ctx context.Context, path string) (int64, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Model(&models.Sound{}).Where("path = ?", path).Count(&n).Error
+	return n, err
+}
+
 // Recording repo
 
 type recordingRepo struct {

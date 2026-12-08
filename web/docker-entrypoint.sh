@@ -11,7 +11,6 @@ set -e
 #    PUBLIC_GO_API_BASE  optional; defaults to PUBLIC_API_BASE
 #    PUBLIC_WS_URL       signaling WebSocket, e.g. ws://localhost:3002 / wss://DOMAIN/signal
 #    PUBLIC_BRIDGE_URL   optional; browser-bridge WS, e.g. wss://DOMAIN/bridge
-#    PUBLIC_BRIDGE_TOKEN optional; bridge auth token (MEDIA_STREAM_AUTH_TOKEN)
 #    PUBLIC_ICE_SERVERS  JSON array, e.g. [{"urls":"stun:stun.l.google.com:19302"}]
 # ════════════════════════════════════════════════════════════════
 
@@ -23,7 +22,6 @@ window.__RUNTIME_CONFIG__ = {
   "GO_API_BASE": "${PUBLIC_GO_API_BASE:-${PUBLIC_API_BASE:-}}",
   "SIGNAL_URL": "${PUBLIC_WS_URL:-}",
   "BRIDGE_URL": "${PUBLIC_BRIDGE_URL:-}",
-  "BRIDGE_TOKEN": "${PUBLIC_BRIDGE_TOKEN:-}",
   "ICE_SERVERS": ${PUBLIC_ICE_SERVERS:-[]}
 };
 EOF
@@ -31,4 +29,5 @@ EOF
 echo "Generated $CONFIG_PATH:"
 cat "$CONFIG_PATH"
 
-exec bun run start
+# Standalone Next.js server (output: "standalone"). Honours PORT/HOSTNAME env.
+exec bun server.js

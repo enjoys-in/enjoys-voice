@@ -117,7 +117,9 @@ func (h *ScheduleHandler) SavePrompts(c *gin.Context) {
 }
 
 func (h *ScheduleHandler) writeErr(c *gin.Context, err error) {
-	if errors.Is(err, service.ErrScheduleInvalid) || errors.Is(err, service.ErrPromptKeyInvalid) {
+	if errors.Is(err, service.ErrScheduleInvalid) ||
+		errors.Is(err, service.ErrPromptKeyInvalid) ||
+		errors.Is(err, service.ErrTimezoneInvalid) {
 		response.BadRequest(c, err.Error())
 		return
 	}

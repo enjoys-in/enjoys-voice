@@ -3,12 +3,17 @@ import Mrf from 'drachtio-fsmrf';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { config, IVRCallState, Department } from '@/core';
-import { DatabaseService } from '@/services';
-import { sendConnectorEmail } from '@/services';
+import { config, IVRCallState, Department, SAY_ONCE_PREFIX, type Voicemail } from '@/core';
+import { streamingConfig } from '@/trunk/streaming/config';
+import {
+  DatabaseService, PromptCache, VoicemailTranscriber, conferenceRoomName,
+  type ConferenceMedia, type ConferenceService,
+} from '@/services';
 import { runFlow, type FlowRunnerContext, type FlowRunnerHandlers, type FlowResult } from './ivr/flow-runner';
+import { collectDigits } from './ivr/dtmf';
+import { createConnectors, type Connectors } from './ivr/connectors';
 import type { IvrFlowGraph } from './ivr/flow.types';
-import { DecisionType, UnavailableReason, type RoutingOrchestrator } from '@/modules/routing';
+import { DecisionType, UnavailableReason, TTS_PROMPTS, type RoutingOrchestrator } from '@/modules/routing';
 
 const DEFAULT_DEPARTMENTS: Department[] = [
   { id: 'sales', name: 'Sales', nameHi: 'बिक्री', agents: ['1001', '1002'], queueName: 'sales_queue', maxWait: 120, priority: 2 },
@@ -17,29 +22,49 @@ const DEFAULT_DEPARTMENTS: Department[] = [
   { id: 'care', name: 'Customer Care', nameHi: 'ग्राहक सेवा', agents: ['1001', '1002', '1003'], queueName: 'care_queue', maxWait: 180, priority: 1 },
 ];
 
-export class IVRSystem {
+export class IVRSystem implements ConferenceMedia {
   private mrf: InstanceType<typeof Mrf>;
   private ms: Mrf.MediaServer | null = null;
   private departments: Department[];
   private activeCalls = new Map<string, IVRCallState>();
+  /** Live IVR media channels by FreeSWITCH uuid; removed when either leg ends. */
+  private channels = new Map<string, Mrf.Endpoint>();
   private recordings: { path: string; callId: string; time: string }[] = [];
   private reconnecting = false;
   /** Optional callback to notify a user of events (e.g. new voicemail) via WS. */
   private notifyFn?: (extension: string, event: string, data?: any) => void;
+  /** Conference rooms phone callers can join from a flow (`conference_join`). */
+  private conferences?: ConferenceService;
 
   constructor(
     private srf: InstanceType<typeof Srf>,
     private db: DatabaseService,
     departments?: Department[],
     private routing?: RoutingOrchestrator,
+    private prompts: PromptCache = new PromptCache(),
+    private transcriber: VoicemailTranscriber = new VoicemailTranscriber(db),
+    private connectors: Connectors = createConnectors((id) => db.getConnector(id)),
   ) {
     this.mrf = new Mrf(srf);
     this.departments = departments || DEFAULT_DEPARTMENTS;
+    this.transcriber.onTranscribed((vm) => {
+      this.notifyFn?.(vm.mailbox, 'voicemail_transcribed', { id: vm.id });
+    });
+  }
+
+  /** Prewarm built-in prompts and resume transcripts interrupted by a restart. */
+  startBackgroundJobs(): void {
+    void this.prompts.prewarm(Object.values(TTS_PROMPTS));
+    void this.transcriber.resumePending();
   }
 
   /** Register a callback to push events (e.g. new voicemail) to users. */
   setNotifier(fn: (extension: string, event: string, data?: any) => void): void {
     this.notifyFn = fn;
+  }
+
+  setConferenceService(conferences: ConferenceService): void {
+    this.conferences = conferences;
   }
 
   async initialize(): Promise<boolean> {
@@ -101,6 +126,11 @@ export class IVRSystem {
   }
 
   /** Ensure a live media-server connection, reconnecting on demand. */
+  /** The connected FreeSWITCH media server (connecting if needed), or null. */
+  async mediaServer(): Promise<Mrf.MediaServer | null> {
+    return (await this.ensureConnected()) ? this.ms : null;
+  }
+
   private async ensureConnected(): Promise<boolean> {
     if (this.ms) return true;
     return this.initialize();
@@ -244,7 +274,7 @@ export class IVRSystem {
       ? Math.round(Number(rec.recordSeconds))
       : Math.round((Date.now() - startedAt) / 1000);
 
-    await this.db.addVoicemail({
+    const voicemail: Voicemail = {
       id,
       mailbox,
       from: callerNumber,
@@ -253,7 +283,10 @@ export class IVRSystem {
       duration,
       createdAt: new Date().toISOString(),
       read: false,
-    });
+      transcriptStatus: this.transcriber.enabled ? 'pending' : undefined,
+    };
+    const rowId = await this.db.addVoicemail(voicemail);
+    this.transcriber.enqueue({ ...voicemail, id: rowId });
 
     this.notifyFn?.(mailbox, 'voicemail', {
       id,
@@ -515,7 +548,7 @@ export class IVRSystem {
     req: any,
     res: any,
     roomName: string,
-    hooks?: { onJoined?: () => void; onLeft?: () => void },
+    hooks?: { onJoined?: (memberId: string) => void; onLeft?: () => void },
   ): Promise<boolean> {
     if (!(await this.ensureConnected())) {
       if (!res.finalResponseSent) res.send(480, 'Temporarily Unavailable');
@@ -549,8 +582,8 @@ export class IVRSystem {
       dialog.on('destroy', () => { notifyLeft(); teardown(); });
       endpoint.on('destroy', () => { notifyLeft(); });
 
-      await endpoint.join(roomName, { profile: config.conference.profile });
-      try { hooks?.onJoined?.(); } catch { /* noop */ }
+      const { memberId } = await endpoint.join(roomName, { profile: config.conference.profile });
+      try { hooks?.onJoined?.(String(memberId)); } catch { /* noop */ }
       console.log(`✅ Conf: ${req.callingNumber || 'caller'} joined ${roomName} (channel=${endpoint.uuid})`);
       return true;
     } catch (err: any) {
@@ -593,7 +626,7 @@ export class IVRSystem {
       pollIntervalMs?: number;
       callerNumber: string;
       callerName: string;
-      nextAgent: () => { extension: string; contactUri: string; name: string } | null;
+      nextAgent: () => Promise<{ extension: string; contactUri: string; name: string } | null>;
       hooks?: {
         onWaiting?: () => void;
         onRingAgent?: (ext: string) => void;
@@ -655,7 +688,7 @@ export class IVRSystem {
       const deadline = Date.now() + opts.maxWaitMs;
 
       while (!abandoned && Date.now() < deadline) {
-        const agent = opts.nextAgent();
+        const agent = await opts.nextAgent();
         if (!agent) {
           // No agent free right now — keep holding and re-check shortly.
           await new Promise((r) => setTimeout(r, pollIntervalMs));
@@ -814,7 +847,7 @@ export class IVRSystem {
    */
   private async playSafe(endpoint: Mrf.Endpoint, file: string): Promise<void> {
     try {
-      await endpoint.play(file);
+      await endpoint.play(await this.prompts.resolve(file));
     } catch (err: any) {
       console.warn(`   ⚠️ play failed for "${file}": ${err?.message}`);
     }
@@ -865,6 +898,7 @@ export class IVRSystem {
     const waitMs = opts.waitMs ?? 7000;
     const tries = Math.max(1, opts.tries ?? 2);
     const label = opts.label || 'prompt';
+    const file = await this.prompts.resolve(prompt);
 
     // Let any DTMF key stop the prompt the instant it is pressed (barge-in).
     await endpoint.execute('set', 'playback_terminators=0123456789*#');
@@ -897,7 +931,7 @@ export class IVRSystem {
 
         // Play the WHOLE prompt. A barge-in keypress resolves via onDtmf
         // before playback finishes; otherwise we wait waitMs for a key after.
-        endpoint.play(prompt)
+        endpoint.play(file)
           .then(() => {
             if (settled) return;            // caller barged in mid-prompt
             timer = setTimeout(() => finish(''), waitMs);
@@ -947,56 +981,30 @@ export class IVRSystem {
     const handlers: FlowRunnerHandlers = {
       play: (file) => this.playSafe(endpoint, file),
       collect: (prompt, opts) => this.promptAndCollect(endpoint, prompt, opts),
+      collectDigits: async (prompt, opts) => collectDigits(endpoint, await this.prompts.resolve(prompt), opts),
       voicemail: async (mailbox, opts) => {
         await this.captureVoicemail(endpoint, mailbox, state.callerNumber, fromName, opts);
       },
       transfer: (opts) => this.flowTransfer(endpoint, state, opts),
-      sendEmail: (opts) => this.flowSendEmail(state, opts),
+      aiAgent: (agentId) => this.flowAiAgent(endpoint, state, agentId, () => hungUp),
+      joinConference: (roomId) => this.flowJoinConference(endpoint, state, roomId, fromName, () => hungUp),
       isHungUp: () => hungUp,
     };
+    const conferences = this.conferences;
     try {
-      return await runFlow(flow, ctx, handlers);
+      return await runFlow(flow, ctx, handlers, {
+        connectors: this.connectors,
+        schedule: this.routing,
+        flows: { load: (extension) => this.db.getIvrFlow(extension) },
+        conferences: conferences && {
+          admitGuest: (roomId, pin) => conferences.admitGuest({
+            roomId, pin, caller: state.callerNumber, maxMembers: config.conference.maxMembers,
+          }),
+          callerBlocked: () => conferences.guestBlocked(state.callerNumber),
+        },
+      });
     } finally {
       endpoint.removeListener('destroy', onHangup);
-    }
-  }
-
-  /**
-   * IVR flow `email` node (experimental): send an email through a configured
-   * `email` connector. Best-effort — a missing/disabled/non-email connector or
-   * an SMTP error is logged and swallowed so the call flow continues uninterrupted.
-   */
-  private async flowSendEmail(
-    state: IVRCallState,
-    opts: { connectorId: string; to: string; subject: string; body: string },
-  ): Promise<void> {
-    const id = Number(opts.connectorId);
-    if (!Number.isFinite(id) || id <= 0) {
-      console.warn(`✉️  IVR email: no connector selected — skipping [${state.callId}]`);
-      return;
-    }
-    const connector = await this.db.getConnector(id);
-    if (!connector) {
-      console.warn(`✉️  IVR email: connector ${id} not found [${state.callId}]`);
-      return;
-    }
-    if (connector.type !== 'email') {
-      console.warn(`✉️  IVR email: connector ${id} is "${connector.type}", not email [${state.callId}]`);
-      return;
-    }
-    if (!connector.enabled) {
-      console.warn(`✉️  IVR email: connector "${connector.name}" disabled [${state.callId}]`);
-      return;
-    }
-    try {
-      await sendConnectorEmail(connector.config, {
-        to: opts.to,
-        subject: opts.subject,
-        body: opts.body,
-      });
-      console.log(`✉️  IVR email sent via "${connector.name}" → ${opts.to} [${state.callId}]`);
-    } catch (err: any) {
-      console.warn(`⚠️ IVR email send failed (connector ${id}): ${err?.message} [${state.callId}]`);
     }
   }
 
@@ -1097,6 +1105,7 @@ export class IVRSystem {
 
     if (!(await this.ensureConnected())) {
       console.warn(`⚠️ IVR: media server unavailable; rejecting [${callId}] with 503`);
+      this.activeCalls.delete(callId);
       res.send(503);
       this.db.updateCall(callId, { status: 'failed' });
       return;
@@ -1110,8 +1119,15 @@ export class IVRSystem {
       console.log(`   ↩️ IVR: FS will dial back to ${config.freeswitch.listenAddress}:${config.freeswitch.listenPort} (X-esl-outbound) [${callId}]`);
 
       ({ endpoint, dialog } = await this.ms!.connectCaller(req, res));
+      this.releaseOnHangup(callId, endpoint, dialog);
 
       console.log(`✅ IVR: media connected, channel=${endpoint.uuid} [${callId}]`);
+
+      // Live audio streaming (transcription/log) when enabled. Non-blocking and
+      // non-fatal: a WS failure never affects the call.
+      if (process.env.FS_AUDIO_STREAM_ENABLED === 'true') {
+        void this.startAudioStream(endpoint.uuid, { mode: process.env.FS_AUDIO_STREAM_MODE || 'log', callId });
+      }
 
       // Calmer, clearer TTS voice + brief lead-in silence (see prepareVoice).
       await this.prepareVoice(endpoint);
@@ -1195,6 +1211,128 @@ export class IVRSystem {
       try { await dialog?.destroy?.(); } catch { /* noop */ }
       try { await endpoint?.destroy?.(); } catch { /* noop */ }
       console.log(`🔚 IVR: call ended after error [${callId}]`);
+    }
+  }
+
+  /**
+   * Drop the call's state once either leg ends — including calls parked on hold
+   * after a transfer, which no code path tears down — and free the media
+   * channel when the caller hangs up.
+   */
+  private releaseOnHangup(callId: string, endpoint: Mrf.Endpoint, dialog: Srf.Dialog): void {
+    const uuid = endpoint.uuid;
+    this.channels.set(uuid, endpoint);
+    const release = () => {
+      this.activeCalls.delete(callId);
+      this.channels.delete(uuid);
+    };
+    endpoint.once('destroy', release);
+    dialog.once('destroy', () => {
+      release();
+      endpoint.destroy().catch(() => { /* already gone */ });
+    });
+  }
+
+  /** Speak text on a live IVR channel (AI agent replies over one-way mod_audio_stream). */
+  async speakOnChannel(uuid: string, text: string): Promise<void> {
+    const endpoint = this.channels.get(uuid);
+    if (endpoint && text.trim()) await this.playSafe(endpoint, SAY_ONCE_PREFIX + text);
+  }
+
+  /** Stop whatever is playing on a live IVR channel (barge-in). */
+  interruptChannel(uuid: string): void {
+    if (this.channels.has(uuid)) void this.fsApi(`uuid_break ${uuid} all`);
+  }
+
+  /**
+   * Fork the caller's audio to our media-stream server (mod_audio_stream) at
+   * 8 kHz, matching the mu-law every Transcriber expects. Replaces any stream
+   * already running on the channel. Resolves false on failure (never throws).
+   */
+  private async startAudioStream(uuid: string, params: Record<string, string>): Promise<boolean> {
+    const query = new URLSearchParams({ provider: 'freeswitch', ...params });
+    if (streamingConfig.authToken) query.set('token', streamingConfig.authToken);
+    const url = `ws://${config.freeswitch.listenAddress}:${streamingConfig.wsPort}/${uuid}?${query}`;
+
+    await this.fsApi(`uuid_audio_stream ${uuid} stop`);
+    const reply = await this.fsApi(`uuid_audio_stream ${uuid} start ${url} mono 8k`);
+    if (reply.startsWith('-ERR')) {
+      console.warn(`⚠️ IVR: audio stream (${params.mode}) failed: ${reply.trim()} [${params.callId ?? uuid}]`);
+      return false;
+    }
+    console.log(`🎤 IVR: audio stream started (${params.mode}) [${params.callId ?? uuid}]`);
+    return true;
+  }
+
+  async conferenceCommand(roomName: string, args: string): Promise<boolean> {
+    const reply = await this.fsApi(`conference ${roomName} ${args}`);
+    if (reply.startsWith('-ERR') || /not found|no active conferences/i.test(reply)) {
+      console.warn(`⚠️ Conference ${roomName} "${args}" failed: ${reply.trim()}`);
+      return false;
+    }
+    return true;
+  }
+
+  conferenceRecordingPath(roomId: string): string {
+    return `${config.ivr.recordingsDir}/conference/${roomId}/${Date.now()}.wav`;
+  }
+
+  /** Run a FreeSWITCH API command over the inbound ESL connection; '-ERR …' on failure or timeout. */
+  private fsApi(command: string, timeoutMs = 5000): Promise<string> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve('-ERR timeout'), timeoutMs);
+      const done = (body: string) => {
+        clearTimeout(timer);
+        resolve(body);
+      };
+      try {
+        if (!this.ms) return done('-ERR media server not connected');
+        this.ms.api(command, (res: any) => done(String(res?.body ?? res?.getBody?.() ?? '')));
+      } catch (err: any) {
+        done(`-ERR ${err?.message}`);
+      }
+    });
+  }
+
+  /**
+   * IVR flow `ai_agent` node: switch the caller's audio stream to AI mode for
+   * the agent and hold the flow until the caller hangs up. Resolves false when
+   * the AI runtime is unavailable so the flow can fall back.
+   */
+  private async flowAiAgent(endpoint: Mrf.Endpoint, state: IVRCallState, agentId: string, isHungUp: () => boolean): Promise<boolean> {
+    if (!streamingConfig.enabled) {
+      console.warn(`⚠️ IVR AI agent: media streaming is disabled (MEDIA_STREAM_ENABLED) [${state.callId}]`);
+      return false;
+    }
+    if (!(await this.startAudioStream(endpoint.uuid, { mode: 'ai', agentId, callId: state.callId }))) return false;
+    if (!isHungUp()) await new Promise<void>((resolve) => endpoint.once('destroy', () => resolve()));
+    return true;
+  }
+
+  /**
+   * IVR flow `conference_join` node: mix the (already answered) caller into a
+   * room and hold the flow until they leave. They appear in the room's roster
+   * under their number, so the host can mute or remove them like anyone else.
+   */
+  private async flowJoinConference(
+    endpoint: Mrf.Endpoint, state: IVRCallState, roomId: string, name: string, isHungUp: () => boolean,
+  ): Promise<boolean> {
+    const rooms = this.conferences;
+    if (!rooms) return false;
+    const guest = state.callerNumber || `guest-${endpoint.uuid}`;
+    await rooms.addGuest(roomId, guest, name);
+    try {
+      const { memberId } = await endpoint.join(conferenceRoomName(roomId), { profile: config.conference.profile });
+      await rooms.markJoined(roomId, guest, name, String(memberId));
+      console.log(`✅ IVR conference: ${guest} joined room ${roomId} [${state.callId}]`);
+      if (!isHungUp()) await new Promise<void>((resolve) => endpoint.once('destroy', () => resolve()));
+      return true;
+    } catch (err: any) {
+      console.warn(`⚠️ IVR conference join failed: ${err?.message} [${state.callId}]`);
+      return false;
+    } finally {
+      await rooms.markLeft(roomId, guest).catch((err: any) =>
+        console.warn(`⚠️ IVR conference leave not recorded: ${err?.message} [${state.callId}]`));
     }
   }
 

@@ -30,6 +30,10 @@ function loadEnvFile(file) {
       (val.startsWith("'") && val.endsWith("'"))
     ) {
       val = val.slice(1, -1);
+    } else {
+      // Strip inline comments (unquoted values only)
+      const hash = val.indexOf('#');
+      if (hash !== -1) val = val.slice(0, hash).trimEnd();
     }
     out[key] = val;
   }
@@ -61,7 +65,6 @@ window.__RUNTIME_CONFIG__ = {
   "GO_API_BASE": ${JSON.stringify(get('PUBLIC_GO_API_BASE', get('PUBLIC_API_BASE')))},
   "SIGNAL_URL": ${JSON.stringify(get('PUBLIC_WS_URL'))},
   "BRIDGE_URL": ${JSON.stringify(get('PUBLIC_BRIDGE_URL'))},
-  "BRIDGE_TOKEN": ${JSON.stringify(get('PUBLIC_BRIDGE_TOKEN'))},
   "ICE_SERVERS": ${iceServers}
 };
 `;

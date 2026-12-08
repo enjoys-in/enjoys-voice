@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/audio"
+	"github.com/enjoys-in/enjoys-voice/api/internal/models"
 	"github.com/enjoys-in/enjoys-voice/api/internal/response"
 	"github.com/enjoys-in/enjoys-voice/api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -93,44 +95,53 @@ func (h *SoundHandler) Upload(c *gin.Context) {
 		return
 	}
 
-	// Final stored path + filename. For non-IVR sounds the validated upload is
-	// stored as-is (the browser fetches and resamples those itself). For IVR the
-	// upload is normalized to a 16 kHz mono PCM WAV on a FreeSWITCH-readable path
-	// and only the .wav is kept.
-	storePath := rawPath
-	storeName := rawName
-
+	// Non-IVR sounds are stored as-is (the browser fetches and resamples those
+	// itself). IVR prompts are normalized to a 16 kHz mono PCM WAV and stored once
+	// per unique audio in the FreeSWITCH-readable library (see UploadIvr).
+	var sound *models.Sound
 	if soundType == "ivr" {
-		if err := os.MkdirAll(h.ivrDir, 0o755); err != nil {
-			_ = os.Remove(rawPath)
-			response.Internal(c, "Failed to prepare IVR directory")
-			return
-		}
-		storeName = fmt.Sprintf("%s_ivr_%d.wav", safeExt, time.Now().UnixMilli())
-		storePath = filepath.Join(h.ivrDir, storeName)
-
-		if err := h.transcoder.ToFreeswitchWav(c.Request.Context(), rawPath, storePath); err != nil {
-			log.Printf("ivr transcode failed for %s: %v", ext, err)
-			_ = os.Remove(rawPath)
-			_ = os.Remove(storePath)
+		sound, err = h.storeIvrPrompt(c, ext, safeExt, file.Filename, rawPath)
+		if errors.Is(err, errTranscode) {
 			response.Error(c, 502, "Failed to process IVR audio")
 			return
 		}
-		// Only the normalized .wav is retained; drop the original upload.
-		_ = os.Remove(rawPath)
+	} else {
+		sound, err = h.soundSvc.Upload(c.Request.Context(), ext, soundType, rawName, file.Filename, rawPath)
+		if err != nil {
+			_ = os.Remove(rawPath)
+		}
 	}
-
-	sound, err := h.soundSvc.Upload(c.Request.Context(), ext, soundType, storeName, file.Filename, storePath)
 	if err != nil {
-		_ = os.Remove(storePath)
 		response.Internal(c, "Failed to store sound record")
 		return
 	}
 
 	response.Created(c, "Sound uploaded", gin.H{
 		"filename": sound.Filename,
+		"path":     sound.Path,
 		"id":       sound.ID,
 	})
+}
+
+var errTranscode = errors.New("ivr transcode failed")
+
+// storeIvrPrompt normalizes the raw upload into a temp file inside the IVR
+// library (same filesystem, so the service can rename it into place) and hands
+// it to the deduplicating store. The raw upload is always removed.
+func (h *SoundHandler) storeIvrPrompt(c *gin.Context, ext, safeExt, originalName, rawPath string) (*models.Sound, error) {
+	defer os.Remove(rawPath)
+
+	libDir := filepath.Join(h.ivrDir, service.IvrLibDir)
+	if err := os.MkdirAll(libDir, 0o755); err != nil {
+		return nil, err
+	}
+	tmp := filepath.Join(libDir, fmt.Sprintf(".upload-%s-%d.wav", safeExt, time.Now().UnixNano()))
+	if err := h.transcoder.ToFreeswitchWav(c.Request.Context(), rawPath, tmp); err != nil {
+		log.Printf("ivr transcode failed for %s: %v", ext, err)
+		_ = os.Remove(tmp)
+		return nil, errTranscode
+	}
+	return h.soundSvc.UploadIvr(c.Request.Context(), ext, originalName, tmp)
 }
 
 func (h *SoundHandler) GetByExtension(c *gin.Context) {
@@ -162,4 +173,54 @@ func (h *SoundHandler) Delete(c *gin.Context) {
 		return
 	}
 	response.Success(c, "Sound deleted", gin.H{"id": id})
+}
+
+// ListSystemSounds returns the built-in FreeSWITCH sound library grouped by category.
+// These are global (not per-extension) and read from the mounted FS sounds dir.
+func (h *SoundHandler) ListSystemSounds(c *gin.Context) {
+	baseDir := os.Getenv("FS_SYSTEM_SOUNDS_DIR")
+	if baseDir == "" {
+		baseDir = "../docker/freeswitch_sounds/en/us/callie"
+	}
+	category := c.Query("category")
+
+	type soundEntry struct {
+		Name     string `json:"name"`
+		Category string `json:"category"`
+		File     string `json:"file"`
+	}
+
+	var results []soundEntry
+	categories, err := os.ReadDir(baseDir)
+	if err != nil {
+		log.Printf("system-sounds: cannot read %s: %v", baseDir, err)
+		response.OK(c, []any{})
+		return
+	}
+	log.Printf("system-sounds: found %d categories in %s", len(categories), baseDir)
+	for _, cat := range categories {
+		if !cat.IsDir() {
+			continue
+		}
+		if category != "" && cat.Name() != category {
+			continue
+		}
+		wavDir := filepath.Join(baseDir, cat.Name(), "8000")
+		files, err := os.ReadDir(wavDir)
+		if err != nil {
+			continue
+		}
+		for _, f := range files {
+			if f.IsDir() || !strings.HasSuffix(f.Name(), ".wav") {
+				continue
+			}
+			name := strings.TrimSuffix(f.Name(), ".wav")
+			results = append(results, soundEntry{
+				Name:     name,
+				Category: cat.Name(),
+				File:     f.Name(),
+			})
+		}
+	}
+	response.OK(c, results)
 }

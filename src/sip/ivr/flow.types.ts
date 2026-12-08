@@ -23,6 +23,13 @@ export type IvrNodeKind =
   | 'voicemail'
   | 'email'
   | 'meeting_join'
+  | 'webhook'
+  | 'collect'
+  | 'set_variable'
+  | 'business_hours'
+  | 'goto_flow'
+  | 'ai_agent'
+  | 'conference_join'
   | 'hangup';
 
 /** What the caller hears: synthesized speech or a pre-uploaded audio file. */
@@ -151,6 +158,82 @@ export interface MeetingJoinNodeData {
   }[];
 }
 
+/** Maps a response field (dot path) onto a flow variable. */
+export interface VariableAssignment {
+  variable: string;
+  path: string;
+}
+
+/**
+ * Calls a `webhook` connector and branches on `success` / `failure`. `body` is a
+ * JSON template with ${var} placeholders; blank sends the call facts and vars.
+ */
+export interface WebhookNodeData {
+  kind: 'webhook';
+  label?: string;
+  connectorId?: string;
+  body?: string;
+  timeoutMs?: number;
+  assign?: VariableAssignment[];
+}
+
+/** Collects several digits into `variable`; branches `success` / `invalid`. */
+export interface CollectNodeData {
+  kind: 'collect';
+  label?: string;
+  prompt?: Prompt;
+  variable?: string;
+  minDigits?: number;
+  maxDigits?: number;
+  terminator?: string;
+  timeoutMs?: number;
+  interDigitMs?: number;
+  tries?: number;
+  /** Optional extra validation, e.g. ^\d{10}$ */
+  pattern?: string;
+  invalidPrompt?: Prompt;
+}
+
+/** Sets flow variables; each value is a template that may reference other ${vars}. */
+export interface SetVariableNodeData {
+  kind: 'set_variable';
+  label?: string;
+  assignments?: { variable: string; value: string }[];
+}
+
+/** Branches open / closed / holiday on the company business-hours schedule. */
+export interface BusinessHoursNodeData {
+  kind: 'business_hours';
+  label?: string;
+}
+
+/** Continues the call in another enabled flow (by entry extension); `unavailable` if it can't. */
+export interface GotoFlowNodeData {
+  kind: 'goto_flow';
+  label?: string;
+  extension?: string;
+}
+
+/** Hands the call to an AI voice agent until hangup; `unavailable` if it can't start. */
+export interface AiAgentNodeData {
+  kind: 'ai_agent';
+  label?: string;
+  agentId?: string;
+}
+
+/**
+ * Lets a phone caller into one of our conference rooms with its room number
+ * and PIN; they stay there until hangup. `failed` if they can't get in.
+ */
+export interface ConferenceJoinNodeData {
+  kind: 'conference_join';
+  label?: string;
+  roomPrompt?: Prompt;
+  pinPrompt?: Prompt;
+  /** Attempts at the room number + PIN before taking `failed` (default 3). */
+  tries?: number;
+}
+
 export type IvrNodeData =
   | StartNodeData
   | MenuNodeData
@@ -160,6 +243,13 @@ export type IvrNodeData =
   | VoicemailNodeData
   | EmailNodeData
   | MeetingJoinNodeData
+  | WebhookNodeData
+  | CollectNodeData
+  | SetVariableNodeData
+  | BusinessHoursNodeData
+  | GotoFlowNodeData
+  | AiAgentNodeData
+  | ConferenceJoinNodeData
   | HangupNodeData;
 
 /** A graph node as persisted (React Flow shape — only the fields we need). */

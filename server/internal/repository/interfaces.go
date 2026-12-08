@@ -90,6 +90,8 @@ type TrunkRepository interface {
 type APIKeyRepository interface {
 	ListByOwner(ctx context.Context, owner string) ([]models.APIKey, error)
 	Get(ctx context.Context, id uint) (*models.APIKey, error)
+	// GetByPublicKey finds a key by its publishable pk_… identifier.
+	GetByPublicKey(ctx context.Context, publicKey string) (*models.APIKey, error)
 	Create(ctx context.Context, key *models.APIKey) error
 	Update(ctx context.Context, key *models.APIKey) error
 	Delete(ctx context.Context, id uint) error
@@ -101,9 +103,14 @@ type CallRepository interface {
 	Create(ctx context.Context, call *models.CallRecord) error
 	GetAll(ctx context.Context) ([]models.CallRecord, error)
 	GetByExtension(ctx context.Context, ext string) ([]models.CallRecord, error)
+	GetByCallID(ctx context.Context, callID string) (*models.CallRecord, error)
 	DeleteByExtension(ctx context.Context, ext string) (int64, error)
 	Stats(ctx context.Context, days int) (*models.CallStats, error)
 	StatsByExtension(ctx context.Context, ext string, days int) (*models.CallStats, error)
+}
+
+type TranscriptRepository interface {
+	ListByCallID(ctx context.Context, callID string) ([]models.CallTranscript, error)
 }
 
 type BlockRepository interface {
@@ -125,6 +132,8 @@ type SoundRepository interface {
 	GetByID(ctx context.Context, id uint) (*models.Sound, error)
 	Delete(ctx context.Context, id uint) error
 	DeleteAll(ctx context.Context, ext string) error
+	// CountByPath counts rows referencing a stored file (shared IVR library files).
+	CountByPath(ctx context.Context, path string) (int64, error)
 }
 
 type RecordingRepository interface {

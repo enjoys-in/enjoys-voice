@@ -25,15 +25,19 @@ Browser (WebRTC/SIP.js) ──WSS──▶ Drachtio ──SIP──▶ FreeSWITC
 | Port | Protocol | Service | Notes |
 |------|----------|---------|-------|
 | 80/443 | TCP | Next.js Frontend | Behind reverse proxy |
-| 3001 | TCP | CallNet HTTP API | Can proxy via Nginx |
+| 3001 | TCP | CallNet HTTP API | Can proxy via Nginx/Caddy |
 | 3002 | TCP | CallNet WebSocket | Signaling |
-| 3003 | TCP | Media Stream WS | Twilio Media Streams (wss in prod). Only if `MEDIA_STREAM_ENABLED=true` |
-| 3005 | TCP | Browser Bridge WS | Browser listen/talk audio. Internal/LAN only — never exposed to Twilio |
+| 3003 | TCP | Go CRUD API | User/IVR/billing/sounds CRUD |
+| 3004 | TCP | Media Stream WS | Twilio/Plivo/FreeSWITCH audio streaming |
+| 3005 | TCP | Browser Bridge WS | Browser listen/talk audio. Internal/LAN only |
+| 3478 | UDP+TCP | TURN (coturn) | WebRTC media relay |
 | 5060 | UDP+TCP | SIP | Drachtio SIP signaling |
-| 5065 | TCP | SIP WebSocket | Browser SIP.js connections |
+| 5065 | TCP | SIP WebSocket | Browser SIP.js connections (wss in prod) |
 | 8021 | TCP | FreeSWITCH ESL | Internal only (Docker network) |
-| 9022 | TCP | Drachtio Admin | Internal only (Docker network) |
-| 16384-32768 | UDP | RTP Media | FreeSWITCH audio/video |
+| 8085 | TCP | ESL Outbound | FS→API callback (internal Docker network) |
+| 9022 | TCP | Drachtio Admin | Internal only (loopback) |
+| 16384-16500 | UDP | RTP Media | FreeSWITCH audio |
+| 49152-49199 | UDP | TURN Relay | coturn relay range (prod) |
 
 ## Environment Variables
 
@@ -82,10 +86,16 @@ IVR_DEFAULT_LANG=en
 
 ## Changes Required for Production
 
-> The Compose files are split: **local dev** is `docker/docker-compose.dev.yml` and
-> **production** is `docker/docker-compose.prod.yml` (with Caddy + coTURN configured
-> under [prod/](prod/)). The interactive [`run.sh`](run.sh) helper wraps both
-> (pick env → action → service), so you rarely type raw `docker compose` commands.
+> The Compose files are split: **local dev** is `docker/docker-compose.local.yml`
+> (SIP engine in Docker, host Postgres/Valkey), **full dev** is
+> `docker/docker-compose.dev.yml` (includes its own Postgres/Valkey), and
+> **production** is `docker/docker-compose.prod.yml` (with Caddy + coTURN
+> configured under [prod/](prod/)).
+>
+> **Cookie auth (cross-subdomain):** When the Go API and frontend are on different
+> subdomains (e.g. `api.voice.enjoys.in` / `voice.enjoys.in`), set
+> `COOKIE_DOMAIN=.voice.enjoys.in` and `COOKIE_SECURE=true` on the Go API so the
+> httpOnly auth cookie is shared across both origins.
 
 ### 1. Docker Compose (`docker/docker-compose.dev.yml`)
 
@@ -178,6 +188,31 @@ After editing volume-mounted config, recreate the container so it loads fresh:
 ```bash
 docker compose -f docker-compose.dev.yml up -d --force-recreate drachtio-freeswitch
 ```
+
+#### IVR audio prompts (recorded / uploaded sounds)
+
+An IVR prompt is either **spoken text** (`say:` → TTS, above) or a **pre-recorded
+WAV** (recorded in the builder or uploaded). The Go API normalizes uploads with
+ffmpeg to the FreeSWITCH-canonical 16 kHz mono WAV and writes them where
+**FreeSWITCH** can read them (FS plays prompts server-side from
+`/usr/share/freeswitch/sounds/ivr/…`). Three Go-API env vars control this:
+
+| Var | Purpose | Native dev (`go run .` from `server/`) | Docker / prod |
+| --- | --- | --- | --- |
+| `FFMPEG_PATH` | Transcode uploads to canonical WAV | `ffmpeg` on PATH | bundled in the go-api image |
+| `IVR_SOUND_DIR` | Where prompts are **written** (must be FS-readable) | leave unset → default `../docker/freeswitch_sounds/ivr` (the dir dockerized FS mounts as its sounds root) | `./uploads/ivr`, bind-mounted to `…/sounds/ivr` |
+| `FS_SYSTEM_SOUNDS_DIR` | Built-in FS library the builder lists/previews ("System library") | leave unset → default `../docker/freeswitch_sounds/en/us/callie` | mounted callie voice dir |
+
+> **Native-dev gotcha:** the app runs on the host but FreeSWITCH runs in Docker,
+> so the Go API MUST write prompts into the *same* directory the FS container
+> mounts (`docker/freeswitch_sounds/ivr`). The defaults above already do this. If
+> you override `IVR_SOUND_DIR` to a path outside that tree, FS plays nothing and
+> the log shows `play failed … File Not Found`. Restart the Go API after changing
+> it.
+
+Browser preview of these sounds is served by the Go API static routes
+`/ivr-sounds/*` (uploads) and `/system-sounds/*` (library); in prod Caddy proxies
+both to the Go API.
 
 
 ### 4. TLS/SSL Certificates
@@ -290,27 +325,34 @@ bun run start &
 | **IVR `488 Not Acceptable Here`** (WebRTC client) | FreeSWITCH `drachtio_mrf` profile rejected the browser's ICE candidates — default `wan.auto` ACL filters out RFC1918/LAN candidates → log shows `no suitable candidates found` → 488 | Add `apply-candidate-acl` (localnet.auto, wan_v4.auto, rfc1918.auto, any_v4.auto) to the `drachtio_mrf` profile, then recreate the container |
 | **IVR `488 Not Acceptable Here`** (WebRTC client) | Profile had no secure-media support, so the browser's DTLS-SRTP offer was refused | Add `<param name="rtp-secure-media" value="optional"/>` to the `drachtio_mrf` profile |
 | **IVR prompt silent / `say:` no audio** | No default TTS engine configured; `say:<text>` had nothing to synthesize with | Set `tts_engine=flite` + `tts_voice=slt` in `vars.xml` (mod_flite is built in) |
+| **IVR recorded/uploaded prompt `play failed … File Not Found`** | Native `go run .` wrote the prompt to `server/uploads/ivr` but dockerized FS reads `/usr/share/freeswitch/sounds/ivr` = `docker/freeswitch_sounds/ivr` — different dirs | Leave `IVR_SOUND_DIR` unset in native dev (default now writes into `../docker/freeswitch_sounds/ivr`) and restart the Go API; in docker/prod bind-mount `./uploads/ivr` into the FS sounds dir |
 | **IVR call answers then drops after ~3s** | `ext-rtp-ip` advertises the container's internal Docker IP (e.g. 172.21.0.3), unreachable by the browser, so media/DTLS never completes and FS tears the call down | Set `ext-rtp-ip`/`ext-sip-ip` to the host LAN/public IP (or `auto-nat`) and ensure the RTP port range is published + firewall-open |
 | WebRTC no audio | NAT traversal failure | Set correct ext-rtp-ip in FS profile, ensure STUN/TURN |
 | SIP register fails | Wrong domain/WS URL | Match DOMAIN env with client config |
 | "Lost connection to FreeSWITCH" | Container restarted/ESL unreachable | Check `docker logs drachtio-freeswitch`, verify port 8021 exposed |
 | Tone keeps playing after hangup | Async sound fetch race condition | Fixed: uses monotonic `toneIdRef` counter to cancel stale audio |
 
-## STUN/TURN (for NAT traversal)
+## STUN/TURN (coturn)
 
-For clients behind NAT, configure a TURN server:
-```bash
-# Install coturn
-apt install coturn
+coturn runs as a Docker container (both dev and prod compose). It relays WebRTC
+media between the browser and FreeSWITCH when they can't reach each other
+directly (always the case on a VPS, and on Docker Desktop where FS has a
+container-internal IP the browser can't route to).
 
-# /etc/turnserver.conf
-listening-port=3478
-external-ip=YOUR_SERVER_PUBLIC_IP
-realm=your-domain.com
-user=turnuser:turnpassword
-```
+**Key files:**
+- Dev: `docker/coturn/turnserver.dev.conf` + `docker-compose.local.yml`
+- Prod: `prod/coturn/turnserver.conf` + `docker-compose.prod.yml`
 
-Then update the frontend SIP.js config to use the TURN server.
+**Critical config that must match:**
+1. `external-ip` in turnserver.conf = the host/VPS public IP
+2. `user=callnet:<password>` in turnserver.conf = the TURN credential
+3. `PUBLIC_ICE_SERVERS` in `.env` / compose = same IP + credential
+4. `min-port/max-port` in turnserver.conf = published UDP range in compose
+5. The browser gets ICE servers from `web/public/runtime-config.js` (dev) or
+   the `web` container's env (prod) — **both sources must have the TURN entry**
+
+**Windows gotcha:** Some UDP relay ports overlap with Hyper-V reserved ranges.
+Check `netsh int ipv4 show excludedportrange udp` and pick a range outside them.
 
 ## Windows Development Notes
 

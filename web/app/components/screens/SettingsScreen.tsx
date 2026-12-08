@@ -1,75 +1,145 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { LogOut, Shield, PhoneForwarded, Volume2, Voicemail, Music, Radio, Mic, Play, Square, Upload, Trash2, Phone, Globe, Settings2, BellOff, Bell } from "lucide-react";
+import {
+  LogOut,
+  Shield,
+  PhoneForwarded,
+  Volume2,
+  Music,
+  Radio,
+  Mic,
+  Play,
+  Square,
+  Upload,
+  Trash2,
+  Phone,
+  Globe,
+  BellOff,
+  Bell,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Switch } from "@/components/ui/switch";
-import { Label } from "@/components/ui/label";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 import {
-  AlertDialog,
-  AlertDialogContent,
-  AlertDialogHeader,
-  AlertDialogFooter,
-  AlertDialogTitle,
-  AlertDialogDescription,
-  AlertDialogClose,
-} from "@/components/ui/alert-dialog";
+  ConfirmDialog,
+  FormField,
+  PageHeader,
+  SectionCard,
+  SegmentedTabs,
+  ToggleRow,
+} from "../ui/saas-kit";
 import { PhoneInput } from "../ui/PhoneInput";
 import { useAuthStore, useSettingsStore } from "../../stores";
 import { useSettingsSync } from "../../hooks/useSettingsSync";
 import { useSystemPolicies } from "../../hooks/useBranding";
-import { getCachedSoundUrl, invalidateSoundCache } from "../../lib/sound-cache";
+import { getCachedSoundUrl, invalidateSoundCache, soundUrl } from "../../lib/sound-cache";
 import { goApi, type GoSound } from "../../lib/go-api";
 import { CallerIdPanel } from "./CallerIdPanel";
+import { FollowMeCard } from "./FollowMeCard";
 import { BalancePanel } from "./BalancePanel";
 import { GithubIcon } from "../ui/GithubIcon";
 import { APP_VERSION, REPO_URL } from "../../lib/app-meta";
 
-const CALLER_TUNES = [
+type SoundEntry = { id: string; name: string; soundId?: number };
+
+const CALLER_TUNES: SoundEntry[] = [
   { id: "caller_tune.wav", name: "Default Tune" },
   { id: "ringback.wav", name: "Classic Ringback" },
   { id: "none", name: "No Tune (silence)" },
 ];
 
-const RINGTONES = [
+const RINGTONES: SoundEntry[] = [
   { id: "ringtone.wav", name: "Default Ring" },
   { id: "ringback.wav", name: "Soft Ring" },
   { id: "busy_tone.wav", name: "Alert" },
 ];
 
+function SoundPickerRow({
+  label,
+  icon: Icon,
+  value,
+  options,
+  customOptions,
+  playingId,
+  busy,
+  onChange,
+  onPlay,
+  onUpload,
+  onDelete,
+}: {
+  label: string;
+  icon: typeof Music;
+  value: string;
+  options: SoundEntry[];
+  customOptions: SoundEntry[];
+  playingId: string | null;
+  busy: boolean;
+  onChange: (val: string) => void;
+  onPlay: () => void;
+  onUpload: () => void;
+  onDelete: () => void;
+}) {
+  const isCustom = customOptions.some((t) => t.id === value);
+  return (
+    <FormField
+      label={label}
+      action={<Icon className="h-3.5 w-3.5 text-muted-foreground" />}
+    >
+      <div className="flex items-center gap-1.5">
+        <Select value={value} onValueChange={(v) => v && onChange(v)}>
+          <SelectTrigger className="flex-1 bg-muted/40">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {[...options, ...customOptions].map((t) => (
+              <SelectItem key={t.id} value={t.id}>
+                {t.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button size="icon" variant="outline" onClick={onPlay} disabled={value === "none"} title="Preview">
+          {playingId === value ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+        </Button>
+        <Button size="icon" variant="outline" onClick={onUpload} disabled={busy} title="Upload custom audio">
+          <Upload className="h-3.5 w-3.5" />
+        </Button>
+        {isCustom && (
+          <Button size="icon" variant="outline" className="text-destructive" onClick={onDelete} disabled={busy} title="Delete custom audio">
+            <Trash2 className="h-3.5 w-3.5" />
+          </Button>
+        )}
+      </div>
+    </FormField>
+  );
+}
+
 export function SettingsScreen() {
   const { user, logout } = useAuthStore();
-  const { settings, setSettings, setForwarding, addBlockedNumber, removeBlockedNumber } = useSettingsStore();
-  const { saveForwarding, blockNumber, unblockNumber, savePstnForward, saveDnd, saveNotifications, saveRecording } = useSettingsSync();
+  const { settings, setSettings, setForwarding, addBlockedNumber, removeBlockedNumber, saveError } = useSettingsStore();
+  const { saveSettings, saveForwarding, blockNumber, unblockNumber, savePstnForward } = useSettingsSync();
   const { allowUserDnd } = useSystemPolicies();
   const [playingId, setPlayingId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [customCallerTunes, setCustomCallerTunes] = useState<{ id: string; name: string; soundId: number }[]>([]);
-  const [customRingtones, setCustomRingtones] = useState<{ id: string; name: string; soundId: number }[]>([]);
+  const [customCallerTunes, setCustomCallerTunes] = useState<SoundEntry[]>([]);
+  const [customRingtones, setCustomRingtones] = useState<SoundEntry[]>([]);
   const [uploadingTune, setUploadingTune] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [activeTab, setActiveTab] = useState<"general" | "call" | "pstn">("general");
-
-  // Account name editor (persisted server-side via the Go API, port 3003).
   const setUser = useAuthStore((s) => s.setUser);
   const [accountName, setAccountName] = useState(user?.name ?? "");
   const [savingName, setSavingName] = useState(false);
   const [nameSaved, setNameSaved] = useState(false);
 
-  // Keep the field in sync if the cached profile loads/refreshes (e.g. boot /me).
   useEffect(() => {
     setAccountName(user?.name ?? "");
   }, [user?.name]);
 
-  // Load previously uploaded custom sounds so they persist across reloads (the
-  // server is the source of truth; the local lists are just a display cache).
   useEffect(() => {
     const ext = user?.extension;
     if (!ext) return;
@@ -78,7 +148,7 @@ export function SettingsScreen() {
       .getSounds(ext)
       .then((sounds) => {
         if (cancelled) return;
-        const toEntry = (s: GoSound) => ({
+        const toEntry = (s: GoSound): SoundEntry => ({
           id: s.filename,
           name: s.original_name.replace(/\.[^.]+$/, ""),
           soundId: s.id,
@@ -86,9 +156,7 @@ export function SettingsScreen() {
         setCustomCallerTunes(sounds.filter((s) => s.type === "caller_tune").map(toEntry));
         setCustomRingtones(sounds.filter((s) => s.type === "ringtone").map(toEntry));
       })
-      .catch(() => {
-        /* custom sounds are optional; ignore load failures */
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -105,35 +173,27 @@ export function SettingsScreen() {
       setNameSaved(true);
       setTimeout(() => setNameSaved(false), 2000);
     } catch {
-      setAccountName(user?.name ?? ""); // revert on failure
+      setAccountName(user?.name ?? "");
     } finally {
       setSavingName(false);
     }
   };
 
-  const handleDeleteAccount = () => {
-    // TODO: call DELETE /api/users/:ext when backend supports it
-    logout();
-    setShowDeleteDialog(false);
-  };
-
   const playPreview = async (file: string) => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current = null;
-    }
-    if (playingId === file) {
+    audioRef.current?.pause();
+    audioRef.current = null;
+    if (playingId === file || file === "none") {
       setPlayingId(null);
       return;
     }
-    if (file === "none") return;
-    const src = file.startsWith("blob:") ? file : await getCachedSoundUrl(`/sounds/${file}`);
+    const path = soundUrl(file);
+    if (!path) return;
+    const src = await getCachedSoundUrl(path);
     const audio = new Audio(src);
     audio.onended = () => setPlayingId(null);
-    audio.play();
+    void audio.play();
     audioRef.current = audio;
     setPlayingId(file);
-    // Auto-stop after 3 seconds
     setTimeout(() => {
       if (audioRef.current === audio) {
         audio.pause();
@@ -150,7 +210,6 @@ export function SettingsScreen() {
     input.onchange = async (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (!file) return;
-      // Fast client-side guard mirroring the server's 250KB cap.
       if (file.size > 250 * 1024) {
         setUploadError("File too large (max 250KB).");
         return;
@@ -158,20 +217,15 @@ export function SettingsScreen() {
       setUploadError(null);
       setUploadingTune(true);
       try {
-        // Persist to the server (extension derived from the JWT) and use the
-        // returned filename — served at /sounds/<filename> — instead of an
-        // ephemeral in-browser blob that is lost on reload.
-        const soundType = type === "callerTune" ? "caller_tune" : "ringtone";
-        const { filename, id } = await goApi.uploadSound(soundType, file);
-        const entry = { id: filename, name: file.name.replace(/\.[^.]+$/, ""), soundId: id };
+        const { filename, id } = await goApi.uploadSound(type === "callerTune" ? "caller_tune" : "ringtone", file);
+        const entry: SoundEntry = { id: filename, name: file.name.replace(/\.[^.]+$/, ""), soundId: id };
         if (type === "callerTune") {
-          setCustomCallerTunes((prev) => [...prev, entry]);
-          setSettings({ callerTune: filename });
+          setCustomCallerTunes((p) => [...p, entry]);
+          saveSettings({ callerTune: filename });
         } else {
-          setCustomRingtones((prev) => [...prev, entry]);
-          setSettings({ ringtone: filename });
+          setCustomRingtones((p) => [...p, entry]);
+          saveSettings({ ringtone: filename });
         }
-        // New server file → drop any stale cached blob for this path.
         invalidateSoundCache();
       } catch {
         setUploadError("Upload failed. Please try again.");
@@ -182,22 +236,20 @@ export function SettingsScreen() {
     input.click();
   };
 
-  // Remove a previously uploaded custom sound (caller tune / ringtone). Presets
-  // are not deletable; the trash control only appears for custom selections.
   const handleDeleteSound = async (type: "callerTune" | "ringtone") => {
     const current = type === "callerTune" ? settings.callerTune : settings.ringtone;
     const list = type === "callerTune" ? customCallerTunes : customRingtones;
     const entry = list.find((t) => t.id === current);
-    if (!entry) return;
+    if (!entry?.soundId) return;
     setUploadError(null);
     try {
       await goApi.deleteSound(entry.soundId);
       if (type === "callerTune") {
-        setCustomCallerTunes((prev) => prev.filter((t) => t.id !== current));
-        setSettings({ callerTune: "caller_tune.wav" });
+        setCustomCallerTunes((p) => p.filter((t) => t.id !== current));
+        saveSettings({ callerTune: "caller_tune.wav" });
       } else {
-        setCustomRingtones((prev) => prev.filter((t) => t.id !== current));
-        setSettings({ ringtone: "ringtone.wav" });
+        setCustomRingtones((p) => p.filter((t) => t.id !== current));
+        saveSettings({ ringtone: "ringtone.wav" });
       }
       invalidateSoundCache();
     } catch {
@@ -211,595 +263,343 @@ export function SettingsScreen() {
     saveForwarding(type, target);
   };
 
-  const handleBlock = (number: string) => {
-    addBlockedNumber(number);
-    blockNumber(number);
-  };
-
-  const handleUnblock = (number: string) => {
-    removeBlockedNumber(number);
-    unblockNumber(number);
-  };
-
   return (
-    <div className="flex flex-col h-full">
-      <div className="px-4 pt-6 pb-3">
-        <h1 className="text-2xl font-bold">Settings</h1>
-      </div>
+    <div className="w-full space-y-5 p-4 sm:p-6">
+      <PageHeader
+        title="Extension & Voice Settings"
+        description="Customize your caller profile, ringtones, call forwarding, and PSTN bridge."
+        actions={
+          <SegmentedTabs
+            value={activeTab}
+            onChange={setActiveTab}
+            options={[
+              { value: "general", label: "General" },
+              { value: "call", label: "Call Rules" },
+              { value: "pstn", label: "PSTN & Caller ID" },
+            ]}
+          />
+        }
+      />
 
-      {/* Tabs */}
-      <div className="px-4 pb-3">
-        <div className="flex gap-1 bg-muted/50 rounded-lg p-1">
-          {([
-            { id: "general" as const, label: "General", icon: Settings2 },
-            { id: "call" as const, label: "Call", icon: Phone },
-            { id: "pstn" as const, label: "PSTN", icon: Globe },
-          ]).map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              onClick={() => setActiveTab(id)}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-md text-xs font-medium transition-colors ${
-                activeTab === id
-                  ? "bg-background text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
+      {saveError && (
+        <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          {saveError}
+        </p>
+      )}
 
-      <ScrollArea className="flex-1 px-4 pb-4">
+      {activeTab === "general" && (
         <div className="space-y-4">
-
-          {/* ─── General Tab ────────────────────────────────── */}
-          {activeTab === "general" && (
-            <>
-              {/* Profile */}
-              <Card className="border-border/50 bg-card/50">
-                <CardContent className="p-4">
-                  <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-full bg-primary/10 flex items-center justify-center text-lg font-bold">
-                      {(settings.displayName || user?.name)?.slice(0, 2).toUpperCase() || user?.extension}
-                    </div>
-                    <div className="flex-1">
-                      <p className="font-medium">{settings.displayName || user?.name || user?.extension}</p>
-                      <p className="text-sm text-muted-foreground">ext. {user?.extension}</p>
-                      {user?.mobile && <p className="text-xs text-muted-foreground">{user.mobile}</p>}
-                    </div>
-                  </div>
-
-                  <Separator className="my-4" />
-
-                  {/* Editable account name — persisted server-side (Go API). */}
-                  <div className="space-y-1.5">
-                    <Label htmlFor="accountName" className="text-sm">Name</Label>
-                    <div className="flex gap-2">
-                      <Input
-                        id="accountName"
-                        value={accountName}
-                        placeholder={user?.extension || "Your name"}
-                        onChange={(e) => { setAccountName(e.target.value); setNameSaved(false); }}
-                        onKeyDown={(e) => { if (e.key === "Enter") handleSaveName(); }}
-                      />
-                      <Button
-                        onClick={handleSaveName}
-                        disabled={savingName || !accountName.trim() || accountName.trim() === user?.name}
-                      >
-                        {savingName ? "Saving…" : nameSaved ? "Saved" : "Save"}
-                      </Button>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      Your account name, shown on your profile and in the app.
-                    </p>
-                  </div>
-
-                  <Separator className="my-4" />
-
-                  {/* Editable display name shown to people you call */}
-                  <div className="space-y-1.5">
-                    <Label htmlFor="displayName" className="text-sm">Display name</Label>
+          <SectionCard title="Profile & Caller Identity">
+            <div className="space-y-4">
+              <div className="flex items-center gap-3">
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary/15 text-base font-bold text-primary">
+                  {(settings.displayName || user?.name)?.slice(0, 2).toUpperCase() || user?.extension}
+                </div>
+                <div>
+                  <p className="font-semibold">{settings.displayName || user?.name || user?.extension}</p>
+                  <p className="font-mono text-xs text-muted-foreground">ext. {user?.extension}</p>
+                  {user?.mobile && <p className="text-xs text-muted-foreground">{user.mobile}</p>}
+                </div>
+              </div>
+              <Separator className="opacity-50" />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <FormField label="Account name" hint="Shown in the workspace and directory.">
+                  <div className="flex gap-2">
                     <Input
-                      id="displayName"
-                      value={settings.displayName || ""}
-                      placeholder={user?.name || user?.extension || "Your name"}
-                      onChange={(e) => setSettings({ displayName: e.target.value })}
+                      value={accountName}
+                      placeholder={user?.extension || "Your name"}
+                      onChange={(e) => { setAccountName(e.target.value); setNameSaved(false); }}
+                      onKeyDown={(e) => e.key === "Enter" && void handleSaveName()}
                     />
-                    <p className="text-xs text-muted-foreground">
-                      Shown as the caller name to people you call.
-                    </p>
+                    <Button
+                      size="sm"
+                      onClick={() => void handleSaveName()}
+                      disabled={savingName || !accountName.trim() || accountName.trim() === user?.name}
+                    >
+                      {savingName ? "Saving…" : nameSaved ? "Saved" : "Save"}
+                    </Button>
                   </div>
-                </CardContent>
-              </Card>
+                </FormField>
+                <FormField label="Outbound caller display name" hint="Shown to peers you dial.">
+                  <Input
+                    value={settings.displayName || ""}
+                    placeholder={user?.name || user?.extension || "Your name"}
+                    onChange={(e) => setSettings({ displayName: e.target.value })}
+                  />
+                </FormField>
+              </div>
+            </div>
+          </SectionCard>
 
-              {/* Do Not Disturb */}
-              {allowUserDnd && (
-              <Card className="border-border/50 bg-card/50">
-                <CardContent className="p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-start gap-3">
-                      <span className="mt-0.5 rounded-md bg-muted p-1.5">
-                        <BellOff className="h-4 w-4" />
-                      </span>
-                      <div>
-                        <Label htmlFor="dnd" className="text-sm font-medium">Do Not Disturb</Label>
-                        <p className="text-xs text-muted-foreground">
-                          Silence incoming calls. Callers go straight to voicemail.
-                        </p>
-                      </div>
-                    </div>
-                    <Switch
-                      id="dnd"
-                      checked={settings.dnd}
-                      onCheckedChange={(v) => {
-                        setSettings({ dnd: v });
-                        saveDnd(v);
+          {allowUserDnd && (
+            <Card className="border-border/60 bg-card/70">
+              <CardContent className="flex items-center gap-3 p-4">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                  <BellOff className="h-4 w-4" />
+                </span>
+                <div className="flex-1">
+                  <ToggleRow
+                    label="Do Not Disturb"
+                    hint="Silence incoming calls and route straight to voicemail."
+                    checked={settings.dnd}
+                    onChange={(v) => saveSettings({ dnd: v })}
+                  />
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          <SectionCard title="Audio & Sounds" icon={Volume2}>
+            <div className="space-y-3">
+              <ToggleRow label="Enable UI & call sounds" checked={settings.soundsEnabled} onChange={(v) => saveSettings({ soundsEnabled: v })} />
+              <Separator className="opacity-40" />
+              <ToggleRow label="DTMF keypad tones" checked={settings.dtmfEnabled} onChange={(v) => saveSettings({ dtmfEnabled: v })} />
+              <Separator className="opacity-40" />
+              <div className="grid gap-4 sm:grid-cols-2">
+                <SoundPickerRow
+                  label="Caller Tune"
+                  icon={Music}
+                  value={settings.callerTune}
+                  options={CALLER_TUNES}
+                  customOptions={customCallerTunes}
+                  playingId={playingId}
+                  busy={uploadingTune}
+                  onChange={(v) => saveSettings({ callerTune: v })}
+                  onPlay={() => void playPreview(settings.callerTune)}
+                  onUpload={() => handleUpload("callerTune")}
+                  onDelete={() => void handleDeleteSound("callerTune")}
+                />
+                <SoundPickerRow
+                  label="Ringtone"
+                  icon={Radio}
+                  value={settings.ringtone}
+                  options={RINGTONES}
+                  customOptions={customRingtones}
+                  playingId={playingId}
+                  busy={uploadingTune}
+                  onChange={(v) => saveSettings({ ringtone: v })}
+                  onPlay={() => void playPreview(settings.ringtone)}
+                  onUpload={() => handleUpload("ringtone")}
+                  onDelete={() => void handleDeleteSound("ringtone")}
+                />
+              </div>
+              {uploadError && <p className="text-xs text-destructive">{uploadError}</p>}
+            </div>
+          </SectionCard>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <a
+              href={REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <GithubIcon className="h-4 w-4" />
+              <span>Source on GitHub · v{APP_VERSION}</span>
+            </a>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" className="text-destructive" onClick={() => setShowDeleteDialog(true)}>
+                <Trash2 className="h-3.5 w-3.5" /> Delete Account
+              </Button>
+              <Button variant="destructive" size="sm" className="lg:hidden" onClick={logout}>
+                <LogOut className="h-3.5 w-3.5" /> Sign Out
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === "call" && (
+        <div className="space-y-4">
+          <SectionCard title="Call Forwarding" icon={PhoneForwarded}>
+            <div className="grid gap-3 sm:grid-cols-3">
+              {([
+                ["busy", "On Busy"],
+                ["noAnswer", "On No Answer"],
+                ["unavailable", "On Unavailable"],
+              ] as const).map(([key, label]) => (
+                <FormField key={key} label={label}>
+                  <Input
+                    placeholder="Extension"
+                    className="font-mono"
+                    value={settings.forwarding[key] || ""}
+                    onChange={(e) => handleForwardingChange(key, e.target.value)}
+                  />
+                </FormField>
+              ))}
+            </div>
+          </SectionCard>
+
+          {user?.extension && <FollowMeCard extension={user.extension} />}
+
+          <SectionCard title="Blocked Numbers" icon={Shield}>
+            <div className="space-y-3">
+              {settings.blockedNumbers.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No blocked numbers.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {settings.blockedNumbers.map((num) => (
+                    <Badge
+                      key={num}
+                      variant="secondary"
+                      className="cursor-pointer hover:bg-destructive/20"
+                      onClick={() => { removeBlockedNumber(num); unblockNumber(num); }}
+                    >
+                      {num} ×
+                    </Badge>
+                  ))}
+                </div>
+              )}
+              <form
+                className="flex gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const input = e.currentTarget.querySelector("input") as HTMLInputElement;
+                  const val = input.value.trim();
+                  if (val) {
+                    addBlockedNumber(val);
+                    blockNumber(val);
+                    input.value = "";
+                  }
+                }}
+              >
+                <Input placeholder="Add number to block…" className="flex-1" />
+                <Button type="submit" size="sm" variant="secondary">Block</Button>
+              </form>
+            </div>
+          </SectionCard>
+
+          <SectionCard title="Recording & Voicemail" icon={Mic}>
+            <div className="space-y-2">
+              <ToggleRow
+                label="Record all calls"
+                hint="Saved recordings appear in the Control Plane."
+                checked={settings.recordingEnabled}
+                onChange={(v) => saveSettings({ recordingEnabled: v })}
+              />
+              <Separator className="opacity-40" />
+              <ToggleRow
+                label="Enable voicemail"
+                hint="Allow unanswered calls to leave audio messages."
+                checked={settings.voicemailEnabled}
+                onChange={(v) => saveSettings({ voicemailEnabled: v })}
+              />
+            </div>
+          </SectionCard>
+
+          <SectionCard title="Notifications" icon={Bell}>
+            <div className="space-y-2">
+              <ToggleRow
+                label="Missed-call push"
+                checked={settings.notifyMissedPush}
+                onChange={(v) => saveSettings({ notifyMissedPush: v })}
+              />
+              <ToggleRow
+                label="Voicemail push"
+                checked={settings.notifyVoicemailPush}
+                onChange={(v) => saveSettings({ notifyVoicemailPush: v })}
+              />
+              <ToggleRow
+                label="Missed-call email"
+                checked={settings.notifyMissedEmail}
+                onChange={(v) => saveSettings({ notifyMissedEmail: v })}
+              />
+              <ToggleRow
+                label="Voicemail email"
+                checked={settings.notifyVoicemailEmail}
+                onChange={(v) => saveSettings({ notifyVoicemailEmail: v })}
+              />
+              <Separator className="opacity-40" />
+              <FormField label="Notification email" hint="Where email notifications go. Leave empty for none.">
+                <Input
+                  type="email"
+                  placeholder="you@example.com"
+                  value={settings.notificationEmail}
+                  onChange={(e) => saveSettings({ notificationEmail: e.target.value.trim() }, { typing: true })}
+                />
+              </FormField>
+            </div>
+          </SectionCard>
+        </div>
+      )}
+
+      {activeTab === "pstn" && (
+        <div className="space-y-4">
+          <SectionCard title="Browser → Phone Fallback" icon={Globe}>
+            <div className="space-y-3">
+              <ToggleRow
+                label="Enable PSTN fallback"
+                hint="When your apps can't take a call, ring this number through the SIP trunk."
+                checked={settings.pstnEnabled}
+                onChange={(v) => saveSettings({ pstnEnabled: v })}
+              />
+              {settings.pstnEnabled && (
+                <FormField label="Mobile for PSTN routing" hint="Leave empty to use your account mobile.">
+                  <PhoneInput
+                    value={settings.pstnMobile || ""}
+                    countryCode={settings.pstnCountryCode || "+91"}
+                    onValueChange={(v) => saveSettings({ pstnMobile: v }, { typing: true })}
+                    onCountryCodeChange={(v) => saveSettings({ pstnCountryCode: v })}
+                  />
+                </FormField>
+              )}
+            </div>
+          </SectionCard>
+
+          <CallerIdPanel />
+          <BalancePanel />
+
+          <SectionCard title="Phone → Browser Forwarding" icon={Phone}>
+            <div className="space-y-3">
+              <ToggleRow
+                label="Forward incoming PSTN calls"
+                hint="Send calls from your phone number to your browser, another extension, or an IVR menu."
+                checked={settings.pstnForwardToBrowser}
+                onChange={(v) => { setSettings({ pstnForwardToBrowser: v }); savePstnForward(); }}
+              />
+              {settings.pstnForwardToBrowser && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <FormField label="Your DID / phone number" hint="With country code. Leave empty to use your account mobile.">
+                    <Input
+                      placeholder="+919876543210"
+                      className="font-mono"
+                      inputMode="tel"
+                      value={settings.pstnForwardNumber || ""}
+                      onChange={(e) => {
+                        setSettings({ pstnForwardNumber: e.target.value });
+                        savePstnForward({ typing: true });
                       }}
                     />
-                  </div>
-                </CardContent>
-              </Card>
+                  </FormField>
+                  <FormField label="Forward target (extension or IVR)" hint="e.g. 5000 for demo IVR">
+                    <Input
+                      placeholder={user?.extension || "1001"}
+                      className="font-mono"
+                      value={settings.pstnForwardTarget || ""}
+                      onChange={(e) => {
+                        setSettings({ pstnForwardTarget: e.target.value });
+                        savePstnForward({ typing: true });
+                      }}
+                    />
+                  </FormField>
+                </div>
               )}
-
-              {/* Missed-call & voicemail notifications */}
-              <Card className="border-border/50 bg-card/50">
-                <CardHeader className="p-4 pb-2">
-                  <CardTitle className="text-sm font-medium flex items-center gap-2">
-                    <Bell className="h-4 w-4" /> Notifications
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="p-4 pt-2 space-y-3">
-                  <p className="text-xs text-muted-foreground">
-                    Get notified about missed calls and new voicemails when you’re away.
-                  </p>
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor="nmp" className="text-sm">Missed-call push</Label>
-                    <Switch id="nmp" checked={settings.notifyMissedPush}
-                      onCheckedChange={(v) => { setSettings({ notifyMissedPush: v }); saveNotifications({ notify_missed_push: v }); }} />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor="nvp" className="text-sm">Voicemail push</Label>
-                    <Switch id="nvp" checked={settings.notifyVoicemailPush}
-                      onCheckedChange={(v) => { setSettings({ notifyVoicemailPush: v }); saveNotifications({ notify_vm_push: v }); }} />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor="nme" className="text-sm">Missed-call email</Label>
-                    <Switch id="nme" checked={settings.notifyMissedEmail}
-                      onCheckedChange={(v) => { setSettings({ notifyMissedEmail: v }); saveNotifications({ notify_missed_email: v }); }} />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor="nve" className="text-sm">Voicemail email</Label>
-                    <Switch id="nve" checked={settings.notifyVoicemailEmail}
-                      onCheckedChange={(v) => { setSettings({ notifyVoicemailEmail: v }); saveNotifications({ notify_vm_email: v }); }} />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="nemail" className="text-xs">Notification email</Label>
-                    <Input id="nemail" type="email" placeholder="you@example.com"
-                      value={settings.notificationEmail}
-                      onChange={(e) => setSettings({ notificationEmail: e.target.value })}
-                      onBlur={(e) => saveNotifications({ notification_email: e.target.value.trim() })} />
-                    <p className="text-[11px] text-muted-foreground">Where email notifications are sent (leave empty to disable email).</p>
-                  </div>
-                </CardContent>
-              </Card>
-
-              {/* Sounds & Tunes */}
-              <Card className="border-border/50 bg-card/50">
-                <CardHeader className="p-4 pb-2">
-                  <CardTitle className="text-sm font-medium flex items-center gap-2">
-                    <Volume2 className="h-4 w-4" /> Audio & Sounds
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="p-4 pt-0 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor="sounds" className="text-sm">Enable sounds</Label>
-                    <Switch
-                      id="sounds"
-                      checked={settings.soundsEnabled}
-                      onCheckedChange={(v) => setSettings({ soundsEnabled: v })}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor="dtmf" className="text-sm">DTMF keypad tones</Label>
-                    <Switch
-                      id="dtmf"
-                      checked={settings.dtmfEnabled}
-                      onCheckedChange={(v) => setSettings({ dtmfEnabled: v })}
-                    />
-                  </div>
-                  <Separator className="opacity-50" />
-                  <div className="space-y-2">
-                    <Label className="text-xs text-muted-foreground flex items-center gap-1">
-                      <Music className="h-3 w-3" /> Caller Tune
-                    </Label>
-                    <div className="flex items-center gap-2">
-                      <Select
-                        value={settings.callerTune}
-                        onValueChange={(v) => v && setSettings({ callerTune: v })}
-                      >
-                        <SelectTrigger className="bg-muted/50 flex-1">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {[...CALLER_TUNES, ...customCallerTunes].map((t) => (
-                            <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="h-8 w-8 shrink-0"
-                        onClick={() => playPreview(settings.callerTune)}
-                        disabled={settings.callerTune === "none"}
-                      >
-                        {playingId === settings.callerTune ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="h-8 w-8 shrink-0"
-                        onClick={() => handleUpload("callerTune")}
-                        disabled={uploadingTune}
-                        title="Upload custom tune"
-                      >
-                        <Upload className="h-3.5 w-3.5" />
-                      </Button>
-                      {customCallerTunes.some((t) => t.id === settings.callerTune) && (
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="h-8 w-8 shrink-0 text-destructive"
-                          onClick={() => handleDeleteSound("callerTune")}
-                          disabled={uploadingTune}
-                          title="Delete custom tune"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                  <div className="space-y-2">
-                    <Label className="text-xs text-muted-foreground flex items-center gap-1">
-                      <Radio className="h-3 w-3" /> Ringtone
-                    </Label>
-                    <div className="flex items-center gap-2">
-                      <Select
-                        value={settings.ringtone}
-                        onValueChange={(v) => v && setSettings({ ringtone: v })}
-                      >
-                        <SelectTrigger className="bg-muted/50 flex-1">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {[...RINGTONES, ...customRingtones].map((t) => (
-                            <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="h-8 w-8 shrink-0"
-                        onClick={() => playPreview(settings.ringtone)}
-                      >
-                        {playingId === settings.ringtone ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="h-8 w-8 shrink-0"
-                        onClick={() => handleUpload("ringtone")}
-                        disabled={uploadingTune}
-                        title="Upload custom ringtone"
-                      >
-                        <Upload className="h-3.5 w-3.5" />
-                      </Button>
-                      {customRingtones.some((t) => t.id === settings.ringtone) && (
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="h-8 w-8 shrink-0 text-destructive"
-                          onClick={() => handleDeleteSound("ringtone")}
-                          disabled={uploadingTune}
-                          title="Delete custom ringtone"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                  {uploadError && (
-                    <p className="text-xs text-destructive">{uploadError}</p>
-                  )}
-                </CardContent>
-              </Card>
-
-              <Separator />
-
-              {/* Delete Account */}
-              <Button
-                variant="outline"
-                className="w-full border-destructive/50 text-destructive hover:bg-destructive/10"
-                onClick={() => setShowDeleteDialog(true)}
-              >
-                <Trash2 className="h-4 w-4 mr-2" /> Delete Account
-              </Button>
-
-              {/* Sign out (mobile only) */}
-              <div className="lg:hidden">
-                <Button
-                  variant="destructive"
-                  className="w-full"
-                  onClick={logout}
-                >
-                  <LogOut className="h-4 w-4 mr-2" /> Sign Out
-                </Button>
-              </div>
-            </>
-          )}
-
-          {/* ─── Call Settings Tab ──────────────────────────── */}
-          {activeTab === "call" && (
-            <>
-              {/* Call Forwarding */}
-              <Card className="border-border/50 bg-card/50">
-                <CardHeader className="p-4 pb-2">
-                  <CardTitle className="text-sm font-medium flex items-center gap-2">
-                    <PhoneForwarded className="h-4 w-4" /> Call Forwarding
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="p-4 pt-0 space-y-3">
-                  <div className="space-y-2">
-                    <Label className="text-xs text-muted-foreground">On Busy</Label>
-                    <Input
-                      placeholder="Extension to forward to"
-                      className="bg-muted/50"
-                      value={settings.forwarding.busy || ""}
-                      onChange={(e) => handleForwardingChange("busy", e.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label className="text-xs text-muted-foreground">On No Answer</Label>
-                    <Input
-                      placeholder="Extension to forward to"
-                      className="bg-muted/50"
-                      value={settings.forwarding.noAnswer || ""}
-                      onChange={(e) => handleForwardingChange("noAnswer", e.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label className="text-xs text-muted-foreground">On Unavailable</Label>
-                    <Input
-                      placeholder="Extension to forward to"
-                      className="bg-muted/50"
-                      value={settings.forwarding.unavailable || ""}
-                      onChange={(e) => handleForwardingChange("unavailable", e.target.value)}
-                    />
-                  </div>
-                </CardContent>
-              </Card>
-
-              {/* Block List */}
-              <Card className="border-border/50 bg-card/50">
-                <CardHeader className="p-4 pb-2">
-                  <CardTitle className="text-sm font-medium flex items-center gap-2">
-                    <Shield className="h-4 w-4" /> Blocked Numbers
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="p-4 pt-0 space-y-2">
-                  {settings.blockedNumbers.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">No blocked numbers</p>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {settings.blockedNumbers.map((num) => (
-                        <Badge
-                          key={num}
-                          variant="secondary"
-                          className="cursor-pointer hover:bg-destructive/20"
-                          onClick={() => handleUnblock(num)}
-                        >
-                          {num} ×
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
-                  <form
-                    className="flex gap-2 mt-2"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const input = e.currentTarget.querySelector("input") as HTMLInputElement;
-                      const val = input.value.trim();
-                      if (val) {
-                        handleBlock(val);
-                        input.value = "";
-                      }
-                    }}
-                  >
-                    <Input placeholder="Add number..." className="bg-muted/50 flex-1" />
-                    <Button type="submit" size="sm" variant="secondary">Add</Button>
-                  </form>
-                </CardContent>
-              </Card>
-
-              {/* Recording */}
-              <Card className="border-border/50 bg-card/50">
-                <CardHeader className="p-4 pb-2">
-                  <CardTitle className="text-sm font-medium flex items-center gap-2">
-                    <Mic className="h-4 w-4" /> Call Recording
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="p-4 pt-0 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor="recording" className="text-sm">Record all calls</Label>
-                    <Switch
-                      id="recording"
-                      checked={settings.recordingEnabled}
-                      onCheckedChange={(v) => { setSettings({ recordingEnabled: v }); saveRecording(v); }}
-                    />
-                  </div>
-                  {settings.recordingEnabled && (
-                    <p className="text-xs text-muted-foreground">
-                      Your calls are recorded and appear in Recents for playback.
-                    </p>
-                  )}
-                </CardContent>
-              </Card>
-
-              {/* Voicemail */}
-              <Card className="border-border/50 bg-card/50">
-                <CardHeader className="p-4 pb-2">
-                  <CardTitle className="text-sm font-medium flex items-center gap-2">
-                    <Voicemail className="h-4 w-4" /> Voicemail
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="p-4 pt-0">
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor="voicemail" className="text-sm">Enable voicemail</Label>
-                    <Switch
-                      id="voicemail"
-                      checked={settings.voicemailEnabled}
-                      onCheckedChange={(v) => setSettings({ voicemailEnabled: v })}
-                    />
-                  </div>
-                </CardContent>
-              </Card>
-            </>
-          )}
-
-          {/* ─── PSTN Tab ───────────────────────────────────── */}
-          {activeTab === "pstn" && (
-            <>
-              {/* PSTN Outbound: Browser → Phone */}
-              <Card className="border-border/50 bg-card/50">
-                <CardHeader className="p-4 pb-2">
-                  <CardTitle className="text-sm font-medium flex items-center gap-2">
-                    <Globe className="h-4 w-4" /> Browser → Phone
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="p-4 pt-0 space-y-3">
-                  <p className="text-xs text-muted-foreground">
-                    Route calls to unavailable extensions to a mobile number via SIP trunk.
-                  </p>
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor="pstn" className="text-sm">Enable PSTN fallback</Label>
-                    <Switch
-                      id="pstn"
-                      checked={settings.pstnEnabled}
-                      onCheckedChange={(v) => setSettings({ pstnEnabled: v })}
-                    />
-                  </div>
-                  {settings.pstnEnabled && (
-                    <div className="space-y-2">
-                      <Label className="text-xs text-muted-foreground">Mobile for PSTN routing</Label>
-                      <PhoneInput
-                        value={settings.pstnMobile || ""}
-                        countryCode={settings.pstnCountryCode || "+91"}
-                        onValueChange={(v) => setSettings({ pstnMobile: v })}
-                        onCountryCodeChange={(v) => setSettings({ pstnCountryCode: v })}
-                      />
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-
-              {/* PSTN Outbound: verified caller ID (BYON) */}
-              <CallerIdPanel />
-
-              {/* Prepaid wallet (hidden unless prepaid billing is enabled) */}
-              <BalancePanel />
-
-              {/* PSTN Inbound: Phone → Browser */}
-              <Card className="border-border/50 bg-card/50">
-                <CardHeader className="p-4 pb-2">
-                  <CardTitle className="text-sm font-medium flex items-center gap-2">
-                    <Phone className="h-4 w-4" /> Phone → Browser
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="p-4 pt-0 space-y-3">
-                  <p className="text-xs text-muted-foreground">
-                    Forward incoming calls from your phone number to any extension or IVR.
-                  </p>
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor="pstn-fwd" className="text-sm">Forward phone calls</Label>
-                    <Switch
-                      id="pstn-fwd"
-                      checked={settings.pstnForwardToBrowser}
-                      onCheckedChange={(v) => { setSettings({ pstnForwardToBrowser: v }); savePstnForward(v, settings.pstnForwardTarget); }}
-                    />
-                  </div>
-                  {settings.pstnForwardToBrowser && (
-                    <div className="space-y-3">
-                      <div className="space-y-1">
-                        <Label className="text-xs text-muted-foreground">Your phone number (DID)</Label>
-                        <PhoneInput
-                          value={settings.pstnMobile || ""}
-                          countryCode={settings.pstnCountryCode || "+91"}
-                          onValueChange={(v) => setSettings({ pstnMobile: v })}
-                          onCountryCodeChange={(v) => setSettings({ pstnCountryCode: v })}
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <Label className="text-xs text-muted-foreground">Forward to (extension or IVR)</Label>
-                        <Input
-                          placeholder={user?.extension || "1001"}
-                          value={settings.pstnForwardTarget || ""}
-                          onChange={(e) => {
-                            const target = e.target.value;
-                            setSettings({ pstnForwardTarget: target });
-                            savePstnForward(settings.pstnForwardToBrowser, target);
-                          }}
-                        />
-                        <p className="text-xs text-muted-foreground">
-                          Leave empty to ring your browser. Enter 5000 for IVR, or another extension like 1002.
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            </>
-          )}
-
-          {/* ─── About ──────────────────────────────────────── */}
-          <a
-            href={REPO_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-3 px-1 py-3 text-sm text-muted-foreground hover:text-foreground transition-colors"
-          >
-            <GithubIcon className="h-4 w-4" />
-            <span>View source on GitHub</span>
-            <span className="ml-auto font-mono text-xs opacity-70">v{APP_VERSION}</span>
-          </a>
-
+            </div>
+          </SectionCard>
         </div>
-      </ScrollArea>
+      )}
 
-      {/* Delete confirmation dialog */}
-      <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
-        <AlertDialogContent className="max-w-xs">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete Account</AlertDialogTitle>
-            <AlertDialogDescription>
-              This will permanently delete your account ({user?.extension}). This action cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="mt-2">
-            <AlertDialogClose render={<Button variant="secondary" size="sm" />}>
-              Cancel
-            </AlertDialogClose>
-            <AlertDialogClose
-              render={<Button variant="destructive" size="sm" />}
-              onClick={handleDeleteAccount}
-            >
-              Delete
-            </AlertDialogClose>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={showDeleteDialog}
+        title="Delete account?"
+        description={`This will permanently close extension ${user?.extension}.`}
+        confirmLabel="Delete"
+        onCancel={() => setShowDeleteDialog(false)}
+        onConfirm={() => {
+          logout();
+          setShowDeleteDialog(false);
+        }}
+      />
     </div>
   );
 }

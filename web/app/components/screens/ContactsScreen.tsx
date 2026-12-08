@@ -104,11 +104,14 @@ export function ContactsScreen({ onCall }: ContactsScreenProps) {
   };
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex h-full w-full flex-col p-4 sm:p-6">
       {/* Header */}
-      <div className="px-4 pt-6 pb-3 space-y-3">
+      <div className="pb-4 space-y-3">
         <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-bold">Contacts</h1>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Contacts</h1>
+            <p className="text-xs text-muted-foreground">Personal directory with live SIP presence.</p>
+          </div>
           <div className="flex items-center gap-1">
             <Button
               size="icon"
@@ -144,7 +147,7 @@ export function ContactsScreen({ onCall }: ContactsScreenProps) {
       )}
 
       {/* Contact list */}
-      <ScrollArea className="flex-1 px-4" ref={scrollRef}>
+      <ScrollArea className="flex-1" ref={scrollRef}>
         <div
           className="space-y-1"
           onTouchStart={handleTouchStart}
@@ -173,7 +176,7 @@ export function ContactsScreen({ onCall }: ContactsScreenProps) {
                       </AvatarFallback>
                     </Avatar>
                     {online && (
-                      <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 border-background" />
+                      <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-success border-2 border-background" />
                     )}
                   </div>
                 }
@@ -209,7 +212,7 @@ export function ContactsScreen({ onCall }: ContactsScreenProps) {
                       onClick={(e) => { e.stopPropagation(); onCall(contact.extension, contact.name); }}
                       title="Call"
                     >
-                      <Phone className="h-3.5 w-3.5 text-emerald-500" />
+                      <Phone className="h-3.5 w-3.5 text-success" />
                     </Button>
                   </div>
                 }

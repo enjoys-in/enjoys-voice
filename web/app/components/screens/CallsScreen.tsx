@@ -122,10 +122,11 @@ export function CallsScreen({ onCall }: CallsScreenProps) {
   );
 
   const getCallIcon = (call: CallRecord) => {
-    if (call.status === CallRecordStatus.Voicemail) return <Voicemail className="h-4 w-4 text-amber-500" />;
+    if (call.status === CallRecordStatus.Voicemail) return <Voicemail className="h-4 w-4 text-warning" />;
     if (call.status === CallRecordStatus.Unreachable) return <PhoneOff className="h-4 w-4 text-destructive" />;
     if (call.status === CallRecordStatus.Missed) return <PhoneMissed className="h-4 w-4 text-destructive" />;
-    if (isOutbound(call)) return <PhoneOutgoing className="h-4 w-4 text-emerald-500" />;
+    if (call.status === CallRecordStatus.Declined) return <PhoneMissed className="h-4 w-4 text-warning" />;
+    if (isOutbound(call)) return <PhoneOutgoing className="h-4 w-4 text-success" />;
     return <PhoneIncoming className="h-4 w-4 text-blue-500" />;
   };
 
@@ -176,10 +177,13 @@ export function CallsScreen({ onCall }: CallsScreenProps) {
 
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex h-full w-full flex-col p-4 sm:p-6">
       {/* Header */}
-      <div className="px-4 pt-6 pb-3 flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Recents</h1>
+      <div className="pb-4 flex items-center justify-between">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Call History</h1>
+          <p className="text-xs text-muted-foreground">Recent inbound, outbound, and missed calls.</p>
+        </div>
         <div className="flex gap-1">
           {calls.length > 0 && (
             <Button
@@ -212,7 +216,7 @@ export function CallsScreen({ onCall }: CallsScreenProps) {
       )}
 
       {/* Call list */}
-      <ScrollArea className="flex-1 px-4" ref={scrollRef}>
+      <ScrollArea className="flex-1" ref={scrollRef}>
         <div
           className="space-y-1"
           onTouchStart={handleTouchStart}
@@ -291,7 +295,7 @@ export function CallsScreen({ onCall }: CallsScreenProps) {
                             className="h-8 w-8 opacity-0 group-hover:opacity-100 transition-opacity"
                             onClick={() => onCall(row.peer, row.peerLabel)}
                           >
-                            <Phone className="h-4 w-4 text-emerald-500" />
+                            <Phone className="h-4 w-4 text-success" />
                           </Button>
                         </div>
                       </div>

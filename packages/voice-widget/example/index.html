@@ -218,7 +218,7 @@
           <div class="card">
             <strong>Before you start</strong>
             <ol>
-              <li>Node API running on <code>:3001</code>, web app on <code>:4500</code>, and the dev coturn up (for media).</li>
+              <li>Go API running on <code>:3003</code>, web app on <code>:4500</code>, and the dev coturn up (for media).</li>
               <li>In <em>Admin → API Keys</em>, create a key with a <strong>destination</strong> (your phone number or extension).</li>
               <li>Add this page's origin <span class="origin" id="origin">—</span> to that key's <strong>Allowed Origins</strong>.</li>
               <li>Paste the publishable key (<code>pk_…</code>) below and click <em>Load widget</em>.</li>
@@ -229,8 +229,8 @@
             <label for="key">Publishable key (pk_…)</label>
             <input id="key" placeholder="pk_live_xxxxxxxxxxxx" autocomplete="off" spellcheck="false" />
 
-            <label for="apiBase">API base (Node API)</label>
-            <input id="apiBase" value="http://localhost:3001" autocomplete="off" spellcheck="false" />
+            <label for="apiBase">API base (Go API)</label>
+            <input id="apiBase" value="http://localhost:3003" autocomplete="off" spellcheck="false" />
 
             <label for="widgetUrl">Widget script URL</label>
             <input id="widgetUrl" value="http://localhost:4500/widget.js" autocomplete="off" spellcheck="false" />

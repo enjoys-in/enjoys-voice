@@ -64,11 +64,15 @@ type IvrFlow struct {
 	// OwnerExtension is the user who created/owns this flow. Empty on legacy/seed
 	// rows (visible only to admins). The SIP runtime routes by Extension and
 	// ignores this column, so it stays backward-compatible.
-	OwnerExtension string    `gorm:"index;size:20" json:"ownerExtension,omitempty"`
-	Enabled        bool      `gorm:"default:true" json:"enabled"`
-	Graph          JSONB     `gorm:"type:jsonb" json:"-"`
-	CreatedAt      time.Time `json:"createdAt"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	OwnerExtension string `gorm:"index;size:20" json:"ownerExtension,omitempty"`
+	Enabled        bool   `gorm:"default:true" json:"enabled"`
+	// TtsProvider and TtsVoice speak the flow's text prompts; empty is the
+	// workspace default (TTS_PROVIDER, Kokoro unless set).
+	TtsProvider string    `gorm:"size:32;not null;default:''" json:"ttsProvider"`
+	TtsVoice    string    `gorm:"size:128;not null;default:''" json:"ttsVoice"`
+	Graph       JSONB     `gorm:"type:jsonb" json:"-"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
 func (IvrFlow) TableName() string { return "ivr_flows" }

@@ -5,13 +5,14 @@ import '../config/app_config.dart';
 /// SIP connection parameters delivered by the backend at login.
 ///
 /// Mirrors the `sipConfig` object in the `/api/g/auth` response:
-///   { wsUrl, sipWsUrl, domain, trunkEnabled }
+///   { wsUrl, sipWsUrl, domain, trunkEnabled, password }
 class SipConfig {
   const SipConfig({
     required this.wsUrl,
     required this.sipWsUrl,
     required this.domain,
     required this.trunkEnabled,
+    this.password = '',
   });
 
   /// Signalling WebSocket (presence / call events), e.g. ws://host:3002/signal.
@@ -24,6 +25,9 @@ class SipConfig {
   final String domain;
 
   final bool trunkEnabled;
+
+  /// Per-user SIP digest password; empty from servers that predate it.
+  final String password;
 
   /// The SIP transport URL the client should actually dial, honouring the
   /// dev-only [AppConfig.sipWsUrlOverride].
@@ -39,6 +43,7 @@ class SipConfig {
         sipWsUrl: (json['sipWsUrl'] ?? '') as String,
         domain: (json['domain'] ?? '') as String,
         trunkEnabled: (json['trunkEnabled'] ?? false) as bool,
+        password: (json['password'] ?? '') as String,
       );
 
   Map<String, dynamic> toJson() => {
@@ -46,6 +51,7 @@ class SipConfig {
         'sipWsUrl': sipWsUrl,
         'domain': domain,
         'trunkEnabled': trunkEnabled,
+        'password': password,
       };
 }
 

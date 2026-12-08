@@ -22,6 +22,9 @@ type SystemSettings struct {
 	RecordingRetentionDays int `gorm:"default:30" json:"recording_retention_days"`
 	MaxConcurrentCalls     int `gorm:"default:0" json:"max_concurrent_calls"` // 0 = unlimited
 
+	// RejectAnonymous turns away callers who withhold their number (433).
+	RejectAnonymous bool `gorm:"not null;default:false" json:"reject_anonymous"`
+
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -43,6 +46,7 @@ type SystemSettingsResponse struct {
 	AllowUserDND           bool   `json:"allow_user_dnd"`
 	RecordingRetentionDays int    `json:"recording_retention_days"`
 	MaxConcurrentCalls     int    `json:"max_concurrent_calls"`
+	RejectAnonymous        bool   `json:"reject_anonymous"`
 }
 
 func (s *SystemSettings) ToResponse() SystemSettingsResponse {
@@ -57,5 +61,6 @@ func (s *SystemSettings) ToResponse() SystemSettingsResponse {
 		AllowUserDND:           s.AllowUserDND,
 		RecordingRetentionDays: s.RecordingRetentionDays,
 		MaxConcurrentCalls:     s.MaxConcurrentCalls,
+		RejectAnonymous:        s.RejectAnonymous,
 	}
 }

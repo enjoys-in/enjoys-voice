@@ -17,7 +17,7 @@ x-logging: &default-logging
 # entry or the browser keeps offering only host candidates and media fails.
 # >>> The TURN `credential` MUST match user=callnet:<pwd> in
 #     prod/coturn/turnserver.conf, and the IP must be the VPS public IP. <<<
-x-ice-servers: &ice-servers '[{"urls":"stun:stun.l.google.com:19302"},{"urls":"turn:77.237.241.24:3478?transport=udp","username":"callnet","credential":"devsecret123"}]'
+x-ice-servers: &ice-servers '[{"urls":"stun:stun.l.google.com:19302"},{"urls":"turn:185.193.19.118:3478?transport=udp","username":"callnet","credential":"devsecret123"}]'
 
 services:
   drachtio-server:
@@ -130,7 +130,7 @@ services:
     restart: unless-stopped
 
   postgres:
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     container_name: callnet-postgres
     logging: *default-logging
     environment:
@@ -193,10 +193,16 @@ services:
       # container can play the prompts the Go API writes.
       FFMPEG_PATH: ffmpeg
       IVR_SOUND_DIR: ./uploads/ivr
+      # Built-in FS sound library the IVR builder lists/previews (GET /system-sounds).
+      # Must match the read-only ./freeswitch_sounds/en/us/callie volume below;
+      # the code default (../docker/...) resolves outside /app in the container.
+      FS_SYSTEM_SOUNDS_DIR: ./freeswitch_sounds/en/us/callie
       # The auth cookies (token + refresh_token) are served over HTTPS at
       # voice.enjoys.in, so mark them Secure. SameSite defaults to "lax" and the
       # domain is host-only (empty) — correct for the single same-origin domain.
       COOKIE_SECURE: "true"
+      COOKIE_DOMAIN: ".voice.enjoys.in"
+      COOKIE_SAMESITE: "lax"
       # SIP config returned to the browser in the login response (sipConfig).
       # Without these the login returns ws://127.0.0.1:5065 + sip:localhost,
       # which a remote browser cannot reach. Point them at the public Caddy
@@ -209,6 +215,9 @@ services:
       # dir is mounted into drachtio-freeswitch at
       # /usr/share/freeswitch/sounds/ivr so FreeSWITCH can play them.
       - ./freeswitch_sounds/ivr:/app/uploads/ivr
+      # System sounds for the preview/listing API (read-only)
+      - ./freeswitch_sounds/en/us/callie:/app/freeswitch_sounds/en/us/callie:ro
+      - ./freeswitch_sounds/music:/app/freeswitch_sounds/music:ro
     depends_on:
       postgres:
         condition: service_healthy

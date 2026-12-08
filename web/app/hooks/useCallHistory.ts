@@ -3,9 +3,11 @@
 import { useState, useEffect, useCallback } from "react";
 import { goApi } from "../lib/go-api";
 import type { CallRecord } from "../types";
-import { useAuthStore } from "../stores";
+import { useAuthStore, useCallStore } from "../stores";
 
 const STALE_MS = 30_000; // Only refetch if older than 30s
+// The engine writes the call's final status shortly after it ends.
+const AFTER_CALL_MS = 2_000;
 let lastFetchedAt = 0;
 let cachedCalls: CallRecord[] = [];
 
@@ -13,6 +15,11 @@ export function resetCallHistoryCache() {
   lastFetchedAt = 0;
   cachedCalls = [];
 }
+
+// Any call that ends (answered, declined or missed) makes the history stale.
+useCallStore.subscribe((s, prev) => {
+  if (prev.activeCall && !s.activeCall) lastFetchedAt = 0;
+});
 
 export function useCallHistory() {
   const [calls, setCalls] = useState<CallRecord[]>(cachedCalls);
@@ -51,6 +58,20 @@ export function useCallHistory() {
 
   useEffect(() => {
     fetch();
+  }, [fetch]);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = useCallStore.subscribe((s, prev) => {
+      if (prev.activeCall && !s.activeCall) {
+        clearTimeout(timer);
+        timer = setTimeout(() => void fetch(true), AFTER_CALL_MS);
+      }
+    });
+    return () => {
+      unsubscribe();
+      clearTimeout(timer);
+    };
   }, [fetch]);
 
   const refresh = useCallback(() => fetch(true), [fetch]);

@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Libra-TTS streaming test</title>
+  <style>
+    :root { color-scheme: dark; font: 16px/1.5 system-ui, sans-serif; background: #10151c; color: #e6edf3; }
+    body { max-width: 860px; margin: 36px auto; padding: 0 20px; }
+    h1 { margin-bottom: 4px; font-size: 1.65rem; }
+    .muted { color: #9daab8; }
+    textarea, select, button { font: inherit; }
+    textarea { box-sizing: border-box; width: 100%; min-height: 150px; margin: 12px 0; padding: 12px; border: 1px solid #394655; border-radius: 8px; background: #18212b; color: inherit; }
+    select, button { padding: 9px 13px; border: 1px solid #465565; border-radius: 7px; background: #202b37; color: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: wait; opacity: .6; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 10px 0; }
+    .status { margin: 12px 0; padding: 10px 12px; border-radius: 7px; background: #1b2733; }
+    .status.error { color: #ffb4ab; }
+    .status.good { color: #a7f3c1; }
+    .check { display: inline-flex; gap: 7px; align-items: center; }
+    #metrics { margin: 16px 0; }
+    #download { display: none; margin: 12px 0; color: #8cc8ff; }
+    #log { min-height: 150px; max-height: 340px; overflow: auto; padding: 12px; border: 1px solid #303c49; border-radius: 8px; background: #0b1016; font: 13px/1.55 ui-monospace, monospace; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Libra-TTS streaming test</h1>
+  <div class="muted">Streams PCM chunks from the local model, buffers 1.5 seconds of audio before playback, and saves the completed response as WAV.</div>
+
+  <div id="status" class="status">Checking Libra-TTS…</div>
+  <label for="text">Text</label>
+  <textarea id="text">Hello, this is a local streaming test. Libra should return PCM audio in multiple events. We are checking that the first audio arrives before the full response has finished synthesizing.</textarea>
+
+  <div class="controls">
+    <label for="voice">Voice</label>
+    <select id="voice">
+      <option>nina</option><option>sofia</option><option>aliya</option><option>omar</option>
+      <option>jon</option><option>bob</option><option>maya</option><option>sam</option>
+    </select>
+    <label class="check"><input id="play" type="checkbox" checked> Play chunks live</label>
+    <button id="generate">Generate</button>
+    <button id="cancel" disabled>Cancel</button>
+  </div>
+
+  <div id="metrics" class="muted"></div>
+  <a id="download" download>Download completed WAV</a>
+  <div id="log" aria-live="polite"></div>
+
+  <script>
+    const statusBox = document.querySelector("#status");
+    const logBox = document.querySelector("#log");
+    const metrics = document.querySelector("#metrics");
+    const generateButton = document.querySelector("#generate");
+    const cancelButton = document.querySelector("#cancel");
+    const downloadLink = document.querySelector("#download");
+    const playToggle = document.querySelector("#play");
+    const sampleRate = 24000;
+    const initialPlaybackBufferSeconds = 1.5;
+
+    let controller = null;
+    let audioContext = null;
+    let nextPlaybackTime = 0;
+    let playbackStarted = false;
+    let pendingPlaybackBuffers = [];
+    let pendingPlaybackDuration = 0;
+    const activeSources = new Set();
+
+    function log(message) {
+      logBox.textContent += `${new Date().toLocaleTimeString()}  ${message}\n`;
+      logBox.scrollTop = logBox.scrollHeight;
+    }
+
+    function setStatus(message, kind = "") {
+      statusBox.textContent = message;
+      statusBox.className = `status ${kind}`;
+    }
+
+    async function readSse(reader, onEvent) {
+      const decoder = new TextDecoder();
+      let pending = "";
+
+      function dispatch(block) {
+        const data = block.split("\n")
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trimStart())
+          .join("\n");
+        if (data) onEvent(JSON.parse(data));
+      }
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        pending += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+        let boundary;
+        while ((boundary = pending.indexOf("\n\n")) !== -1) {
+          dispatch(pending.slice(0, boundary));
+          pending = pending.slice(boundary + 2);
+        }
+      }
+
+      pending += decoder.decode();
+      if (pending.trim()) dispatch(pending);
+    }
+
+    function scheduleBuffer(buffer) {
+      const now = audioContext.currentTime;
+      const startAt = Math.max(now + 0.025, nextPlaybackTime);
+      if (nextPlaybackTime > 0 && startAt - nextPlaybackTime > 0.1) {
+        log(`PLAYBACK GAP about ${Math.round((startAt - nextPlaybackTime) * 1000)} ms before this chunk`);
+      }
+      const source = audioContext.createBufferSource();
+      source.buffer = buffer;
+      source.connect(audioContext.destination);
+      activeSources.add(source);
+      source.onended = () => activeSources.delete(source);
+      source.start(startAt);
+      nextPlaybackTime = startAt + buffer.duration;
+    }
+
+    async function playPcm(base64) {
+      if (!playToggle.checked) return;
+      audioContext ??= new AudioContext();
+      await audioContext.resume();
+
+      const binary = atob(base64);
+      const samples = binary.length / 2;
+      const buffer = audioContext.createBuffer(1, samples, sampleRate);
+      const channel = buffer.getChannelData(0);
+      const view = new DataView(Uint8Array.from(binary, (char) => char.charCodeAt(0)).buffer);
+
+      for (let i = 0; i < samples; i++) {
+        const value = view.getInt16(i * 2, true);
+        channel[i] = value < 0 ? value / 32768 : value / 32767;
+      }
+
+      if (!playbackStarted) {
+        pendingPlaybackBuffers.push(buffer);
+        pendingPlaybackDuration += buffer.duration;
+        if (pendingPlaybackDuration < initialPlaybackBufferSeconds) return;
+
+        playbackStarted = true;
+        log(`Playback prebuffer ready (${pendingPlaybackDuration.toFixed(2)} seconds of audio).`);
+        for (const pendingBuffer of pendingPlaybackBuffers) scheduleBuffer(pendingBuffer);
+        pendingPlaybackBuffers = [];
+        pendingPlaybackDuration = 0;
+        return;
+      }
+
+      scheduleBuffer(buffer);
+    }
+
+    function flushPlaybackBuffer() {
+      if (playbackStarted || pendingPlaybackBuffers.length === 0) return;
+      if (!playToggle.checked) {
+        pendingPlaybackBuffers = [];
+        pendingPlaybackDuration = 0;
+        return;
+      }
+
+      playbackStarted = true;
+      log(`Playback prebuffer flushed at end (${pendingPlaybackDuration.toFixed(2)} seconds of audio).`);
+      for (const pendingBuffer of pendingPlaybackBuffers) scheduleBuffer(pendingBuffer);
+      pendingPlaybackBuffers = [];
+      pendingPlaybackDuration = 0;
+    }
+
+    function stopPlayback() {
+      for (const source of activeSources) source.stop();
+      activeSources.clear();
+      nextPlaybackTime = 0;
+      playbackStarted = false;
+      pendingPlaybackBuffers = [];
+      pendingPlaybackDuration = 0;
+    }
+
+    async function checkHealth() {
+      try {
+        const response = await fetch("/api/health");
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const health = await response.json();
+        setStatus(`Libra-TTS ready (${health.backend}, ${health.models} model)`, "good");
+      } catch (error) {
+        setStatus(`Libra-TTS is not reachable: ${error.message}`, "error");
+      }
+    }
+
+    generateButton.addEventListener("click", async () => {
+      const text = document.querySelector("#text").value.trim();
+      const voice = document.querySelector("#voice").value;
+      if (!text) {
+        setStatus("Enter text before generating.", "error");
+        return;
+      }
+
+      controller = new AbortController();
+      generateButton.disabled = true;
+      cancelButton.disabled = false;
+      downloadLink.style.display = "none";
+      metrics.textContent = "";
+      logBox.textContent = "";
+      stopPlayback();
+      setStatus("Generating; audio chunks will appear below…");
+      log(`Request started (voice=${voice}, ${text.length} characters)`);
+      log(`Waiting for ${initialPlaybackBufferSeconds} seconds of audio before playback.`);
+
+      try {
+        if (playToggle.checked) {
+          audioContext ??= new AudioContext();
+          await audioContext.resume();
+        }
+
+        const response = await fetch("/api/tts", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text, voice }),
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          const error = await response.json();
+          throw new Error(error.error ?? `HTTP ${response.status}`);
+        }
+
+        let chunkCount = 0;
+        await readSse(response.body.getReader(), (event) => {
+          if (event.type === "error") throw new Error(event.message);
+          if (event.type === "chunk") {
+            chunkCount++;
+            log(`#${event.sequence}: ${event.bytes} bytes, ${event.chunkAudioMs} ms audio (arrived at ${event.elapsedMs} ms)`);
+            void playPcm(event.audio).catch((error) => {
+              log(`Playback error: ${error.message}`);
+            });
+          } else if (event.type === "done") {
+            flushPlaybackBuffer();
+            downloadLink.href = `/files/${encodeURIComponent(event.filename)}`;
+            downloadLink.textContent = `Download WAV (${event.filename})`;
+            downloadLink.style.display = "inline-block";
+            metrics.textContent = `${event.chunks} chunks · first audio ${event.firstAudioMs} ms · ${event.audioMs} ms speech · ${event.elapsedMs} ms generation · RTF ${event.rtf}×`;
+            setStatus("Generation complete; WAV saved on the Node server.", "good");
+            log(`Saved ${event.filename}; RTF ${event.rtf}×`);
+          }
+        });
+
+        if (chunkCount === 0) throw new Error("The stream completed without audio chunks.");
+      } catch (error) {
+        if (error.name === "AbortError") {
+          setStatus("Generation cancelled.");
+          log("Request cancelled.");
+        } else {
+          setStatus(`Generation failed: ${error.message}`, "error");
+          log(`ERROR: ${error.message}`);
+        }
+      } finally {
+        controller = null;
+        generateButton.disabled = false;
+        cancelButton.disabled = true;
+      }
+    });
+
+    cancelButton.addEventListener("click", () => {
+      controller?.abort();
+      stopPlayback();
+    });
+
+    checkHealth();
+  </script>
+</body>
+</html>

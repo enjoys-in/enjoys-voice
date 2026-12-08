@@ -4,19 +4,24 @@ export { AuditService } from './audit.service';
 export { CallMetricsService } from './metrics.service';
 export type { MetricsSnapshot } from './metrics.service';
 export { DialPlanService, RouteType, findSipPeer } from './dialplan.service';
-export { ConferenceService } from './conference.service';
+export { ConferenceService, conferenceRoomName, parseConferenceControl } from './conference.service';
+export { ConferenceTransfers } from './conference-transfer';
+export { RedisFailureStore } from './redis';
 export type {
+  AdmitResult,
+  ConferenceControl,
+  ConferenceMedia,
   ConferenceRoom,
   ConferenceParticipant,
   ConferenceParticipantState,
+  PendingInvite,
   ConferenceRosterEntry,
   ConferenceSnapshot,
 } from './conference.service';
 export { QueueService } from './queue.service';
 export type {
-  QueueAgent,
+  QueueInfo,
   QueueAgentState,
-  QueueCaller,
   QueueCallerState,
   QueueStrategy,
   QueueAgentSnapshot,
@@ -27,6 +32,8 @@ export type {
 export { ApiKeyService } from './apikey.service';
 export type { ResolvedApiKey, ApiKeyValidation, ApiKeyDenyReason } from './apikey.service';
 export { PushService } from './push.service';
+export { PromptCache } from './tts';
+export { VoicemailTranscriber } from './transcription';
 export type { IncomingCallPush } from './push.service';
 export { NotificationService } from './notification.service';
 export { NotificationMailer } from './notification-mailer';

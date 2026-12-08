@@ -57,6 +57,9 @@ export interface AppConfig {
     // flood/scan defense, applied in SipServer.checkSipRate). Tunable per deploy.
     rateLimit: number;
     rateWindowMs: number;
+    // Route internal browser-to-browser call audio through FreeSWITCH (hold,
+    // transfer, recording, billing control). Off = direct media as before.
+    anchorInternalCalls: boolean;
     // Abuse guard (SipAbuseGuard): ban a source IP after `banThreshold` offenses
     // (flood, unknown-user REGISTER, unroutable/spoofed INVITE) within
     // `banWindowMs`, for `banDurationMs`. `firewallCmd` optionally pushes the ban
@@ -92,6 +95,13 @@ export interface AppConfig {
     maxVoicemailSec: number;
     recordingsDir: string;
     defaultLanguage: 'en' | 'hi';
+    // Outbound HTTP from flow nodes (webhook connectors). Private/internal
+    // addresses are refused unless allowed, so a flow can't reach internal services.
+    http: {
+      allowPrivate: boolean;
+      allowedHosts: string[];
+      timeoutMs: number;
+    };
   };
   tts: {
     // Default server-side TTS engine + voice for `say:` prompts (IVR menus,
@@ -102,6 +112,23 @@ export interface AppConfig {
     // stock FreeSWITCH without Piper.
     engine: string;
     voice: string;
+  };
+  // Kokoro prompts pre-rendered by the Go API (/internal/tts/render) and played
+  // as cached files. Disabled without INTERNAL_API_KEY; `say:` then uses Piper.
+  ttsCache: {
+    enabled: boolean;
+    renderUrl: string;
+    internalKey: string;
+    voice: string;
+    timeoutMs: number;
+  };
+  // faster-whisper (speaches) voicemail transcription. Off without WHISPER_URL.
+  transcription: {
+    enabled: boolean;
+    url: string;
+    model: string;
+    language: string;
+    timeoutMs: number;
   };
   voicemail: {
     enabled: boolean;
@@ -133,6 +160,8 @@ export interface AppConfig {
     // Origins permitted to open the signaling WebSocket (CSWSH defense). When
     // empty, localhost/127.0.0.1 on any port is allowed for local dev.
     allowedOrigins: string[];
+    // Same ADMIN_EXTENSIONS allow-list the Go API uses (e.g. who may watch any call's live transcript).
+    adminExtensions: string[];
   };
   widget: {
     // Embeddable click-to-call widget (developer API). When false, the
@@ -154,6 +183,9 @@ export interface AppConfig {
     // Lifetime (seconds) of a minted TURN credential. Must comfortably exceed
     // the longest expected call so a relay allocation isn't dropped mid-call.
     turnTtlSec: number;
+    // Go call engine base URL (GO_ENGINE_URL, e.g. http://localhost:3006).
+    // When set, /widget/callback hands the dialling to the engine.
+    engineUrl: string;
   };
   push: {
     // Mobile push wake-up for the Flutter softphone. When false, no device
@@ -204,6 +236,10 @@ export interface AppConfig {
     profile: string;
     // Hard cap on members per room (-1 = unlimited).
     maxMembers: number;
+    // Phone callers joining by PIN: wrong entries allowed per caller number
+    // before that number is locked out, and for how long.
+    pinMaxFailures: number;
+    pinLockoutMs: number;
   };
   queue: {
     // Call queues / ACD (Automatic Call Distribution). A caller dials
@@ -272,14 +308,22 @@ export interface AppConfig {
 const FS_RECORDINGS_DIR = process.env.FS_RECORDINGS_DIR || '/usr/local/freeswitch/recordings'; // container (FS write side)
 const HOST_RECORDINGS_DIR = process.env.RECORDINGS_DIR || 'docker/recordings';                  // host (API read side)
 
-// We run Valkey (Redis-compatible). The env is VALKEY_ADDR=host:port (no scheme,
-// to match the Go API), plus optional VALKEY_PASSWORD / VALKEY_DB. node-redis
-// wants a full URL, so build redis://[:password@]host:port[/db] from those.
+// We run Valkey (Redis-compatible). A full VALKEY_URL wins (lets you pass an ACL
+// username, a rediss:// TLS scheme, etc.). Otherwise the URL is built from
+// VALKEY_ADDR=host:port (no scheme, to match the Go API) plus optional
+// VALKEY_USERNAME / VALKEY_PASSWORD / VALKEY_DB — node-redis wants a full URL.
 export function buildValkeyUrl(): string {
+  const full = process.env.VALKEY_URL;
+  if (full && full.trim()) return full.trim();
+
   const addr = process.env.VALKEY_ADDR || 'localhost:6379';
+  const username = process.env.VALKEY_USERNAME || '';
   const password = process.env.VALKEY_PASSWORD || '';
   const db = process.env.VALKEY_DB || '';
-  const auth = password ? `:${encodeURIComponent(password)}@` : '';
+  const auth =
+    username || password
+      ? `${encodeURIComponent(username)}:${encodeURIComponent(password)}@`
+      : '';
   const path = db ? `/${db}` : '';
   return `redis://${auth}${addr}${path}`;
 }
@@ -412,6 +456,7 @@ export const config: AppConfig = {
   },
   sip: {
     rateLimit: parseInt(process.env.SIP_RATE_LIMIT || '30'),
+    anchorInternalCalls: process.env.ANCHOR_INTERNAL_CALLS === 'true',
     rateWindowMs: parseInt(process.env.SIP_RATE_WINDOW_MS || '60000'),
     banThreshold: parseInt(process.env.SIP_BAN_THRESHOLD || '10'),
     banWindowMs: parseInt(process.env.SIP_BAN_WINDOW_MS || '600000'),
@@ -450,10 +495,32 @@ export const config: AppConfig = {
     maxVoicemailSec: parseInt(process.env.MAX_VOICEMAIL_SEC || '180'),
     recordingsDir: FS_RECORDINGS_DIR,
     defaultLanguage: (process.env.IVR_DEFAULT_LANG || 'en') as 'en' | 'hi',
+    http: {
+      allowPrivate: process.env.IVR_HTTP_ALLOW_PRIVATE === 'true',
+      allowedHosts: (process.env.IVR_HTTP_ALLOWED_HOSTS || '')
+        .split(',')
+        .map((h) => h.trim().toLowerCase())
+        .filter(Boolean),
+      timeoutMs: parseInt(process.env.IVR_HTTP_TIMEOUT_MS || '5000'),
+    },
   },
   tts: {
     engine: process.env.TTS_ENGINE || 'tts_commandline',
     voice: process.env.TTS_VOICE || 'en_US-amy-medium',
+  },
+  ttsCache: {
+    enabled: Boolean(process.env.INTERNAL_API_KEY) && process.env.TTS_CACHE_ENABLED !== 'false',
+    renderUrl: (process.env.GO_INTERNAL_URL || 'http://localhost:3003').replace(/\/$/, ''),
+    internalKey: process.env.INTERNAL_API_KEY || '',
+    voice: process.env.KOKORO_VOICE || 'af_heart',
+    timeoutMs: parseInt(process.env.TTS_RENDER_TIMEOUT_MS || '5000'),
+  },
+  transcription: {
+    enabled: Boolean(process.env.WHISPER_URL),
+    url: (process.env.WHISPER_URL || '').replace(/\/$/, ''),
+    model: process.env.WHISPER_MODEL || 'Systran/faster-whisper-small',
+    language: process.env.WHISPER_LANGUAGE || '',
+    timeoutMs: parseInt(process.env.WHISPER_TIMEOUT_MS || '600000'),
   },
   voicemail: {
     enabled: process.env.VOICEMAIL_ENABLED !== 'false',
@@ -486,6 +553,10 @@ export const config: AppConfig = {
       .split(',')
       .map((o) => o.trim())
       .filter(Boolean),
+    adminExtensions: (process.env.ADMIN_EXTENSIONS || '')
+      .split(',')
+      .map((e) => e.trim())
+      .filter(Boolean),
   },
   widget: {
     enabled: process.env.WIDGET_ENABLED !== 'false',
@@ -500,6 +571,7 @@ export const config: AppConfig = {
     // Set to coturn's `static-auth-secret` to switch on ephemeral TURN creds.
     turnSecret: process.env.TURN_STATIC_AUTH_SECRET || '',
     turnTtlSec: parseInt(process.env.TURN_CRED_TTL || '3600'),
+    engineUrl: (process.env.GO_ENGINE_URL || '').trim().replace(/\/+$/, ''),
   },
   push: {
     enabled: process.env.PUSH_ENABLED === 'true',
@@ -530,6 +602,8 @@ export const config: AppConfig = {
     enabled: process.env.CONFERENCE_ENABLED !== 'false',
     profile: (process.env.CONFERENCE_PROFILE || 'default').trim(),
     maxMembers: parseInt(process.env.CONFERENCE_MAX_MEMBERS || '16'),
+    pinMaxFailures: Math.max(1, parseInt(process.env.CONFERENCE_PIN_MAX_FAILURES || '5')),
+    pinLockoutMs: Math.max(1, parseInt(process.env.CONFERENCE_PIN_LOCKOUT_MIN || '15')) * 60_000,
   },
   queue: {
     enabled: process.env.QUEUE_ENABLED !== 'false',

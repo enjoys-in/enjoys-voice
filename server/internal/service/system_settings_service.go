@@ -61,6 +61,9 @@ func (s *systemSettingsService) Update(ctx context.Context, input *SystemSetting
 	if input.MaxConcurrentCalls != nil {
 		settings.MaxConcurrentCalls = *input.MaxConcurrentCalls
 	}
+	if input.RejectAnonymous != nil {
+		settings.RejectAnonymous = *input.RejectAnonymous
+	}
 
 	if err := s.repo.Save(ctx, settings); err != nil {
 		return nil, err

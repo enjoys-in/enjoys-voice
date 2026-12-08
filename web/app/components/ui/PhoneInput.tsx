@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
@@ -41,7 +40,7 @@ export function PhoneInput({
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          {COUNTRY_CODES.map(({ code, country, flag }) => (
+          {COUNTRY_CODES.map(({ code, flag }) => (
             <SelectItem key={code} value={code}>
               {flag} {code}
             </SelectItem>

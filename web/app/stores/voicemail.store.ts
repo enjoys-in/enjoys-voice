@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api, type VoicemailRecord } from "../lib/api";
+import { goApi, type VoicemailRecord } from "../lib/go-api";
 
 // How long a voicemail fetch stays "fresh". Within this window, repeat callers
 // (AppShell preload + VoicemailScreen mount) reuse the cached list instead of
@@ -32,7 +32,7 @@ export const useVoicemailStore = create<VoicemailStore>((set, get) => ({
     if (!force && Date.now() - loadedAt < STALE_MS) return;
     set({ loading: true });
     try {
-      const res = await api.getVoicemails(ext);
+      const res = await goApi.getVoicemails(ext);
       set({ voicemails: res.voicemails, loadedAt: Date.now() });
     } catch {
       /* ignore */

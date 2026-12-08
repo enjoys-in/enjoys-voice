@@ -14,6 +14,7 @@ import type { IncomingMessage } from "node:http";
 import { randomUUID } from "node:crypto";
 import { streamingConfig } from "./config";
 import type {
+  ChannelPlayback,
   MediaFrame,
   MediaSession,
   MediaStreamHandlers,
@@ -33,6 +34,13 @@ import {
   encodePlivoMark,
   encodePlivoMedia,
 } from "./plivo.protocol";
+import {
+  decodeFsMedia,
+  decodeFsStart,
+  encodeFsClear,
+  encodeFsMark,
+  encodeFsMedia,
+} from "./freeswitch.protocol";
 
 /**
  * A media-provider wire codec. Twilio and Plivo both speak start/media/stop JSON
@@ -63,15 +71,31 @@ const PLIVO_PROTOCOL: StreamProtocol = {
   encodeMark: encodePlivoMark,
 };
 
+const FS_PROTOCOL: StreamProtocol = {
+  decodeStart: (_msg, urlParams) => decodeFsStart('', urlParams),
+  decodeMedia: (msg) => decodeFsMedia(msg),
+  encodeMedia: encodeFsMedia,
+  encodeClear: encodeFsClear,
+  encodeMark: encodeFsMark,
+};
+
 function selectProtocol(provider: string): StreamProtocol {
-  return provider === "plivo" ? PLIVO_PROTOCOL : TWILIO_PROTOCOL;
+  if (provider === "plivo") return PLIVO_PROTOCOL;
+  if (provider === "freeswitch") return FS_PROTOCOL;
+  return TWILIO_PROTOCOL;
 }
 
 export class MediaStreamServer {
   private wss?: WsServer;
 
-  /** @param handlers Optional hooks; defaults to none so the server runs bare. */
-  constructor(private readonly handlers: MediaStreamHandlers = {}) {}
+  /**
+   * @param handlers Optional hooks; defaults to none so the server runs bare.
+   * @param playback Speaks on FreeSWITCH channels, whose streams are one-way.
+   */
+  constructor(
+    private readonly handlers: MediaStreamHandlers = {},
+    private readonly playback?: ChannelPlayback,
+  ) {}
 
   start(): void {
     this.wss = new WsServer({
@@ -130,12 +154,26 @@ export class MediaStreamServer {
       }
     };
 
-    ws.on("message", (raw: Buffer) => {
+    ws.on("message", (raw: Buffer, isBinary: boolean) => {
+      // mod_audio_stream sends raw binary L16 PCM (no JSON envelope)
+      if (provider === "freeswitch") {
+        if (!session) {
+          const meta = decodeFsStart(req.url || '', urlParams);
+          session = this.createSession(ws, meta, proto);
+          this.handlers.onStart?.(session, meta);
+        }
+        if (isBinary || !raw.toString().startsWith('{')) {
+          const frame = decodeFsMedia(raw);
+          this.handlers.onAudio?.(session, frame);
+        }
+        return;
+      }
+
       let msg: any;
       try {
         msg = JSON.parse(raw.toString());
       } catch {
-        return; // ignore non-JSON frames
+        return;
       }
 
       switch (msg.event) {
@@ -213,6 +251,20 @@ export class MediaStreamServer {
     const sendIfOpen = (data: string) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(data);
     };
+    if (proto === FS_PROTOCOL && this.playback) {
+      const playback = this.playback;
+      return {
+        id: randomUUID(),
+        provider: meta.provider,
+        streamId: streamSid,
+        callId: meta.callId,
+        sendAudio: () => {},
+        speak: (text: string) => playback.speak(streamSid, text),
+        clearAudio: () => playback.interrupt(streamSid),
+        mark: () => {},
+        close: () => ws.close(),
+      };
+    }
     return {
       id: randomUUID(),
       provider: meta.provider,

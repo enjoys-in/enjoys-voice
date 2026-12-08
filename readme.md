@@ -1,14 +1,15 @@
 # Enjoys Voice — WebRTC Phone System
 
-Real browser-based phone calls with microphone audio, an IVR flow builder, voicemail,
-call recording, and SIP trunking for PSTN. Third-party sites can embed an API-key-gated
+An IVR-first phone system: browser and mobile softphones, a visual IVR flow builder,
+call queues, routing rules, ring groups, SIP transfer and call park, conference rooms,
+voicemail, recording and SIP trunking for PSTN with prepaid billing. Third-party sites can embed an API-key-gated
 **click-to-call widget** (`@enjoys/voice-widget`) for browser WebRTC calls to a fixed destination.
 
 ## Screenshots
 
-**Admin Dashboard** — live engine metrics (active calls, max concurrency, peak inbound channels, outbound CPS) plus last-N-days call volume, connection / abandon rates, spend, and the Calls-Over-Time and Status-Breakdown charts.
+**Control Plane** — live engine metrics (active calls, max concurrency, peak inbound channels, outbound CPS) plus last-N-days call volume, connection / abandon rates, spend, and the Calls-Over-Time and Status-Breakdown charts.
 
-![Admin Dashboard](images/dashbord.png)
+![Control Plane](images/dashbord.png)
 
 **IVR Flow Builder** — drag-and-drop call-flow canvas, persisted in Postgres. Shown here with the experimental **Send email** node that fires an email through a connector when a call reaches the block.
 
@@ -28,63 +29,67 @@ call recording, and SIP trunking for PSTN. Third-party sites can embed an API-ke
 
 ## Architecture
 
-A **hybrid backend**: a Bun/TypeScript SIP engine owns the live telephony, a Go REST
-API owns authentication and durable data, and two clients talk to both — a Next.js PWA
-(`web/`) and a native Flutter softphone (`mobile/`, iOS + Android). Postgres is the
-shared database; Valkey/Redis is the shared cache.
+A **Go backend** owns everything: a Go **call engine** (`server/cmd/engine`) drives
+drachtio (SIP) and FreeSWITCH (media), and the Go **REST API** (`server/`) owns auth,
+durable data and the browser signalling socket. Two clients talk to them — a Next.js
+PWA (`web/`) and a Flutter softphone (`mobile/`). Postgres is the shared database;
+Valkey is the shared cache and the live state store (registrations, queues, rooms,
+park slots).
+
+> The original Bun/TypeScript engine in `src/` is **frozen** and kept for reference
+> only. New call features go into the Go engine.
 
 ```
                          ┌─────────────────────────────┐
-                         │      Browser (Web PWA)       │
-                         │   Next.js 15 · React 19      │
-                         │   SIP.js · WebRTC · Zustand  │
-                         └───┬─────────┬─────────┬──────┘
-            SIP over WS:5065 │  WS:3002│ HTTP    │ HTTP
-            (media/calls)    │ (signal)│ :3001   │ :3003
-                             ▼         ▼         ▼
-            ┌────────────────────────────────┐ ┌────────────────────┐
-            │   Node SIP Engine (Bun/TS)     │ │   Go REST API      │
-            │   • SIP signalling + routing   │ │   • Auth / JWT     │
-            │   • Presence, live call status │ │   • Account mgmt   │
-            │   • IVR runtime, recording     │ │   • IVR flow store │
-            │   • Voicemail capture          │ │   • Shared CRUD    │
-            │   HTTP :3001 · WS :3002        │ │   HTTP :3003       │
-            └───────┬────────────────────────┘ └─────────┬──────────┘
-                    │ TCP:9022 (control)                  │
-                    ▼                       ┌─────────────┴───────────┐
-            ┌───────────────┐  ┌──────────┐ │ Postgres :5432          │
-            │   Drachtio    │◄►│FreeSWITCH│ │ Valkey/Redis :6379      │
-            │  SIP proxy    │  │  media   │ │ (shared by both back-   │
-            │  5060 / 5065  │  │ 8021 ESL │ │  ends)                  │
-            └───────────────┘  └──────────┘ └─────────────────────────┘
+                         │   Browser PWA / Flutter app │
+                         │   SIP.js · WebRTC · Zustand │
+                         └───┬───────────────┬─────────┘
+            SIP over WS:5065 │               │ HTTP + WS (/api/g, /api/g/signal)
+                             ▼               ▼ :3003
+            ┌───────────────┐        ┌────────────────────┐
+            │   Drachtio    │        │   Go REST API      │
+            │  SIP proxy    │        │  auth · CRUD ·     │
+            │  5060 / 5065  │        │  signalling socket │
+            └───────┬───────┘        └─────────┬──────────┘
+            TCP:9022│                          │ /internal/* (key)
+                    ▼                          ▼
+            ┌────────────────────────────────────────────┐
+            │   Go call engine (server/cmd/engine) :3006 │
+            │   routing · IVR · queues · ring groups ·   │
+            │   transfer/park · conferences · voicemail  │
+            │   · PSTN + billing                          │
+            └───────┬────────────────────────┬───────────┘
+          ESL 8021 /│ 8086                   │
+                    ▼                        ▼
+            ┌──────────────┐      ┌─────────────────────┐
+            │  FreeSWITCH  │      │ Postgres · Valkey    │
+            │    media     │      │ (shared by API and   │
+            └──────────────┘      │  engine)             │
+                                  └─────────────────────┘
 ```
 
 ### Who owns what
 
 | Concern | Service | Port |
 |---|---|---|
-| Auth (login / signup / refresh / `me` / rename) | **Go API** | 3003 |
-| IVR flow builder persistence | **Go API** | 3003 |
-| Account / settings CRUD (shared Postgres) | **Go API** | 3003 |
-| SIP signalling, call routing, presence | **Node engine** | SIP 5060/5065 |
-| Live status, users, call history (recents) | **Node engine** | HTTP 3001 |
-| Presence / call-event signalling, recording relay | **Node engine** | WS 3002 |
-| IVR runtime, voicemail capture | **Node engine** | — |
-| Developer API keys (issue / revoke, owner-scoped) | **Go API** | 3003 |
-| Click-to-call widget endpoints (`/widget/*`, key+Origin+IP gated) | **Node engine** | HTTP 3001 |
-| Web UI (PWA) | **Next.js** | 3000 |
+| Auth, accounts, settings, IVR flows, queues, routing, ring groups, conferences (CRUD) | **Go API** | 3003 |
+| Browser signalling: presence, conference rooms, queue dashboards | **Go API** (`/api/g/signal`) | 3003 |
+| SIP registration, call routing, IVR runtime, queues, transfer, park, conferences, voicemail, PSTN | **Go engine** | 3006 · SIP via drachtio |
+| Conference controls, TTS render, callbacks (internal, keyed) | **Go engine** `/internal/*` | 3006 |
+| Developer API keys, click-to-call widget | **Go API** | 3003 |
+| Web UI (PWA) | **Next.js** | 4500 |
 
 ## Tech Stack
 
-- **Node engine** (`src/`) — Bun, TypeScript, Express, `ws`, drachtio-srf / drachtio-fsmrf, `pg`, `redis`
-- **Go API** (`server/`) — Go, gin, gorm, go-redis, golang-jwt, bcrypt
+- **Go API + engine** (`server/`) — Go, gin, gorm, go-redis, golang-jwt; own drachtio and FreeSWITCH (ESL) clients in `server/pkg`
 - **Web** (`web/`) — Next.js 15, React 19, SIP.js, Zustand, Tailwind, shadcn/ui
 - **Mobile** (`mobile/`) — Flutter (Dart), `sip_ua` (SIP-over-WS) + `flutter_webrtc`, CallKit / ConnectionService, Firebase push
 - **Widget** (`packages/voice-widget/`) — `@enjoys/voice-widget`, TypeScript, SIP.js, tsup (embeddable click-to-call bundle)
-- **Infra** — Postgres, Valkey/Redis, Drachtio, FreeSWITCH (via Docker)
+- **Infra** — Postgres, Valkey, Drachtio, FreeSWITCH (via Docker)
+- **Legacy** (`src/`) — the frozen Bun/TypeScript engine
 
-> Both back-ends speak the **same JSON envelope** — `{ success, message, data }`.
-> Go via `server/internal/response`, Node via `src/http/response.ts`.
+> The API speaks one JSON envelope — `{ success, message, data }`
+> (`server/internal/response`).
 
 ## Ports
 
@@ -97,12 +102,10 @@ shared database; Valkey/Redis is the shared cache.
 | Port | Service | Env var | Proto | Notes |
 |------|---------|---------|-------|-------|
 | 4500 | Web UI (Next.js) | `next -p 4500` | TCP | `web/` frontend |
-| 3001 | Node HTTP API (live status, calls, voicemail) | `HTTP_PORT` | TCP | |
-| 3002 | Node WebSocket (signalling) | `WS_PORT` | TCP/WS | |
-| 3004 | Node media-stream WS (Twilio Media Streams) | `MEDIA_STREAM_WS_PORT` | TCP/WS | only when `MEDIA_STREAM_ENABLED=true` |
-| 3005 | Browser-bridge WS (PSTN → browser listen/talk) | `MEDIA_STREAM_BRIDGE_PORT` | TCP/WS | bridge mode only |
-| 3003 | Go REST API (auth, IVR, CRUD) | `PORT` | TCP | host + container 3003 |
-| 8085 | FreeSWITCH outbound-ESL listener (Node binds) | `FREESWITCH_LISTEN_PORT` | TCP | IVR media control |
+| 3003 | Go REST API + signalling socket | `PORT` | TCP/WS | host + container 3003 |
+| 3006 | Go call engine HTTP (health, `/internal/*`) | `ENGINE_HTTP_ADDR` | TCP | |
+| 8086 | Go engine outbound-ESL listener (FreeSWITCH connects) | `ENGINE_ESL_LISTEN_PORT` | TCP | media control |
+| 3004 | Media-stream WS (AI agent audio) | `MEDIA_STREAM_WS_PORT` | TCP/WS | only with AI streaming on |
 
 ### Datastores (`docker/docker-compose.dev.yml`, loopback-only)
 
@@ -142,14 +145,15 @@ cd server
 go run .
 ```
 
-### 3. Node SIP Engine (telephony) — ports 3001 / 3002 / SIP
+### 3. Go call engine (telephony) — port 3006 + SIP via drachtio
 ```bash
 cp .env.example .env    # edit with your settings (see SETUP.md)
-bun install
-bun run dev
+cd server
+go run ./cmd/engine
 ```
+Needs drachtio and FreeSWITCH running (see **Docker** below).
 
-### 4. Web UI — port 3000
+### 4. Web UI — port 4500
 ```bash
 cd web
 bun install            # or: npm install
@@ -157,7 +161,7 @@ bun dev                # or: npm run dev
 ```
 
 ### 5. Make a test call
-1. Open http://localhost:3000
+1. Open http://localhost:4500
 2. Log in as `1001` / `password123`
 3. In a second browser tab, log in as `1002` / `password123`
 4. In **Contacts**, click the call button next to the other user
@@ -183,29 +187,22 @@ New accounts can be created via the signup screen or `POST :3003/api/auth/signup
 
 ## Selected API Endpoints
 
-### Go API (`:3003/api/g`) — auth & data
+All under `:3003/api/g`. Admin-only routes are marked.
+
 | Method | Path | Description |
 |--------|------|-------------|
-| POST   | `/auth` · `/auth/login` | Log in, returns JWT pair + SIP config |
-| POST   | `/auth/signup` | Create account |
-| POST   | `/auth/refresh` | Exchange refresh token for a new pair |
-| GET    | `/auth/me` | Current session profile (boot validator) |
-| PATCH  | `/auth/me` | Update the signed-in user's name |
+| POST   | `/auth` · `/auth/login` · `/auth/signup` · `/auth/refresh` | Log in / sign up / refresh (JWT pair + SIP config) |
+| GET/PATCH | `/auth/me` | Session profile / rename |
 | GET/POST/PUT/DELETE | `/ivr/flows` | IVR flow builder persistence |
 | GET    | `/calls` · `/calls/:ext` | Call history (recents) |
-| GET/POST | `/block` · `/forwarding` | Block list / call-forwarding rules |
-| GET    | `/voicemails/:ext` | List voicemails |
-
-### Node engine (`:3001/api/n`) — live telephony
-| Method | Path | Description |
-|--------|------|-------------|
-| GET    | `/health` | Engine status (SIP connected, IVR, trunk, uptime) |
-| GET    | `/users` · `/users/:ext` | Registered SIP users + live presence |
-| GET    | `/ivr/status` · `/ivr/recordings` | IVR runtime status |
-| POST   | `/ivr/transfer` | Transfer an active call |
-| GET    | `/trunk` · `/trunk/twilio` | Trunk status |
-| GET    | `/config` | Engine config (domain, ports, IVR) |
-| GET    | `/voicemails/:ext` · `/voicemails/:ext/:id/audio` | Voicemail list + WAV stream |
+| GET/POST | `/block/:ext` · `/forwarding/:ext` · `/follow-me/:ext` | Personal block list, forwarding, follow-me |
+| GET    | `/voicemails/:ext` | Voicemails (+ `/:id/audio`) |
+| CRUD   | `/queues` (admin) | Call queues, members, callbacks, stats |
+| CRUD   | `/routing-rules` · `/ring-groups` (admin) · `/blocked-callers` (admin) | Routing |
+| GET/POST | `/conferences/live` · `/conferences/live/:room/control` (admin) | Live rooms and controls |
+| CRUD   | `/conferences/scheduled` · `/conferences/recordings` (admin) | Booked rooms, recordings |
+| GET    | `/park` | Calls waiting in park slots |
+| WS     | `/signal` | Presence, conference rooms, queue dashboards |
 
 ## Embed the click-to-call widget
 
@@ -267,8 +264,8 @@ flutter run \
   --dart-define=SIP_DOMAIN_OVERRIDE=<LAN_IP>
 ```
 
-Background incoming calls are opt-in on the backend (Node engine `PUSH_ENABLED=true`
-+ `FCM_SERVER_KEY`); with push disabled the app still works fully in the foreground.
+Background incoming calls are opt-in on the backend (engine `PUSH_ENABLED=true`
++ `FCM_SERVICE_ACCOUNT_FILE`); with push disabled the app still works fully in the foreground.
 See [mobile/README.md](mobile/README.md) for the full setup, native config, and
 background-call flow.
 
@@ -319,13 +316,13 @@ RTP, STUN/TURN/ICE, PSTN trunks, B2BUA) mapped onto this codebase, with intervie
 ## Project Structure
 
 ```
-.            Node SIP engine (Bun/TS)  — src/, package.json
-api/         Go REST API               — main.go, internal/, migrations/
-web/         Next.js web PWA           — app/, components/
+server/      Go REST API (main.go) + call engine (cmd/engine), internal/, pkg/, migrations/
+web/         Next.js web PWA           — app/ (softphone, control-plane/, ivr builder)
 mobile/      Flutter softphone         — lib/, native_setup/, pubspec.yaml
 packages/    Shared packages           — voice-widget (@enjoys/voice-widget)
-docker/      Local infra + SIP stack   — docker-compose.yml
-prod/        Production deploy          — Caddy, coTURN, compose
+docker/      Local infra + SIP stack   — compose files, FreeSWITCH images
+prod/        Production deploy         — Caddy, coTURN, compose
+src/         Frozen Bun/TS engine      — reference only
 ```
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for call-flow diagrams and [SETUP.md](SETUP.md)
@@ -336,18 +333,18 @@ documented in [packages/voice-widget/README.md](packages/voice-widget/README.md)
 
 ## Features
 
-- Real microphone audio via WebRTC (P2P or through FreeSWITCH)
-- DTMF dial pad with tone generation
-- Call timer, audio-level visualizer, mute controls
-- Incoming-call notifications with accept/reject
-- Online user presence
-- Call history (recents) and voicemail with in-browser playback
-- IVR flow builder (visual, persisted in Postgres)
-- AI voice agent (per-user, configurable STT/LLM/TTS) — see [AI_AGENT_SETUP.md](AI_AGENT_SETUP.md)
-- Call recording
-- Native iOS + Android mobile softphone with background/lock-screen ringing (CallKit + push)
-- JWT authentication with refresh + boot-time session validation
-- SIP trunk for PSTN; internal-only mode with no external dependency
+- **Softphones** — browser PWA and native iOS/Android app (CallKit + push, lock-screen ringing); DTMF pad, mute, presence, recents
+- **IVR flow builder** — visual canvas: menus, collect digits, conditions (caller ID, time, business hours, holidays), webhooks, email, voicemail, transfer to extensions / queues / phone numbers / mailboxes, conference join, meeting dial-in
+- **Call queues (ACD)** — ring strategies, skills, hold music, position announcements, callbacks, overflow, agent pause, live dashboard
+- **Routing** — rules with caller and time conditions, ring groups (simultaneous / sequential), follow-me, company block list, reject anonymous callers
+- **Transfer** — SIP REFER blind and attended (Replaces), call park (dial 700 / 701–720) with pickup and timeout recall
+- **Conferences** — PIN rooms, host controls (mute, deafen, remove, lock, record), dial-out to phone numbers, join/leave tones, name announcements, wait-for-host music, per-room caps, booked rooms, recordings
+- **Voicemail** — capture, transcription, in-browser playback, missed-call / voicemail notifications (push + email)
+- **Recording** — per-user call recording with playback
+- **PSTN** — SIP trunk, verified caller ID, rate plans, prepaid balances with mid-call cutoff
+- **Control Plane** — users, calls, queues, routing, conferences, rates, trunks, hours, API keys, webhooks, audit
+- **Click-to-call widget** and developer API keys
+- Basic AI voice agent (frozen) — see [AI_AGENT_SETUP.md](AI_AGENT_SETUP.md)
 
 ## Reference Links
 - https://hub.docker.com/r/safarov/freeswitch/

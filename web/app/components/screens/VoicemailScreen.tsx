@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "../ui/EmptyState";
 import { ListScreenSkeleton } from "./ScreenSkeletons";
 import { useAuthStore, useVoicemailStore } from "../../stores";
-import { api } from "../../lib/api";
+import { goApi, type VoicemailRecord } from "../../lib/go-api";
 import { getCachedVoicemailUrl, invalidateCachedVoicemail } from "../../lib/voicemail-cache";
 import { formatPhone } from "../../lib/phone";
 
@@ -87,13 +87,13 @@ export function VoicemailScreen({ onCall }: VoicemailScreenProps) {
 
       // Mark as read locally + on the server (independent of playback).
       markRead(id);
-      api.markVoicemailRead(ext, id).catch(() => {});
+      goApi.markVoicemailRead(ext, id).catch(() => {});
 
       // First play fetches + caches the recording; later plays are served from
       // Cache Storage with no backend hit. Bail if the user toggled away while
       // it was still loading.
       void (async () => {
-        const url = await getCachedVoicemailUrl(api.voicemailAudioUrl(ext, id));
+        const url = await getCachedVoicemailUrl(goApi.voicemailAudioUrl(ext, id));
         if (pendingIdRef.current !== id) {
           if (url.startsWith("blob:")) URL.revokeObjectURL(url);
           return;
@@ -123,10 +123,10 @@ export function VoicemailScreen({ onCall }: VoicemailScreenProps) {
         setPlayingId(null);
       }
       // Evict the cached recording from the browser too — it's gone for good.
-      void invalidateCachedVoicemail(api.voicemailAudioUrl(ext, id));
+      void invalidateCachedVoicemail(goApi.voicemailAudioUrl(ext, id));
       remove(id);
       try {
-        await api.deleteVoicemail(ext, id);
+        await goApi.deleteVoicemail(ext, id);
       } catch {
         /* ignore */
       }
@@ -159,10 +159,13 @@ export function VoicemailScreen({ onCall }: VoicemailScreenProps) {
       .toUpperCase() || "?";
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex h-full w-full flex-col p-4 sm:p-6">
       {/* Header */}
-      <div className="px-4 pt-6 pb-3 flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Voicemail</h1>
+      <div className="pb-4 flex items-center justify-between">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Voicemail</h1>
+          <p className="text-xs text-muted-foreground">Listen to or return missed-call recordings.</p>
+        </div>
         <Button
           size="icon"
           variant="ghost"
@@ -174,7 +177,7 @@ export function VoicemailScreen({ onCall }: VoicemailScreenProps) {
         </Button>
       </div>
 
-      <ScrollArea className="flex-1 px-4">
+      <ScrollArea className="flex-1">
         <div className="space-y-1">
           {voicemails.length === 0 && loading ? (
             <ListScreenSkeleton rows={5} />
@@ -212,6 +215,7 @@ export function VoicemailScreen({ onCall }: VoicemailScreenProps) {
                       {formatTime(vm.createdAt)}
                       {vm.duration ? ` · ${formatDuration(vm.duration)}` : ""}
                     </p>
+                    <VoicemailTranscript vm={vm} />
                   </div>
 
                   <Button
@@ -228,7 +232,7 @@ export function VoicemailScreen({ onCall }: VoicemailScreenProps) {
                     <Button
                       size="icon"
                       variant="ghost"
-                      className="h-9 w-9 text-emerald-600"
+                      className="h-9 w-9 text-success"
                       onClick={() => onCall(vm.from, label)}
                       title="Call back"
                     >
@@ -253,4 +257,14 @@ export function VoicemailScreen({ onCall }: VoicemailScreenProps) {
       </ScrollArea>
     </div>
   );
+}
+
+function VoicemailTranscript({ vm }: { vm: VoicemailRecord }) {
+  if (vm.transcriptStatus === "pending") {
+    return <p className="mt-1 text-xs italic text-muted-foreground">Transcribing…</p>;
+  }
+  if (vm.transcriptStatus === "done" && vm.transcript) {
+    return <p className="mt-1 line-clamp-3 text-xs text-foreground/80">“{vm.transcript}”</p>;
+  }
+  return null;
 }

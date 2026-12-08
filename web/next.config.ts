@@ -10,8 +10,18 @@ const { version } = JSON.parse(
 ) as { version: string };
 
 const nextConfig: NextConfig = {
+  // Emit a self-contained server (.next/standalone) so the runtime image only
+  // needs that + .next/static + public — not the full node_modules/source.
+  output: "standalone",
   env: {
     NEXT_PUBLIC_APP_VERSION: version,
+  },
+  // The admin area moved to /control-plane; keep old links working.
+  async redirects() {
+    return [
+      { source: "/admin", destination: "/control-plane", permanent: true },
+      { source: "/admin/:path*", destination: "/control-plane/:path*", permanent: true },
+    ];
   },
   eslint: {
     // Lint is enforced separately (`bun run lint` / CI). A fresh `bun install`

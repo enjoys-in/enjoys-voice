@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/ivr"
 	"github.com/enjoys-in/enjoys-voice/api/internal/models"
 	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
 )
@@ -11,10 +12,11 @@ import (
 type ivrService struct {
 	repo  repository.IvrFlowRepository
 	cache cache.Cache
+	tts   TtsService
 }
 
-func NewIvrService(r repository.IvrFlowRepository, c cache.Cache) IvrService {
-	return &ivrService{repo: r, cache: c}
+func NewIvrService(r repository.IvrFlowRepository, c cache.Cache, t TtsService) IvrService {
+	return &ivrService{repo: r, cache: c, tts: t}
 }
 
 func (s *ivrService) List(ctx context.Context) ([]models.IvrFlow, error) {
@@ -30,6 +32,10 @@ func (s *ivrService) Get(ctx context.Context, id string) (*models.IvrFlow, error
 }
 
 func (s *ivrService) Save(ctx context.Context, flow *models.IvrFlow) error {
+	voice := ivr.Voice{Provider: flow.TtsProvider, ID: flow.TtsVoice}
+	if err := CheckVoice(voice); err != nil {
+		return err
+	}
 	if err := s.repo.Upsert(ctx, flow); err != nil {
 		return err
 	}
@@ -37,6 +43,7 @@ func (s *ivrService) Save(ctx context.Context, flow *models.IvrFlow) error {
 	if flow.Extension != "" {
 		_ = s.cache.Del(ctx, cache.IvrKey(flow.Extension))
 	}
+	s.tts.PrewarmGraph(flow.Graph, voice)
 	return nil
 }
 
