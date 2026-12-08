@@ -10,7 +10,7 @@
  */
 import { getGoApiBase } from "./runtime-config";
 import { cachedGet, invalidateCache } from "./request-cache";
-import type { IvrFlow, IvrFlowSummary } from "../admin/ivr/ivr.types";
+import type { IvrFlow, IvrFlowSummary } from "../control-plane/ivr/ivr.types";
 import type { CallRecord } from "../types";
 
 export interface GoEnvelope<T> {
@@ -94,11 +94,11 @@ export function refreshAccessToken(): Promise<string | null> {
   return refreshInFlight;
 }
 
-async function rawGoRequest<T>(
+async function goFetch(
   endpoint: string,
   options: RequestInit = {},
   retryOn401 = true
-): Promise<T> {
+): Promise<Response> {
   const { token } = authTokens();
   // Multipart uploads must NOT carry a JSON Content-Type — the browser sets the
   // multipart boundary itself when the body is FormData.
@@ -119,7 +119,7 @@ async function rawGoRequest<T>(
   if (res.status === 401 && retryOn401) {
     const newToken = await refreshAccessToken();
     if (newToken) {
-      return rawGoRequest<T>(endpoint, options, false);
+      return goFetch(endpoint, options, false);
     }
     // Refresh failed → session is dead; clear it.
     if (typeof window !== "undefined") {
@@ -127,6 +127,16 @@ async function rawGoRequest<T>(
       useAuthStore.getState().logout();
     }
   }
+
+  return res;
+}
+
+async function rawGoRequest<T>(
+  endpoint: string,
+  options: RequestInit = {},
+  retryOn401 = true
+): Promise<T> {
+  const res = await goFetch(endpoint, options, retryOn401);
 
   let body: GoEnvelope<T> | null = null;
   try {
@@ -141,6 +151,14 @@ async function rawGoRequest<T>(
   }
 
   return body.data;
+}
+
+/** For endpoints that answer with raw bytes; errors still arrive as the JSON envelope. */
+async function goBlobRequest(endpoint: string, options: RequestInit = {}): Promise<Blob> {
+  const res = await goFetch(endpoint, options);
+  if (res.ok) return res.blob();
+  const body = (await res.json().catch(() => null)) as GoEnvelope<unknown> | null;
+  throw new GoApiError(res.status, body?.message || res.statusText || "Request failed", body);
 }
 
 /**
@@ -199,6 +217,7 @@ export interface AuthSipConfig {
   sipWsUrl: string;
   domain: string;
   trunkEnabled: boolean;
+  password?: string;
 }
 
 export interface AuthResult {
@@ -209,9 +228,111 @@ export interface AuthResult {
   sipConfig: AuthSipConfig;
 }
 
+export interface HealthResponse {
+  status: string;
+  sipConnected: boolean;
+  ivrActive: boolean;
+  trunkEnabled: boolean;
+  uptime: number;
+}
+
+export interface LiveMetrics {
+  activeTotal: number;
+  activeInbound: number;
+  activeOutbound: number;
+  maxConcurrent: number;
+  peakInboundConcurrent: number;
+  outboundCurrentCps: number;
+  outboundPeakCps: number;
+  since: string;
+  updatedAt: string;
+}
+
+/** A directory entry with live SIP presence. */
+export interface UserResponse {
+  extension: string;
+  name: string;
+  username: string;
+  registered: boolean;
+}
+
+export interface VoicemailRecord {
+  id: string;
+  mailbox: string;
+  from: string;
+  fromName: string;
+  file: string;
+  duration?: number;
+  createdAt: string;
+  read: boolean;
+  transcript?: string;
+  transcriptStatus?: "pending" | "done" | "failed";
+}
+
+export interface VoicemailListResponse {
+  voicemails: VoicemailRecord[];
+  unread: number;
+}
+
+interface GoVoicemail {
+  id: number;
+  extension: string;
+  from: string;
+  filename: string;
+  duration: number;
+  read: boolean;
+  transcript: string;
+  transcript_status: string;
+  created_at: string;
+}
+
+function toVoicemailRecord(v: GoVoicemail): VoicemailRecord {
+  const status = v.transcript_status;
+  return {
+    id: String(v.id),
+    mailbox: v.extension,
+    from: v.from,
+    fromName: "",
+    file: v.filename,
+    duration: v.duration,
+    createdAt: v.created_at,
+    read: v.read,
+    transcript: v.transcript || undefined,
+    transcriptStatus: status === "pending" || status === "done" || status === "failed" ? status : undefined,
+  };
+}
+
+/** A cloud PSTN provider and where it terminates SIP calls (absent when off). */
+export interface CloudTrunk {
+  name: string;
+  enabled: boolean;
+  sip?: { host: string; port: number; transport: string; callerId?: string };
+}
+
+/** A test call: answerUrl serves the call's script, or instructions inline it (TwiML / NCCO). */
+export interface CloudTrunkCall {
+  to: string;
+  from?: string;
+  answerUrl?: string;
+  instructions?: string;
+}
+
+export interface CloudTrunkSms {
+  to: string;
+  from?: string;
+  text: string;
+}
+
+export interface CloudTrunkResult {
+  id: string;
+  status: string;
+}
+
+/** Phone → Browser forwarding: calls to `number` (else the account mobile) go to `target`. */
 export interface PstnForward {
   enabled: boolean;
   target: string;
+  number?: string;
 }
 
 /**
@@ -413,6 +534,8 @@ export interface SystemSettings {
   allow_user_dnd: boolean;
   recording_retention_days: number;
   max_concurrent_calls: number;
+  /** Reject callers who withhold their number. */
+  reject_anonymous: boolean;
 }
 
 /** Partial system-settings update. */
@@ -528,6 +651,15 @@ export type GoConnectorConfig = GoEmailConnectorConfig & GoWebhookConnectorConfi
  * config fields are stripped from reads — `has_secret` reports only whether one
  * is stored.
  */
+/** One utterance of a live call's transcript (caller or AI agent). */
+export interface GoTranscriptLine {
+  id: number;
+  call_id: string;
+  speaker: "caller" | "agent";
+  text: string;
+  created_at: string;
+}
+
 export interface GoConnector {
   id: number;
   name: string;
@@ -580,11 +712,13 @@ export type GoRoutingDestinationType =
   | "extension"
   | "pstn"
   | "voicemail"
-  | "ai_agent";
+  | "ring_group";
+
+/** "" any time; open/closed follow company business hours; window = custom days/times. */
+export type GoRoutingTimeMatch = "" | "open" | "closed" | "window";
 
 /** A user's per-user inbound call-routing rule. Owner-scoped: the API only
- * ever returns the caller's own rules. A rule sends the user's inbound calls
- * to an IVR flow, another extension, a PSTN number, or voicemail. */
+ * ever returns the caller's own rules. */
 export interface GoRoutingRule {
   id: number;
   ownerExtension: string;
@@ -592,9 +726,20 @@ export interface GoRoutingRule {
   matchType: GoRoutingMatchType;
   /** The dialed number to match when matchType is "number". */
   matchNumber?: string;
-  destinationType: GoRoutingDestinationType;
-  /** IVR entry extension, target extension, or PSTN number. Empty for voicemail. */
+  /** "ai_agent" may still appear on legacy rules; the API no longer accepts it. */
+  destinationType: GoRoutingDestinationType | "ai_agent";
+  /** IVR entry extension, target extension, PSTN number or ring group extension. Empty for voicemail. */
   destinationValue?: string;
+  /** 0-1000, lower is tried first. */
+  priority: number;
+  /** Comma list of numbers, prefixes ending in "*", or "anonymous"; "" = any caller. */
+  callerMatch: string;
+  timeMatch: GoRoutingTimeMatch;
+  /** Window only: "1,2,3,4,5" (0 = Sunday). */
+  days: string;
+  /** Window only: minutes of day in the business timezone. */
+  startMinute: number;
+  endMinute: number;
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
@@ -606,7 +751,233 @@ export interface GoRoutingRuleInput {
   matchNumber?: string;
   destinationType?: GoRoutingDestinationType;
   destinationValue?: string;
+  priority?: number;
+  callerMatch?: string;
+  timeMatch?: GoRoutingTimeMatch;
+  days?: string;
+  startMinute?: number;
+  endMinute?: number;
   enabled?: boolean;
+}
+
+// ─── Ring groups, follow-me, company block list ─────────
+
+export type GoRingGroupStrategy = "simultaneous" | "sequential";
+export type GoRingGroupNoAnswer = "" | "extension" | "voicemail" | "queue" | "ivr";
+
+export interface GoRingGroup {
+  id: number;
+  /** 4-7 digits, dialable. */
+  extension: string;
+  name: string;
+  strategy: GoRingGroupStrategy;
+  /** Extensions or phone numbers, in ring order (max 20). */
+  members: string[];
+  /** 0 = default 20; else 5-120 (per member when sequential). */
+  ringSecs: number;
+  noAnswerType: GoRingGroupNoAnswer;
+  /** Extension, mailbox extension, queue slug, or IVR flow entry extension. */
+  noAnswerTarget: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type GoRingGroupInput = Partial<Omit<GoRingGroup, "id" | "createdAt" | "updatedAt">>;
+
+export interface GoFollowMe {
+  extension: string;
+  enabled: boolean;
+  /** Up to 5 extensions/phone numbers, tried in order. */
+  numbers: string[];
+  /** 0 = default 20; else 5-60. */
+  ringSecs: number;
+}
+
+export type GoFollowMeInput = Omit<GoFollowMe, "extension">;
+
+export interface GoBlockedCaller {
+  id: number;
+  /** A number, or a prefix ending in "*". */
+  pattern: string;
+  note: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+// ─── Conferences (admin) ────────────────────────────────
+
+export type GoConfMemberState = "invited" | "ringing" | "joined";
+
+export interface GoConfMember {
+  /** Extension or phone number. */
+  extension: string;
+  name: string;
+  state: GoConfMemberState;
+  joinedAt?: number;
+  muted: boolean;
+  deaf: boolean;
+  isHost: boolean;
+  memberId?: string;
+}
+
+export interface GoConfRoomOptions {
+  maxMembers: number;
+  announce: boolean;
+  waitHost: boolean;
+  quiet: boolean;
+}
+
+export interface GoLiveConference {
+  id: string;
+  name: string;
+  host: string;
+  /** Unix ms. */
+  createdAt: number;
+  locked: boolean;
+  recording: boolean;
+  scheduled: boolean;
+  pin: string;
+  options: GoConfRoomOptions;
+  members: GoConfMember[];
+}
+
+export type GoConfAction =
+  | "mute"
+  | "unmute"
+  | "deaf"
+  | "undeaf"
+  | "kick"
+  | "lock"
+  | "unlock"
+  | "record_start"
+  | "record_stop"
+  | "end"
+  | "dial";
+
+export interface GoConfControlInput {
+  action: GoConfAction;
+  member?: string;
+  number?: string;
+}
+
+export interface GoScheduledConference {
+  id: number;
+  /** 6-digit dial-in number. */
+  room: string;
+  name: string;
+  hostExtension: string;
+  pin: string;
+  invitees: string[];
+  startsAt: string;
+  endsAt: string;
+  maxMembers: number;
+  announce: boolean;
+  waitHost: boolean;
+  quiet: boolean;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GoScheduledConferenceInput {
+  name: string;
+  hostExtension: string;
+  /** "" = generate; else 4-6 digits. */
+  pin: string;
+  invitees: string[];
+  startsAt: string;
+  endsAt: string;
+  /** 0 = default cap; ≤100. */
+  maxMembers: number;
+  announce: boolean;
+  waitHost: boolean;
+  quiet: boolean;
+}
+
+export interface GoConfRecording {
+  id: number;
+  room: string;
+  roomName: string;
+  startedBy: string;
+  startedAt: string;
+  endedAt: string | null;
+}
+
+// ─── Call queues (admin-managed ACD queues) ─────────────
+
+export type GoQueueStrategy = "longest-idle" | "round-robin" | "sequential" | "ring-all";
+
+/** Where a caller goes when the queue times out or is unavailable. "" = none. */
+export type GoQueueOverflow = "" | "extension" | "voicemail" | "queue" | "ivr";
+
+export interface GoQueueMember {
+  extension: string;
+  skills: string[];
+}
+
+/** A DB-backed call queue. Callers reach it by dialing `queue<slug>`. */
+export interface GoQueue {
+  id: number;
+  slug: string;
+  name: string;
+  strategy: GoQueueStrategy;
+  /** Hold music: "" = engine default, else a stream/path like local_stream://moh. */
+  moh: string;
+  /** 0 = default (20s); else 5-300. */
+  ringTimeoutSecs: number;
+  /** 0 = default (300s); else 30-7200. */
+  maxWaitSecs: number;
+  /** 0-600, agent rest after each queue call. */
+  wrapUpSecs: number;
+  /** 0 = off; else 20-600 between position/wait announcements. */
+  announceSecs: number;
+  offerCallback: boolean;
+  overflowType: GoQueueOverflow;
+  /** Extension, mailbox extension, other queue slug, or IVR flow entry extension. */
+  overflowTarget: string;
+  /** 5-600, SLA target. */
+  serviceLevelSecs: number;
+  enabled: boolean;
+  /** Order = ring order. */
+  members: GoQueueMember[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type GoQueueInput = Partial<Omit<GoQueue, "id" | "createdAt" | "updatedAt">>;
+
+export interface GoQueueStatsRow {
+  queue: string;
+  name: string;
+  offered: number;
+  answered: number;
+  abandoned: number;
+  timedOut: number;
+  overflowed: number;
+  callbacks: number;
+  callbacksDone: number;
+  /** 0..1 */
+  abandonRate: number;
+  avgAnswerSecs: number;
+  avgTalkSecs: number;
+  /** 0..1 */
+  serviceLevel: number;
+  serviceLevelSecs: number;
+}
+
+export interface GoQueueAgentStats {
+  extension: string;
+  name: string;
+  answered: number;
+  avgTalkSecs: number;
+  totalTalkSecs: number;
+}
+
+export interface GoQueueStatsReport {
+  rangeDays: number;
+  queues: GoQueueStatsRow[];
+  agents: GoQueueAgentStats[];
 }
 
 // ─── Webhooks (per-user outbound call-event callbacks) ──────────────
@@ -662,16 +1033,26 @@ export interface GoWebhookInput {
 
 // ─── AI voice agents (per-user configurable speech agents) ──────────
 
+/** Pipeline = STT → LLM → TTS; realtime = one speech-to-speech model session. */
+export const GO_AI_AGENT_MODES = ["pipeline", "realtime"] as const;
 /** Selectable speech-to-text providers for an AI agent. */
-export const GO_AI_AGENT_STT_PROVIDERS = ["speechmatics", "deepgram"] as const;
+export const GO_AI_AGENT_STT_PROVIDERS = ["speechmatics", "deepgram", "vosk", "cartesia"] as const;
 /** Selectable LLM providers for an AI agent. */
 export const GO_AI_AGENT_LLM_PROVIDERS = ["openai", "gemini"] as const;
 /** Selectable text-to-speech providers for an AI agent. */
-export const GO_AI_AGENT_TTS_PROVIDERS = ["sarvam", "deepgram", "speechmatics"] as const;
+export const GO_AI_AGENT_TTS_PROVIDERS = ["sarvam", "deepgram", "speechmatics", "cartesia"] as const;
+/** Selectable speech-to-speech providers for a realtime agent. */
+export const GO_AI_AGENT_REALTIME_PROVIDERS = ["gemini"] as const;
+/** Prebuilt voices per realtime provider (free text is still accepted). */
+export const GO_AI_AGENT_REALTIME_VOICES: Record<string, readonly string[]> = {
+  gemini: ["Puck", "Charon", "Kore", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr"],
+};
 
+export type GoAiAgentMode = (typeof GO_AI_AGENT_MODES)[number];
 export type GoAiAgentSttProvider = (typeof GO_AI_AGENT_STT_PROVIDERS)[number];
 export type GoAiAgentLlmProvider = (typeof GO_AI_AGENT_LLM_PROVIDERS)[number];
 export type GoAiAgentTtsProvider = (typeof GO_AI_AGENT_TTS_PROVIDERS)[number];
+export type GoAiAgentRealtimeProvider = (typeof GO_AI_AGENT_REALTIME_PROVIDERS)[number];
 
 /** A per-user AI voice agent (owner-scoped). Provider API keys are NOT stored
  * here — they live server-side in the engine's env — so this view has no
@@ -679,6 +1060,7 @@ export type GoAiAgentTtsProvider = (typeof GO_AI_AGENT_TTS_PROVIDERS)[number];
 export interface GoAiAgent {
   id: number;
   ownerExtension: string;
+  mode: GoAiAgentMode;
   name: string;
   /** Spoken greeting the agent opens the call with. */
   greeting: string;
@@ -695,6 +1077,12 @@ export interface GoAiAgent {
   ttsProvider: string;
   /** Provider-specific voice id (empty = provider default). */
   ttsVoice: string;
+  /** Realtime mode only; STT / LLM / TTS are ignored there. */
+  realtimeProvider: string;
+  /** Empty = server default model. */
+  realtimeModel: string;
+  /** Empty = provider default voice. */
+  realtimeVoice: string;
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
@@ -702,6 +1090,7 @@ export interface GoAiAgent {
 
 /** Partial create/update of an AI voice agent. Only sent fields are applied. */
 export interface GoAiAgentInput {
+  mode?: GoAiAgentMode;
   name?: string;
   greeting?: string;
   language?: string;
@@ -712,7 +1101,34 @@ export interface GoAiAgentInput {
   temperature?: number;
   ttsProvider?: string;
   ttsVoice?: string;
+  realtimeProvider?: string;
+  realtimeModel?: string;
+  realtimeVoice?: string;
   enabled?: boolean;
+}
+
+// ─── Text-to-speech (standalone speech layer) ──────────
+
+export type GoTtsProviderId = "kokoro" | "cartesia" | "deepgram" | "sarvam" | "speechmatics";
+
+export interface GoTtsProvider {
+  id: GoTtsProviderId;
+  /** False when the server has no API key / endpoint for it. */
+  configured: boolean;
+}
+
+export interface GoTtsVoice {
+  id: string;
+  name: string;
+  language?: string;
+  gender?: string;
+}
+
+export interface GoTtsPreviewInput {
+  text: string;
+  provider: string;
+  voice: string;
+  language: string;
 }
 
 // ─── Routing schedules (business hours + per-user availability) ──────────
@@ -832,6 +1248,15 @@ export interface GoAuditLog {
 
 // ─── Client ─────────────────────────────────────────────
 
+/** A call waiting in a park slot; dial the slot to pick it up. */
+export interface GoParkedCall {
+  slot: string;
+  caller: string;
+  name?: string;
+  parker: string;
+  since: number;
+}
+
 export const goApi = {
   // Auth — issues JWT access + refresh tokens and returns the SIP config.
   // retryOn401 disabled: a 401 here means bad credentials, not an expired token.
@@ -863,13 +1288,14 @@ export const goApi = {
       );
     },
     /**
-     * Completes mobile-verified signup with the SMS code. Issues tokens + SIP
-     * config on success, exactly like {@link signup}.
+     * Completes mobile-verified signup with the OTP. Issues tokens + SIP
+     * config on success, exactly like {@link signup}. Without a password the
+     * server sets a random one and sends the login details on WhatsApp.
      */
-    signupVerify(name: string, mobile: string, password: string, code: string): Promise<AuthResult> {
+    signupVerify(name: string, mobile: string, code: string, password?: string): Promise<AuthResult> {
       return goRequest<AuthResult>(
         "/auth/signup/verify",
-        { method: "POST", body: JSON.stringify({ name, mobile, password, code }) },
+        { method: "POST", body: JSON.stringify({ name, mobile, code, ...(password ? { password } : {}) }) },
         false
       );
     },
@@ -939,7 +1365,7 @@ export const goApi = {
 
   // Per-user settings (sounds / DTMF / recording / voicemail / DND).
   getSettings(ext: string): Promise<GoSettings> {
-    return goRequest<GoSettings>(`/settings/${encodeURIComponent(ext)}`);
+    return rawGoRequest<GoSettings>(`/settings/${encodeURIComponent(ext)}`);
   },
   updateSettings(ext: string, payload: GoSettingsInput): Promise<GoSettings> {
     return goRequest<GoSettings>(`/settings/${encodeURIComponent(ext)}`, {
@@ -1190,8 +1616,67 @@ export const goApi = {
   getCalls(): Promise<CallRecord[]> {
     return goRequest<CallRecord[]>(`/calls`);
   },
+  // Live-call transcript (participants of the call, or admins).
+  getTranscript(callId: string): Promise<GoTranscriptLine[]> {
+    return goRequest<GoTranscriptLine[]>(`/transcripts/${encodeURIComponent(callId)}`);
+  },
+  // Uncached: useCallHistory keeps its own copy and refreshes after calls.
   getCallsByUser(ext: string): Promise<CallRecord[]> {
-    return goRequest<CallRecord[]>(`/calls/${encodeURIComponent(ext)}`);
+    return rawGoRequest<CallRecord[]>(`/calls/${encodeURIComponent(ext)}`);
+  },
+
+  // Live reads below skip the GET cache.
+  getDirectory(): Promise<UserResponse[]> {
+    return rawGoRequest<UserResponse[]>(`/directory`);
+  },
+  getSystemHealth(): Promise<HealthResponse> {
+    return rawGoRequest<HealthResponse>(`/system/health`);
+  },
+  getSystemConfig(): Promise<Record<string, string | number | boolean>> {
+    return rawGoRequest(`/system/config`);
+  },
+
+  // Cloud PSTN providers (admin). Turned on with server env, so read-only here.
+  cloudTrunks: {
+    list(): Promise<CloudTrunk[]> {
+      return rawGoRequest<CloudTrunk[]>(`/cloud-trunks`);
+    },
+    testCall(provider: string, body: CloudTrunkCall): Promise<CloudTrunkResult> {
+      return rawGoRequest<CloudTrunkResult>(`/cloud-trunks/${encodeURIComponent(provider)}/originate`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+    },
+    sendSms(provider: string, body: CloudTrunkSms): Promise<CloudTrunkResult> {
+      return rawGoRequest<CloudTrunkResult>(`/cloud-trunks/${encodeURIComponent(provider)}/sms`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+    },
+  },
+  getMetrics(): Promise<LiveMetrics> {
+    return rawGoRequest<LiveMetrics>(`/metrics`);
+  },
+
+  async getVoicemails(ext: string): Promise<VoicemailListResponse> {
+    const res = await rawGoRequest<{ voicemails: GoVoicemail[]; unread: number }>(
+      `/voicemails/${encodeURIComponent(ext)}`
+    );
+    return { voicemails: (res.voicemails ?? []).map(toVoicemailRecord), unread: res.unread };
+  },
+  markVoicemailRead(ext: string, id: string): Promise<{ unread: number }> {
+    return goRequest(`/voicemails/${encodeURIComponent(ext)}/${encodeURIComponent(id)}/read`, {
+      method: "POST",
+    });
+  },
+  deleteVoicemail(ext: string, id: string): Promise<{ unread: number }> {
+    return goRequest(`/voicemails/${encodeURIComponent(ext)}/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  },
+  // Direct URL for the recording (fetched with auth by voicemail-cache).
+  voicemailAudioUrl(ext: string, id: string): string {
+    return `${getGoApiBase()}/api/g/voicemails/${encodeURIComponent(ext)}/${encodeURIComponent(id)}/audio`;
   },
   // Clear a user's call history (the "clear recents" action). Purges the shared
   // call_records rows owned by this extension on the server.
@@ -1289,8 +1774,6 @@ export const goApi = {
   },
 
   // Per-user inbound routing rules: each user's own rules (owner-scoped CRUD).
-  // A rule routes the user's inbound calls to an IVR flow, another extension,
-  // a PSTN number, or voicemail.
   routing: {
     list(): Promise<GoRoutingRule[]> {
       return goRequest<GoRoutingRule[]>(`/routing-rules`);
@@ -1309,6 +1792,146 @@ export const goApi = {
     },
     remove(id: number): Promise<void> {
       return goRequest<unknown>(`/routing-rules/${id}`, {
+        method: "DELETE",
+      }).then(() => undefined);
+    },
+  },
+
+  // Call queues: list for any signed-in user; everything else is admin-only.
+  queues: {
+    list(): Promise<GoQueue[]> {
+      return goRequest<GoQueue[]>(`/queues`);
+    },
+    get(id: number): Promise<GoQueue> {
+      return goRequest<GoQueue>(`/queues/${id}`);
+    },
+    create(input: GoQueueInput): Promise<GoQueue> {
+      return goRequest<GoQueue>(`/queues`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+    update(id: number, input: GoQueueInput): Promise<GoQueue> {
+      return goRequest<GoQueue>(`/queues/${id}`, {
+        method: "PUT",
+        body: JSON.stringify(input),
+      });
+    },
+    remove(id: number): Promise<void> {
+      return goRequest<unknown>(`/queues/${id}`, {
+        method: "DELETE",
+      }).then(() => undefined);
+    },
+    stats(days = 7): Promise<GoQueueStatsReport> {
+      return goRequest<GoQueueStatsReport>(`/queues/stats?days=${encodeURIComponent(days)}`);
+    },
+  },
+
+  // Ring groups: list for any signed-in user; everything else is admin-only.
+  ringGroups: {
+    list(): Promise<GoRingGroup[]> {
+      return goRequest<GoRingGroup[]>(`/ring-groups`);
+    },
+    get(id: number): Promise<GoRingGroup> {
+      return goRequest<GoRingGroup>(`/ring-groups/${id}`);
+    },
+    create(input: GoRingGroupInput): Promise<GoRingGroup> {
+      return goRequest<GoRingGroup>(`/ring-groups`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+    update(id: number, input: GoRingGroupInput): Promise<GoRingGroup> {
+      return goRequest<GoRingGroup>(`/ring-groups/${id}`, {
+        method: "PUT",
+        body: JSON.stringify(input),
+      });
+    },
+    remove(id: number): Promise<void> {
+      return goRequest<unknown>(`/ring-groups/${id}`, {
+        method: "DELETE",
+      }).then(() => undefined);
+    },
+  },
+
+  // Follow-me: per user (self or admin).
+  followMe: {
+    get(ext: string): Promise<GoFollowMe> {
+      return goRequest<GoFollowMe>(`/follow-me/${encodeURIComponent(ext)}`);
+    },
+    save(ext: string, input: GoFollowMeInput): Promise<GoFollowMe> {
+      return goRequest<GoFollowMe>(`/follow-me/${encodeURIComponent(ext)}`, {
+        method: "PUT",
+        body: JSON.stringify(input),
+      });
+    },
+  },
+
+  // Company-wide caller block list (admin).
+  park: {
+    list(): Promise<GoParkedCall[]> {
+      return rawGoRequest<GoParkedCall[]>(`/park`);
+    },
+  },
+  blockedCallers: {
+    list(): Promise<GoBlockedCaller[]> {
+      return goRequest<GoBlockedCaller[]>(`/blocked-callers`);
+    },
+    create(input: { pattern: string; note: string }): Promise<GoBlockedCaller> {
+      return goRequest<GoBlockedCaller>(`/blocked-callers`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+    remove(id: number): Promise<void> {
+      return goRequest<unknown>(`/blocked-callers/${id}`, {
+        method: "DELETE",
+      }).then(() => undefined);
+    },
+  },
+
+  // Conferences (admin): live rooms, booked rooms and recordings.
+  conferences: {
+    // Uncached: polled while the Live view is open.
+    live(): Promise<GoLiveConference[]> {
+      return rawGoRequest<GoLiveConference[]>(`/conferences/live`);
+    },
+    control(room: string, input: GoConfControlInput): Promise<unknown> {
+      return goRequest<unknown>(`/conferences/live/${encodeURIComponent(room)}/control`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+    listScheduled(): Promise<GoScheduledConference[]> {
+      return goRequest<GoScheduledConference[]>(`/conferences/scheduled`);
+    },
+    createScheduled(input: GoScheduledConferenceInput): Promise<GoScheduledConference> {
+      return goRequest<GoScheduledConference>(`/conferences/scheduled`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+    updateScheduled(id: number, input: GoScheduledConferenceInput): Promise<GoScheduledConference> {
+      return goRequest<GoScheduledConference>(`/conferences/scheduled/${id}`, {
+        method: "PUT",
+        body: JSON.stringify(input),
+      });
+    },
+    removeScheduled(id: number): Promise<void> {
+      return goRequest<unknown>(`/conferences/scheduled/${id}`, {
+        method: "DELETE",
+      }).then(() => undefined);
+    },
+    // Uncached: a recording's endedAt changes while it is still running.
+    recordings(room?: string): Promise<GoConfRecording[]> {
+      const q = room ? `?room=${encodeURIComponent(room)}` : "";
+      return rawGoRequest<GoConfRecording[]>(`/conferences/recordings${q}`);
+    },
+    recordingAudio(id: number): Promise<Blob> {
+      return goBlobRequest(`/conferences/recordings/${id}/audio`);
+    },
+    removeRecording(id: number): Promise<void> {
+      return goRequest<unknown>(`/conferences/recordings/${id}`, {
         method: "DELETE",
       }).then(() => undefined);
     },
@@ -1363,6 +1986,23 @@ export const goApi = {
       return goRequest<unknown>(`/ai-agents/${id}`, {
         method: "DELETE",
       }).then(() => undefined);
+    },
+  },
+
+  // Standalone TTS: provider status, voice catalogs and rate-limited previews.
+  tts: {
+    providers(): Promise<GoTtsProvider[]> {
+      return goRequest<GoTtsProvider[]>(`/tts/providers`);
+    },
+    voices(provider: string): Promise<GoTtsVoice[]> {
+      return goRequest<GoTtsVoice[]>(`/tts/voices?provider=${encodeURIComponent(provider)}`);
+    },
+    /** WAV bytes; throws GoApiError (429 rate-limited, 503 provider not configured). */
+    preview(input: GoTtsPreviewInput): Promise<Blob> {
+      return goBlobRequest(`/tts/preview`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
     },
   },
 

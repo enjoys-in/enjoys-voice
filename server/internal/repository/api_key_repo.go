@@ -33,6 +33,14 @@ func (r *apiKeyRepo) Get(ctx context.Context, id uint) (*models.APIKey, error) {
 	return &key, nil
 }
 
+func (r *apiKeyRepo) GetByPublicKey(ctx context.Context, publicKey string) (*models.APIKey, error) {
+	var key models.APIKey
+	if err := r.db.WithContext(ctx).Where("public_key = ?", publicKey).First(&key).Error; err != nil {
+		return nil, err
+	}
+	return &key, nil
+}
+
 func (r *apiKeyRepo) Create(ctx context.Context, key *models.APIKey) error {
 	return r.db.WithContext(ctx).Create(key).Error
 }

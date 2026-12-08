@@ -59,6 +59,7 @@ export interface ConferenceParticipant {
   name: string;
   state: "invited" | "ringing" | "joined" | "left";
   muted: boolean;
+  deaf: boolean;
   isHost: boolean;
 }
 
@@ -67,8 +68,20 @@ export interface ConferenceRoom {
   roomId: string;
   name: string;
   hostExtension: string;
+  locked: boolean;
+  recording: boolean;
+  /** Phone callers join through the IVR with the room id + this PIN. */
+  pin: string;
   participants: ConferenceParticipant[];
 }
+
+/** Room/member control sent to the server (permissions are enforced there). */
+export type ConferenceControl =
+  | { action: "mute"; target: string; muted: boolean }
+  | { action: "deaf"; target: string; deaf: boolean }
+  | { action: "kick"; target: string }
+  | { action: "lock"; locked: boolean }
+  | { action: "record"; recording: boolean };
 
 /** An incoming invitation to join a conference room. */
 export interface ConferenceInvite {
@@ -76,16 +89,19 @@ export interface ConferenceInvite {
   name: string;
   from: string;
   fromName: string;
+  /** Replaces "X is inviting you", e.g. for a transferred call. */
+  note?: string;
 }
 
 /** Agent availability within a call queue (mirrors the server ACD states). */
-export type QueueAgentState = "offline" | "available" | "ringing" | "busy" | "paused";
+export type QueueAgentState = "offline" | "available" | "ringing" | "busy" | "paused" | "wrapup";
 
 /** State of a caller waiting in (or connected through) a queue. */
-export type QueueCallerState = "waiting" | "ringing" | "connected";
+/** "callback": hung up, keeps their place and waits to be called back; "calling": that callback is being placed. */
+export type QueueCallerState = "waiting" | "ringing" | "connected" | "callback" | "calling";
 
 /** Distribution policy used to pick the next agent for a waiting caller. */
-export type QueueStrategy = "longest-idle" | "round-robin" | "sequential";
+export type QueueStrategy = "longest-idle" | "round-robin" | "sequential" | "ring-all";
 
 /** A queue agent as shown on the supervisor dashboard. */
 export interface QueueAgentSnapshot {
@@ -105,6 +121,10 @@ export interface QueueCallerSnapshot {
   agent?: string;
   /** Seconds the caller has been waiting (at snapshot time). */
   waitingSecs: number;
+  /** 0-9, higher is served first. */
+  priority?: number;
+  /** 1-based place among waiting/callback callers; 0 once connected. */
+  position?: number;
 }
 
 /** Live snapshot of one call queue pushed over the signaling socket. */
@@ -120,6 +140,8 @@ export interface QueueSnapshot {
     agentsAvailable: number;
     agentsTotal: number;
     longestWaitSecs: number;
+    /** Pending callbacks. */
+    callbacks?: number;
   };
 }
 
@@ -140,6 +162,8 @@ export interface UserSettings {
   pstnCountryCode?: string;
   pstnForwardToBrowser: boolean;
   pstnForwardTarget?: string;
+  /** The phone number forwarded to the browser; empty means the account mobile. */
+  pstnForwardNumber?: string;
   recordingEnabled: boolean;
   voicemailEnabled: boolean;
   dnd: boolean;
@@ -151,4 +175,5 @@ export interface SipConfig {
   wsUrl: string;
   sipWsUrl: string;
   domain: string;
+  password?: string;
 }

@@ -3,8 +3,11 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
+
+	"github.com/enjoys-in/enjoys-voice/api/internal/engine/dialplan"
 
 	"github.com/enjoys-in/enjoys-voice/api/internal/models"
 	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
@@ -25,6 +28,12 @@ type RoutingRuleInput struct {
 	DestinationType  *string `json:"destinationType"`
 	DestinationValue *string `json:"destinationValue"`
 	Enabled          *bool   `json:"enabled"`
+	Priority         *int    `json:"priority"`
+	CallerMatch      *string `json:"callerMatch"`
+	TimeMatch        *string `json:"timeMatch"`
+	Days             *string `json:"days"`
+	StartMinute      *int    `json:"startMinute"`
+	EndMinute        *int    `json:"endMinute"`
 }
 
 // RoutingRuleView is the API view of a routing rule.
@@ -36,6 +45,12 @@ type RoutingRuleView struct {
 	DestinationType  string    `json:"destinationType"`
 	DestinationValue string    `json:"destinationValue,omitempty"`
 	Enabled          bool      `json:"enabled"`
+	Priority         int       `json:"priority"`
+	CallerMatch      string    `json:"callerMatch"`
+	TimeMatch        string    `json:"timeMatch"`
+	Days             string    `json:"days"`
+	StartMinute      int       `json:"startMinute"`
+	EndMinute        int       `json:"endMinute"`
 	CreatedAt        time.Time `json:"createdAt"`
 	UpdatedAt        time.Time `json:"updatedAt"`
 }
@@ -141,6 +156,24 @@ func applyRoutingRuleInput(r *models.RoutingRule, input *RoutingRuleInput) {
 	if input.Enabled != nil {
 		r.Enabled = *input.Enabled
 	}
+	if input.Priority != nil {
+		r.Priority = *input.Priority
+	}
+	if input.CallerMatch != nil {
+		r.CallerMatch = strings.TrimSpace(*input.CallerMatch)
+	}
+	if input.TimeMatch != nil {
+		r.TimeMatch = strings.ToLower(strings.TrimSpace(*input.TimeMatch))
+	}
+	if input.Days != nil {
+		r.Days = strings.TrimSpace(*input.Days)
+	}
+	if input.StartMinute != nil {
+		r.StartMinute = *input.StartMinute
+	}
+	if input.EndMinute != nil {
+		r.EndMinute = *input.EndMinute
+	}
 }
 
 // validateRoutingRule normalizes and checks a rule's match + destination,
@@ -158,13 +191,7 @@ func validateRoutingRule(r *models.RoutingRule) error {
 	}
 
 	switch r.DestinationType {
-	case "ivr", "extension", "pstn":
-		if r.DestinationValue == "" {
-			return ErrRoutingRuleInvalid
-		}
-	case "ai_agent":
-		// DestinationValue is the id of an AI agent the owner configured. The
-		// Node runtime resolves it to a live speech→LLM→speech pipeline.
+	case "ivr", "extension", "pstn", "ring_group":
 		if r.DestinationValue == "" {
 			return ErrRoutingRuleInvalid
 		}
@@ -172,6 +199,39 @@ func validateRoutingRule(r *models.RoutingRule) error {
 		r.DestinationValue = ""
 	default:
 		return ErrRoutingRuleInvalid
+	}
+	return validateRuleConditions(r)
+}
+
+// validateRuleConditions checks the caller and time conditions, clearing
+// window fields a rule doesn't use.
+func validateRuleConditions(r *models.RoutingRule) error {
+	if r.Priority < 0 || r.Priority > 1000 {
+		return fmt.Errorf("%w: priority must be 0-1000", ErrRoutingRuleInvalid)
+	}
+	patterns := dialplan.CallerPatterns(r.CallerMatch)
+	if len(patterns) > 20 {
+		return fmt.Errorf("%w: at most 20 caller patterns", ErrRoutingRuleInvalid)
+	}
+	for _, p := range patterns {
+		if !dialplan.ValidCallerPattern(p) {
+			return fmt.Errorf("%w: caller %q must be a number, a prefix ending in *, or anonymous", ErrRoutingRuleInvalid, p)
+		}
+	}
+	r.CallerMatch = strings.Join(patterns, ",")
+	switch r.TimeMatch {
+	case "", "open", "closed":
+		r.Days, r.StartMinute, r.EndMinute = "", 0, 0
+	case "window":
+		days, ok := dialplan.ParseDays(r.Days)
+		if !ok || days == [7]bool{} {
+			return fmt.Errorf("%w: pick the days the window applies to", ErrRoutingRuleInvalid)
+		}
+		if r.StartMinute < 0 || r.StartMinute >= 1440 || r.EndMinute < 0 || r.EndMinute >= 1440 {
+			return fmt.Errorf("%w: window times must be within the day", ErrRoutingRuleInvalid)
+		}
+	default:
+		return fmt.Errorf("%w: time condition must be open, closed or window", ErrRoutingRuleInvalid)
 	}
 	return nil
 }
@@ -185,6 +245,12 @@ func toRoutingRuleView(r *models.RoutingRule) RoutingRuleView {
 		DestinationType:  r.DestinationType,
 		DestinationValue: r.DestinationValue,
 		Enabled:          r.Enabled,
+		Priority:         r.Priority,
+		CallerMatch:      r.CallerMatch,
+		TimeMatch:        r.TimeMatch,
+		Days:             r.Days,
+		StartMinute:      r.StartMinute,
+		EndMinute:        r.EndMinute,
 		CreatedAt:        r.CreatedAt,
 		UpdatedAt:        r.UpdatedAt,
 	}

@@ -1,0 +1,17 @@
+{
+  "host": "0.0.0.0",
+  "port": 8080,
+  "backend": "cpu",
+  "threads": 6,
+  "lazy_load": false,
+  "max_loaded_models": 1,
+  "models": [
+    {
+      "id": "libra-tts",
+      "family": "libra_tts",
+      "path": "/models/Libra-TTS-GGUF/libra-tts-q8_0.gguf",
+      "task": "tts",
+      "mode": "streaming"
+    }
+  ]
+}

@@ -80,7 +80,11 @@ export const useAuthStore = create<AuthState>()(
       // tokens are NOT stored in localStorage (XSS-hardening) — the httpOnly
       // cookies are the source of truth, and `isAuthenticated` is re-derived
       // from the server session on each load.
-      partialize: (state) => ({ user: state.user, sipConfig: state.sipConfig }),
+      // The SIP password is kept in memory only and refetched from /auth/me.
+      partialize: (state) => ({
+        user: state.user,
+        sipConfig: state.sipConfig && { ...state.sipConfig, password: undefined },
+      }),
     }
   )
 );

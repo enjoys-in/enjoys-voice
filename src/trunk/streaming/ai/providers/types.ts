@@ -7,7 +7,7 @@
 // Transcriber / Responder / Synthesizer.
 
 /** Supported speech-to-text engines. Mirrors models.AiAgentSttProviders (Go). */
-export type SttProvider = "speechmatics" | "deepgram";
+export type SttProvider = "speechmatics" | "deepgram" | "vosk";
 /** Supported LLM engines. Mirrors models.AiAgentLlmProviders (Go). */
 export type LlmProvider = "openai" | "gemini";
 /** Supported text-to-speech engines. Mirrors models.AiAgentTtsProviders (Go). */

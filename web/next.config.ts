@@ -16,6 +16,13 @@ const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_APP_VERSION: version,
   },
+  // The admin area moved to /control-plane; keep old links working.
+  async redirects() {
+    return [
+      { source: "/admin", destination: "/control-plane", permanent: true },
+      { source: "/admin/:path*", destination: "/control-plane/:path*", permanent: true },
+    ];
+  },
   eslint: {
     // Lint is enforced separately (`bun run lint` / CI). A fresh `bun install`
     // inside the Docker image can resolve ESLint plugin versions that promote

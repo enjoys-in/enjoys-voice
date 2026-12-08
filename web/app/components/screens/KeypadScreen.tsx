@@ -1,17 +1,21 @@
 "use client";
 
 import { useState, useCallback, useEffect } from "react";
-import { Phone, Delete } from "lucide-react";
+import { Phone, Delete, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { useSettingsStore } from "../../stores";
+import { useCallStore, useSettingsStore } from "../../stores";
 import { formatDialDisplay } from "../../lib/phone";
 import { playDtmfTone, VALID_DTMF_KEYS } from "../../lib/dtmf";
 import { TeamsJoinDialog } from "./TeamsJoinDialog";
+import { AddParticipantSheet } from "../call/AddParticipantSheet";
+import { ParkedCalls } from "../call/ParkedCalls";
 
 interface KeypadScreenProps {
   onCall: (target: string, name?: string) => void;
   onJoinTeams?: (conferenceId: string, dialInNumber?: string) => void;
+  /** Start a conference room and invite the chosen contact (more can be added from the call). */
+  onStartConference?: (extension: string) => void;
   active?: boolean;
 }
 
@@ -28,9 +32,11 @@ const SUB_LABELS: Record<string, string> = {
   "7": "PQRS", "8": "TUV", "9": "WXYZ",
 };
 
-export function KeypadScreen({ onCall, onJoinTeams, active = true }: KeypadScreenProps) {
+export function KeypadScreen({ onCall, onJoinTeams, onStartConference, active = true }: KeypadScreenProps) {
   const [number, setNumber] = useState("");
+  const [pickingConference, setPickingConference] = useState(false);
   const { settings } = useSettingsStore();
+  const inCall = useCallStore((s) => !!s.activeCall);
 
   const handleKey = useCallback(
     (key: string) => {
@@ -72,7 +78,7 @@ export function KeypadScreen({ onCall, onJoinTeams, active = true }: KeypadScree
   }, [active, handleKey, handleDelete, handleCall, number]);
 
   return (
-    <div className="flex h-full items-center justify-center p-4">
+    <div className="flex h-full flex-col items-center justify-center gap-3 p-4">
       <Card className="w-full max-w-xs border-border/60 bg-card/75 shadow-xl">
         <CardContent className="space-y-6 p-6">
           <div className="min-h-11 rounded-xl border border-border/50 bg-background/70 px-3 py-2.5 text-center">
@@ -111,8 +117,30 @@ export function KeypadScreen({ onCall, onJoinTeams, active = true }: KeypadScree
               <Delete className="h-5 w-5" />
             </Button>
           </div>
+
+          {onStartConference && (
+            <Button
+              variant="outline"
+              className="w-full gap-2 rounded-xl"
+              onClick={() => setPickingConference(true)}
+              disabled={inCall}
+            >
+              <Users className="h-4 w-4" /> New conference
+            </Button>
+          )}
         </CardContent>
       </Card>
+      <ParkedCalls active={active} onPickUp={(slot) => onCall(slot, `Park ${slot}`)} />
+
+      {onStartConference && (
+        <AddParticipantSheet
+          open={pickingConference}
+          onClose={() => setPickingConference(false)}
+          exclude={[]}
+          title="Start a conference with"
+          onPick={onStartConference}
+        />
+      )}
     </div>
   );
 }

@@ -40,7 +40,7 @@ func (s *userService) GetByExtension(ctx context.Context, ext string) (*models.U
 }
 
 func (s *userService) LookupByPhone(ctx context.Context, phone string) (*models.User, error) {
-	return s.userRepo.GetByMobile(ctx, phone)
+	return s.userRepo.GetByMobile(ctx, normalizeMobile(phone))
 }
 
 func (s *userService) Delete(ctx context.Context, ext string) error {

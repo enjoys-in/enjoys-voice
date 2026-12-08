@@ -14,7 +14,6 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/cache"
 	"github.com/enjoys-in/enjoys-voice/api/internal/models"
 	"github.com/enjoys-in/enjoys-voice/api/internal/repository"
-	"github.com/enjoys-in/enjoys-voice/api/internal/twilio"
 )
 
 const (
@@ -24,25 +23,36 @@ const (
 	otpDigits      = 6
 )
 
+var ist = time.FixedZone("IST", 5*3600+30*60)
+
 type otpService struct {
 	auth     AuthService
 	userRepo repository.UserRepository
-	sms      *twilio.Client
+	sms      SMSSender
 	cache    cache.Cache
 	devEcho  bool
+	daily    int64
 }
 
 // NewOTPService builds the OTP service. sms delivers codes (when configured);
 // devEcho logs codes to the console for local development when no gateway is
-// set up. auth is reused so signup-via-OTP shares the exact account-creation
-// logic (extension generation, default settings, cache warming).
-func NewOTPService(auth AuthService, ur repository.UserRepository, sms *twilio.Client, c cache.Cache, devEcho bool) OTPService {
-	return &otpService{auth: auth, userRepo: ur, sms: sms, cache: c, devEcho: devEcho}
+// set up; dailyLimit caps codes sent per IST day (0 = unlimited). auth is reused
+// so signup-via-OTP shares the exact account-creation logic.
+func NewOTPService(auth AuthService, ur repository.UserRepository, sms SMSSender, c cache.Cache, devEcho bool, dailyLimit int) OTPService {
+	return &otpService{auth: auth, userRepo: ur, sms: sms, cache: c, devEcho: devEcho, daily: int64(dailyLimit)}
 }
 
 func otpCodeKey(purpose, mobile string) string     { return "otp:" + purpose + ":" + mobile }
 func otpAttemptsKey(purpose, mobile string) string { return "otp:att:" + purpose + ":" + mobile }
 func otpCooldownKey(purpose, mobile string) string { return "otp:cd:" + purpose + ":" + mobile }
+
+// otpDay returns today's IST counter key and the time left until IST midnight,
+// so each day's count expires with the day.
+func otpDay() (string, time.Duration) {
+	now := time.Now().In(ist)
+	y, m, d := now.Date()
+	return "otp:daily:" + now.Format("2006-01-02"), time.Date(y, m, d+1, 0, 0, 0, 0, ist).Sub(now)
+}
 
 // smsAvailable reports whether a code can actually be delivered (real gateway
 // or the dev console echo). Used to keep both login branches (existing vs not)
@@ -64,14 +74,6 @@ func genCode() (string, error) {
 	return fmt.Sprintf("%0*d", otpDigits, n.Int64()), nil
 }
 
-// e164 ensures a leading "+" for SMS delivery (stored mobiles may omit it).
-func e164(mobile string) string {
-	if strings.HasPrefix(mobile, "+") {
-		return mobile
-	}
-	return "+" + mobile
-}
-
 // issue generates, stores and sends a code for (purpose, mobile), enforcing the
 // per-number cooldown. It is the single place codes are minted.
 func (s *otpService) issue(ctx context.Context, purpose, mobile string) error {
@@ -80,6 +82,17 @@ func (s *otpService) issue(ctx context.Context, purpose, mobile string) error {
 	}
 	if exists, _ := s.cache.Exists(ctx, otpCooldownKey(purpose, mobile)); exists {
 		return ErrOTPCooldown
+	}
+	dayKey, dayLeft := otpDay()
+	if s.daily > 0 {
+		n, err := s.cache.IncrBy(ctx, dayKey, 1, dayLeft)
+		if err != nil {
+			return err
+		}
+		if n > s.daily {
+			_, _ = s.cache.IncrBy(ctx, dayKey, -1, dayLeft)
+			return ErrOTPDailyLimit
+		}
 	}
 
 	code, err := genCode()
@@ -93,6 +106,9 @@ func (s *otpService) issue(ctx context.Context, purpose, mobile string) error {
 
 	if err := s.send(ctx, mobile, code); err != nil {
 		_ = s.cache.Del(ctx, otpCodeKey(purpose, mobile))
+		if s.daily > 0 {
+			_, _ = s.cache.IncrBy(ctx, dayKey, -1, dayLeft)
+		}
 		return err
 	}
 
@@ -107,7 +123,7 @@ func (s *otpService) issue(ctx context.Context, purpose, mobile string) error {
 func (s *otpService) send(ctx context.Context, mobile, code string) error {
 	body := fmt.Sprintf("Your verification code is %s. It expires in 5 minutes.", code)
 	if s.sms.SMSEnabled() {
-		return s.sms.SendSMS(ctx, e164(mobile), body)
+		return s.sms.SendSMS(ctx, mobile, body)
 	}
 	if s.devEcho {
 		log.Printf("[otp] dev echo — code for %s: %s", mobile, code)
@@ -146,6 +162,9 @@ func (s *otpService) verify(ctx context.Context, purpose, mobile, code string) e
 
 func (s *otpService) RequestSignupOTP(ctx context.Context, mobile string) error {
 	m := normalizeMobile(mobile)
+	if !isIndianMobile(m) {
+		return ErrOTPIndiaOnly
+	}
 	if existing, _ := s.userRepo.GetByMobile(ctx, m); existing != nil {
 		return ErrMobileRegistered
 	}
@@ -157,6 +176,13 @@ func (s *otpService) VerifySignupOTP(ctx context.Context, name, mobile, password
 	if err := s.verify(ctx, "signup", m, code); err != nil {
 		return nil, err
 	}
+	generated := password == ""
+	if generated {
+		var err error
+		if password, err = genPassword(); err != nil {
+			return nil, err
+		}
+	}
 	// Account creation (extension, default settings, cache warming) lives in one
 	// place. Signup re-checks the number, so a race that registered it between
 	// request and verify surfaces as its "already registered" error.
@@ -167,7 +193,55 @@ func (s *otpService) VerifySignupOTP(ctx context.Context, name, mobile, password
 		}
 		return nil, err
 	}
+	if !generated {
+		password = ""
+	}
+	s.sendAccountDetails(user, password)
 	return user, nil
+}
+
+// nationalNumber is the number as the user types it at login (9876543210).
+func nationalNumber(e164 string) string { return strings.TrimPrefix(e164, "+91") }
+
+// passwordChars leaves out look-alikes (0/O, 1/l/I) since the password is
+// read off a phone and typed in.
+const passwordChars = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+// genPassword is the starting password of an OTP signup, sent to the user
+// with their login details.
+func genPassword() (string, error) {
+	b := make([]byte, 10)
+	limit := big.NewInt(int64(len(passwordChars)))
+	for i := range b {
+		n, err := rand.Int(rand.Reader, limit)
+		if err != nil {
+			return "", err
+		}
+		b[i] = passwordChars[n.Int64()]
+	}
+	return string(b), nil
+}
+
+func accountMessage(extension, login, password string) string {
+	msg := fmt.Sprintf("Your account is ready.\nExtension: %s\nLogin: %s or %s", extension, login, extension)
+	if password != "" {
+		msg += "\nPassword: " + password
+	}
+	return msg
+}
+
+// sendAccountDetails tells the new user their login over WhatsApp (or SMS).
+// It runs after the response so a slow relay never delays signup, and a
+// failure only costs the message, not the account.
+func (s *otpService) sendAccountDetails(user *models.User, password string) {
+	text := accountMessage(user.Extension, nationalNumber(user.Mobile), password)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := s.sms.SendSMS(ctx, user.Mobile, text); err != nil {
+			log.Printf("[otp] account details for ext %s not delivered: %v", user.Extension, err)
+		}
+	}()
 }
 
 func (s *otpService) RequestLoginOTP(ctx context.Context, mobile string) error {
@@ -177,6 +251,9 @@ func (s *otpService) RequestLoginOTP(ctx context.Context, mobile string) error {
 		return ErrOTPUnavailable
 	}
 	m := normalizeMobile(mobile)
+	if !isIndianMobile(m) {
+		return ErrOTPIndiaOnly
+	}
 	user, _ := s.userRepo.GetByMobile(ctx, m)
 	if user == nil {
 		return nil // report success but send nothing

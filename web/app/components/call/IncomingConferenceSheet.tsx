@@ -33,7 +33,7 @@ export function IncomingConferenceSheet({ onAccept, onDecline }: IncomingConfere
           <div className="flex-1 min-w-0">
             <p className="font-semibold text-lg truncate">{invite.name || "Conference"}</p>
             <p className="text-sm text-muted-foreground truncate">
-              {invite.fromName || invite.from} is inviting you
+              {invite.note || `${invite.fromName || invite.from} is inviting you`}
             </p>
           </div>
 

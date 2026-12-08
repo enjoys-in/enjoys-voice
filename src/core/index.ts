@@ -1,4 +1,7 @@
 export { config } from './config';
+export { TtlCache } from './ttl-cache';
+export { FailureLimiter, MemoryFailureStore } from './failure-limiter';
+export type { FailureLimiterOptions, FailureStore } from './failure-limiter';
 export type { AppConfig, SipPeer } from './config';
 export { verifyAccessToken, parseCookies } from './jwt';
 export type { JwtClaims } from './jwt';
@@ -6,5 +9,5 @@ export { signWidgetToken, verifyWidgetToken, WIDGET_TOKEN_TTL_SECONDS } from './
 export type { WidgetTokenClaims } from './widget-token';
 export { buildIceServers, mintTurnCredential } from './turn';
 export type { IceServer } from './turn';
-export { DbEvent, WriteJob, CallStatus, UnreachableReason, CallDirection, CallNotifyEvent, CallNotifyReason } from './types';
-export type { CallLog, SipUser, SipRegistration, Department, IVRCallState, Voicemail, BalanceDebitJob, WebhookCallSnapshot, WebhookEventPayload, WebhookDeliverJob } from './types';
+export { DbEvent, WriteJob, CallStatus, UnreachableReason, CallDirection, CallNotifyEvent, CallNotifyReason, SAY_ONCE_PREFIX } from './types';
+export type { CallLog, SipUser, SipRegistration, Department, IVRCallState, Voicemail, TranscriptStatus, BalanceDebitJob, WebhookCallSnapshot, WebhookEventPayload, WebhookDeliverJob } from './types';

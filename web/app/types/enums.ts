@@ -34,6 +34,7 @@ export const CallRecordStatus = {
   Answered: "answered",
   Ended: "ended",
   Missed: "missed",
+  Declined: "declined",
   Failed: "failed",
   Voicemail: "voicemail",
   Unreachable: "unreachable",

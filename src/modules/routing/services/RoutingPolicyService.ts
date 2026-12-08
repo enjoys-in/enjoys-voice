@@ -1,5 +1,5 @@
 import { AvailabilityService } from './AvailabilityService';
-import { BusinessHoursService } from './BusinessHoursService';
+import { BusinessHoursService, type BusinessHoursStatus } from './BusinessHoursService';
 import { PresenceService } from './PresenceService';
 
 export interface RoutingPolicySnapshot {
@@ -15,6 +15,10 @@ export class RoutingPolicyService {
     private readonly businessHours: BusinessHoursService,
     private readonly presence: PresenceService,
   ) {}
+
+  businessHoursStatus(now: Date): Promise<BusinessHoursStatus> {
+    return this.businessHours.status(now);
+  }
 
   async snapshot(extension: string, now: Date, userDnd = false): Promise<RoutingPolicySnapshot> {
     const [companyOpen, userWithinHours] = await Promise.all([

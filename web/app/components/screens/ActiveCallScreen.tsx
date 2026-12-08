@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Phone, PhoneOff, Mic, MicOff, Volume2, Hash, Circle, UserPlus, Users, Crown, ChevronDown } from "lucide-react";
+import { Phone, PhoneOff, PhoneForwarded, Mic, MicOff, Volume2, Hash, Pause, Play, Circle, UserPlus, Users, Crown, ChevronDown, Lock, LockOpen, Ear, EarOff, UserX, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useCallStore, useSettingsStore, useConferenceStore } from "../../stores";
-import { CallDirection, CallStatus } from "../../types";
+import { useCallStore, useSettingsStore, useConferenceStore, useContactStore } from "../../stores";
+import { CallDirection, CallStatus, type ConferenceControl } from "../../types";
 import { playDtmfTone } from "../../lib/dtmf";
 import { AddParticipantSheet } from "../call/AddParticipantSheet";
 
@@ -20,14 +20,30 @@ interface ActiveCallScreenProps {
    * conference it invites the chosen contact into the room.
    */
   onAddParticipant?: (extension: string) => void;
+  /** Room/member control (mute, deafen, remove, lock, record) in a conference. */
+  onConferenceControl?: (control: ConferenceControl) => void;
+  /** The signed-in user's extension, to tell host controls and self-mute apart. */
+  selfExtension?: string;
+  /** Hand a 1:1 call to another user: warm (talk first) or blind (transfer now). */
+  onTransfer?: (extension: string, mode: "warm" | "blind") => void;
+  /** Put a 1:1 call on hold or resume it; resolves false if refused. */
+  onSetHold?: (hold: boolean) => Promise<boolean>;
 }
 
 const DTMF_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"];
 
-export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecording, isRecording, onAddParticipant }: ActiveCallScreenProps) {
-  const { activeCall, muted, speakerOn, toggleMute, toggleSpeaker } = useCallStore();
+export function ActiveCallScreen({
+  onHangUp, onAnswer, onSendDtmf, onToggleRecording, isRecording, onAddParticipant, onConferenceControl, selfExtension, onTransfer,
+  onSetHold,
+}: ActiveCallScreenProps) {
+  const { activeCall, muted, held, speakerOn, toggleMute, toggleSpeaker } = useCallStore();
+  const [holdPending, setHoldPending] = useState(false);
   const { settings } = useSettingsStore();
   const conferenceRoom = useConferenceStore((s) => s.room);
+  const conferenceError = useConferenceStore((s) => s.error);
+  const transferTarget = useConferenceStore((s) => s.transferTarget);
+  const peerIsUser = useContactStore((s) => s.contacts.some((c) => c.extension === activeCall?.peerExtension));
+  const [showTransferPicker, setShowTransferPicker] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [showKeypad, setShowKeypad] = useState(false);
   const [dtmfEntered, setDtmfEntered] = useState("");
@@ -74,7 +90,7 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
     switch (activeCall.status) {
       case CallStatus.Dialing: return "Dialing...";
       case CallStatus.Ringing: return "Ringing...";
-      case CallStatus.Connected: return formatTime(elapsed);
+      case CallStatus.Connected: return held ? `On hold · ${formatTime(elapsed)}` : formatTime(elapsed);
       case CallStatus.Declined: return "Call declined";
       case CallStatus.NoAnswer: return "No answer";
       case CallStatus.Blocked: return "Number blocked";
@@ -89,6 +105,29 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
   const joinedCount = conferenceRoom?.participants.filter((p) => p.state === "joined").length ?? 0;
   const peerInitials = activeCall.peerName.slice(0, 2).toUpperCase();
   const title = isConference ? conferenceRoom?.name || activeCall.peerName || "Conference" : activeCall.peerName;
+
+  const room = isConference && onConferenceControl ? conferenceRoom : null;
+  const isHost = !!room && room.hostExtension === selfExtension;
+  const self = room?.participants.find((p) => p.extension === selfExtension);
+  const isMuted = room ? !!self?.muted : muted;
+  const handleMute = () =>
+    room && self ? onConferenceControl!({ action: "mute", target: self.extension, muted: !self.muted }) : toggleMute();
+  const recordingOn = room ? room.recording : isRecording;
+  const handleRecord = room ? () => onConferenceControl!({ action: "record", recording: !room.recording }) : onToggleRecording;
+  const canRecord = room ? isHost : !!onToggleRecording;
+  const canTransfer = !!onTransfer && !isConference && peerIsUser;
+  const canHold = !!onSetHold && !isConference;
+  const toggleHold = async () => {
+    if (!onSetHold || holdPending) return;
+    setHoldPending(true);
+    try {
+      await onSetHold(!held);
+    } finally {
+      setHoldPending(false);
+    }
+  };
+  const transferReady = !!room && !!transferTarget
+    && room.participants.some((p) => p.extension === transferTarget && p.state === "joined");
 
   // Members already in the call/room — excluded from the "add participant" picker.
   const memberExtensions = isConference && conferenceRoom
@@ -176,7 +215,7 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
                   {getStatusText()}
                   {isConference && conferenceRoom ? ` · ${joinedCount} joined` : ""}
                 </span>
-                {isActive && isRecording && (
+                {isActive && recordingOn && (
                   <span className="flex items-center gap-1 text-xs font-semibold text-destructive">
                     <span className="h-1.5 w-1.5 rounded-full bg-destructive animate-pulse" />
                     REC
@@ -224,9 +263,55 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
                       {p.state === "joined" ? "In conference" : p.state === "ringing" ? "Connecting…" : "Invited"}
                     </p>
                   </div>
-                  {p.muted && <MicOff className="h-4 w-4 text-muted-foreground" />}
+                  {p.deaf && <EarOff className="h-4 w-4 text-muted-foreground" aria-label="Deafened" />}
+                  {p.muted && <MicOff className="h-4 w-4 text-muted-foreground" aria-label="Muted" />}
+                  {isHost && p.state === "joined" && p.extension !== selfExtension && (
+                    <MemberControls
+                      muted={p.muted}
+                      deaf={p.deaf}
+                      onMute={() => onConferenceControl!({ action: "mute", target: p.extension, muted: true })}
+                      onDeaf={() => onConferenceControl!({ action: "deaf", target: p.extension, deaf: !p.deaf })}
+                      onKick={() => onConferenceControl!({ action: "kick", target: p.extension })}
+                    />
+                  )}
+                  {isHost && p.state === "invited" && p.extension !== selfExtension && (
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="h-7 w-7 rounded-full text-muted-foreground hover:text-destructive"
+                      onClick={() => onConferenceControl!({ action: "kick", target: p.extension })}
+                      aria-label="Cancel invite"
+                      title="Cancel invite"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
                 </div>
               ))}
+              {room && (
+                <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                  <span className="select-all font-mono text-muted-foreground" title="Phone callers dial in with these">
+                    Room {room.roomId} · PIN {room.pin}
+                  </span>
+                  {room.locked && (
+                    <span className="flex items-center gap-1 text-muted-foreground"><Lock className="h-3 w-3" /> Locked</span>
+                  )}
+                  {conferenceError && <span className="text-destructive">{conferenceError}</span>}
+                </div>
+              )}
+            </div>
+          )}
+
+          {!isConference && conferenceError && (
+            <p className="px-4 pb-1 text-center text-xs text-destructive">{conferenceError}</p>
+          )}
+
+          {/* Warm transfer: once the target is in, leave so the other two carry on. */}
+          {transferReady && (
+            <div className="px-4 pb-2">
+              <Button className="w-full gap-2 rounded-xl" onClick={onHangUp}>
+                <PhoneForwarded className="h-4 w-4" /> Complete transfer
+              </Button>
             </div>
           )}
 
@@ -262,12 +347,12 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <Button
                   size="icon"
-                  variant={muted ? "default" : "secondary"}
+                  variant={isMuted ? "default" : "secondary"}
                   className="h-11 w-11 rounded-full"
-                  onClick={toggleMute}
-                  aria-label={muted ? "Unmute" : "Mute"}
+                  onClick={handleMute}
+                  aria-label={isMuted ? "Unmute" : "Mute"}
                 >
-                  {muted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
+                  {isMuted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
                 </Button>
                 <Button
                   size="icon"
@@ -278,6 +363,19 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
                 >
                   <Volume2 className="h-5 w-5" />
                 </Button>
+                {canHold && (
+                  <Button
+                    size="icon"
+                    variant={held ? "default" : "secondary"}
+                    className="h-11 w-11 rounded-full"
+                    onClick={() => void toggleHold()}
+                    disabled={holdPending}
+                    aria-label={held ? "Resume call" : "Hold call"}
+                    title={held ? "Resume" : "Hold"}
+                  >
+                    {held ? <Play className="h-5 w-5" /> : <Pause className="h-5 w-5" />}
+                  </Button>
+                )}
                 {/* DTMF keypad — only for 1:1/IVR calls (not needed in a conference). */}
                 {!isConference && (
                   <Button
@@ -302,15 +400,38 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
                     <UserPlus className="h-5 w-5" />
                   </Button>
                 )}
-                {onToggleRecording && (
+                {canTransfer && (
                   <Button
                     size="icon"
-                    variant={isRecording ? "default" : "secondary"}
-                    className={`h-11 w-11 rounded-full ${isRecording ? "bg-destructive hover:bg-destructive/90 text-white animate-pulse" : ""}`}
-                    onClick={onToggleRecording}
-                    aria-label={isRecording ? "Stop recording" : "Record call"}
+                    variant="secondary"
+                    className="h-11 w-11 rounded-full"
+                    onClick={() => setShowTransferPicker(true)}
+                    aria-label="Transfer call"
+                    title="Transfer"
                   >
-                    <Circle className={`h-5 w-5 ${isRecording ? "fill-current" : ""}`} />
+                    <PhoneForwarded className="h-5 w-5" />
+                  </Button>
+                )}
+                {isHost && room && (
+                  <Button
+                    size="icon"
+                    variant={room.locked ? "default" : "secondary"}
+                    className="h-11 w-11 rounded-full"
+                    onClick={() => onConferenceControl!({ action: "lock", locked: !room.locked })}
+                    aria-label={room.locked ? "Unlock room" : "Lock room"}
+                  >
+                    {room.locked ? <Lock className="h-5 w-5" /> : <LockOpen className="h-5 w-5" />}
+                  </Button>
+                )}
+                {canRecord && (
+                  <Button
+                    size="icon"
+                    variant={recordingOn ? "default" : "secondary"}
+                    className={`h-11 w-11 rounded-full ${recordingOn ? "bg-destructive hover:bg-destructive/90 text-white animate-pulse" : ""}`}
+                    onClick={handleRecord}
+                    aria-label={recordingOn ? "Stop recording" : room ? "Record room" : "Record call"}
+                  >
+                    <Circle className={`h-5 w-5 ${recordingOn ? "fill-current" : ""}`} />
                   </Button>
                 )}
               </div>
@@ -353,6 +474,19 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
         </div>
       </div>
 
+      {canTransfer && (
+        <AddParticipantSheet
+          open={showTransferPicker}
+          onClose={() => setShowTransferPicker(false)}
+          exclude={[activeCall.peerExtension]}
+          title={`Transfer ${activeCall.peerName} to`}
+          actions={[
+            { label: "Talk first", onPick: (ext) => onTransfer!(ext, "warm") },
+            { label: "Transfer now", onPick: (ext) => onTransfer!(ext, "blind") },
+          ]}
+        />
+      )}
+
       {/* Add-participant picker (turns a 1:1 into a conference, or grows one). */}
       {onAddParticipant && (
         <AddParticipantSheet
@@ -364,5 +498,31 @@ export function ActiveCallScreen({ onHangUp, onAnswer, onSendDtmf, onToggleRecor
         />
       )}
     </>
+  );
+}
+
+/** Host-only actions on another member of the room. */
+function MemberControls({ muted, deaf, onMute, onDeaf, onKick }: {
+  muted: boolean;
+  deaf: boolean;
+  onMute: () => void;
+  onDeaf: () => void;
+  onKick: () => void;
+}) {
+  const btn = "h-7 w-7 rounded-full text-muted-foreground hover:text-foreground";
+  return (
+    <div className="flex shrink-0 items-center gap-0.5">
+      {!muted && (
+        <Button size="icon" variant="ghost" className={btn} onClick={onMute} aria-label="Mute member" title="Mute">
+          <MicOff className="h-3.5 w-3.5" />
+        </Button>
+      )}
+      <Button size="icon" variant="ghost" className={btn} onClick={onDeaf} aria-label={deaf ? "Let member hear" : "Deafen member"} title={deaf ? "Let them hear" : "Deafen"}>
+        {deaf ? <Ear className="h-3.5 w-3.5" /> : <EarOff className="h-3.5 w-3.5" />}
+      </Button>
+      <Button size="icon" variant="ghost" className={`${btn} hover:text-destructive`} onClick={onKick} aria-label="Remove member" title="Remove">
+        <UserX className="h-3.5 w-3.5" />
+      </Button>
+    </div>
   );
 }

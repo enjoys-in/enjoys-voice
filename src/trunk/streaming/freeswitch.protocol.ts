@@ -9,13 +9,13 @@ import type { MediaFrame, StreamStartMeta } from './types';
 
 /** Synthesize a StreamStartMeta from the URL path (UUID) and query params. */
 export function decodeFsStart(urlPath: string, urlParams: Record<string, string>): StreamStartMeta {
-  const uuid = urlPath.split('/').pop() || 'unknown';
+  const uuid = urlPath.split('?')[0].split('/').pop() || 'unknown';
   return {
     provider: 'freeswitch' as any,
     streamId: uuid,
     callId: uuid,
     tracks: ['inbound'],
-    format: { encoding: 'l16', sampleRate: 16000, channels: 1 },
+    format: { encoding: 'l16', sampleRate: 8000, channels: 1 },
     parameters: urlParams,
   };
 }

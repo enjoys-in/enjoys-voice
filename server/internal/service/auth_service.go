@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -24,12 +25,37 @@ func NewAuthService(ur repository.UserRepository, sr repository.SettingsReposito
 	return &authService{userRepo: ur, settingsRepo: sr, cache: c}
 }
 
-// normalizeMobile strips spaces and dashes from a phone number so the same
-// input always maps to one stored value (and one OTP cache key). Signup stores
-// numbers in this form, so login lookups and OTP keys must use it too.
+var (
+	indianLocal = regexp.MustCompile(`^[6-9][0-9]{9}$`)
+	e164Pattern = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
+)
+
+// normalizeMobile maps a phone number to the stored E.164 form so one input
+// always yields one value (and one OTP cache key). Bare 10-digit or 91-prefixed
+// Indian numbers get +91, matching the legacy rows migrated in 010.
 func normalizeMobile(mobile string) string {
-	n := strings.ReplaceAll(mobile, " ", "")
-	return strings.ReplaceAll(n, "-", "")
+	n := strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '-', '(', ')', '.':
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(mobile))
+	switch {
+	case strings.HasPrefix(n, "+"):
+		return n
+	case strings.HasPrefix(n, "00"):
+		return "+" + n[2:]
+	case indianLocal.MatchString(n):
+		return "+91" + n
+	case len(n) == 12 && strings.HasPrefix(n, "91") && indianLocal.MatchString(n[2:]):
+		return "+" + n
+	}
+	return n
+}
+
+func isIndianMobile(e164 string) bool {
+	return strings.HasPrefix(e164, "+91") && indianLocal.MatchString(e164[3:])
 }
 
 func (s *authService) Login(ctx context.Context, username, password string) (*models.User, error) {
@@ -80,6 +106,9 @@ func (s *authService) UpdateName(ctx context.Context, ext, name string) (*models
 
 func (s *authService) Signup(ctx context.Context, name, mobile, password string) (*models.User, error) {
 	normalized := normalizeMobile(mobile)
+	if !e164Pattern.MatchString(normalized) {
+		return nil, ErrInvalidMobile
+	}
 
 	// Check existing
 	if existing, _ := s.userRepo.GetByMobile(ctx, normalized); existing != nil {

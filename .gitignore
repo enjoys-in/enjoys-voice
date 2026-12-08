@@ -47,3 +47,6 @@ web/out/
 
 # ws-relay
 ws-relay/node_modules/
+
+# Go binaries built in server/ (go build ./cmd/...)
+server/*.exe

@@ -3,18 +3,25 @@ package models
 import "time"
 
 type UserSettings struct {
-	ID               uint   `gorm:"primaryKey" json:"id"`
-	UserID           uint   `gorm:"uniqueIndex;not null" json:"user_id"`
-	Extension        string `gorm:"index;size:20;not null" json:"extension"`
-	SoundsEnabled    bool   `gorm:"default:true" json:"sounds_enabled"`
-	DtmfEnabled      bool   `gorm:"default:true" json:"dtmf_enabled"`
-	CallerTune       string `gorm:"size:255;default:'caller_tune.wav'" json:"caller_tune"`
-	Ringtone         string `gorm:"size:255;default:'ringtone.wav'" json:"ringtone"`
+	ID            uint   `gorm:"primaryKey" json:"id"`
+	UserID        uint   `gorm:"uniqueIndex;not null" json:"user_id"`
+	Extension     string `gorm:"index;size:20;not null" json:"extension"`
+	SoundsEnabled bool   `gorm:"default:true" json:"sounds_enabled"`
+	DtmfEnabled   bool   `gorm:"default:true" json:"dtmf_enabled"`
+	CallerTune    string `gorm:"size:255;default:'caller_tune.wav'" json:"caller_tune"`
+	Ringtone      string `gorm:"size:255;default:'ringtone.wav'" json:"ringtone"`
+	// Browser → Phone fallback: when the user's apps can't take a call, ring
+	// PstnMobile (with PstnCountryCode), else their account mobile.
 	PstnEnabled      bool   `gorm:"default:false" json:"pstn_enabled"`
 	PstnMobile       string `gorm:"size:20" json:"pstn_mobile"`
 	PstnCountryCode  string `gorm:"size:5;default:'+91'" json:"pstn_country_code"`
 	RecordingEnabled bool   `gorm:"default:false" json:"recording_enabled"`
 	VoicemailEnabled bool   `gorm:"default:false" json:"voicemail_enabled"`
+	// Phone → Browser forwarding: calls to PstnForwardNumber (else the account
+	// mobile) go to PstnForwardTarget, else the user's own extension.
+	PstnForwardEnabled bool   `gorm:"column:pstn_forward_enabled;default:false" json:"pstn_forward_enabled"`
+	PstnForwardNumber  string `gorm:"column:pstn_forward_number;size:20" json:"pstn_forward_number"`
+	PstnForwardTarget  string `gorm:"column:pstn_forward_target;size:50" json:"pstn_forward_target"`
 	// DND (Do Not Disturb): when true, inbound calls do NOT ring the user's
 	// device — they go straight to voicemail (or a silent SIP 480 when voicemail
 	// is off). Intentional silence, distinct from genuine unreachability.

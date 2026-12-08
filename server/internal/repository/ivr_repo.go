@@ -47,7 +47,7 @@ func (r *ivrFlowRepo) GetByExtension(ctx context.Context, ext string) (*models.I
 func (r *ivrFlowRepo) Upsert(ctx context.Context, flow *models.IvrFlow) error {
 	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"name", "extension", "enabled", "graph", "updated_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"name", "extension", "enabled", "tts_provider", "tts_voice", "graph", "updated_at"}),
 	}).Create(flow).Error
 }
 

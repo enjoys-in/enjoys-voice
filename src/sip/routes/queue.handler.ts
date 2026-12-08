@@ -89,7 +89,7 @@ export class QueueHandler implements RouteHandler {
     // max-wait deadline — play the "no agents online" prompt and end. When at
     // least one agent is online (available OR busy) we fall through to the
     // normal enqueue/hold flow, whose timeout plays the "all agents busy" prompt.
-    const availability = services.queue.agentAvailability(queueId);
+    const availability = await services.queue.agentAvailability(queueId);
     if (availability.online === 0) {
       console.log(`📭 Queue [${queue.name}]: no agents online → announcement`);
       services.db.updateCall(ctx.callId, { to: `queue:${queueId}`, status: 'missed' });
@@ -101,7 +101,7 @@ export class QueueHandler implements RouteHandler {
     }
 
     const callerName = ctx.req.get('X-Display-Name') || ctx.req.callingName || caller;
-    services.queue.enqueue(queueId, ctx.callId, caller, callerName);
+    await services.queue.enqueue(queueId, ctx.callId, caller, callerName);
     services.db.updateCall(ctx.callId, { to: `queue:${queueId}`, status: 'answered' });
     console.log(`📞 Queue [${queue.name}]: ${caller} (${callerName}) entered queue ${queueId}`);
 
@@ -112,30 +112,31 @@ export class QueueHandler implements RouteHandler {
       maxWaitMs: config.queue.maxWaitSecs * 1000,
       callerNumber: caller,
       callerName,
-      // Pick the next agent via the queue's strategy, resolving their current
-      // SIP contact so we can ring them. Skips agents with no live contact.
-      nextAgent: () => {
+      // Claim the next agent via the queue's strategy (atomically, shared with
+      // other engines), resolving their current SIP contact so we can ring
+      // them. An agent with no live contact is released and skipped.
+      nextAgent: async () => {
         const exclude = new Set<string>();
-        // Try in strategy order, skipping anyone whose registration vanished.
-        for (let i = 0; i < queue.agents.size; i++) {
-          const agent = services.queue.nextAvailableAgent(queueId, exclude);
+        for (let i = 0; i < queue.agents.length; i++) {
+          const agent = await services.queue.nextAvailableAgent(queueId, exclude, ctx.callId);
           if (!agent) return null;
           const reg = services.db.getRegistration(agent.extension);
           const contactUri = reg?.contact.match(/<([^>]+)>/)?.[1] || reg?.contact;
           if (contactUri) {
             return { extension: agent.extension, contactUri, name: agent.name };
           }
+          await services.queue.releaseRing(queueId, ctx.callId, agent.extension);
           exclude.add(agent.extension);
         }
         return null;
       },
       hooks: {
-        onRingAgent: (ext) => services.queue.markCallerRinging(queueId, ctx.callId, ext),
-        onAgentNoAnswer: (ext) => services.queue.releaseRing(queueId, ctx.callId, ext),
-        onConnected: (ext) => services.queue.markCallerConnected(queueId, ctx.callId, ext),
-        onAbandoned: () => services.queue.dequeue(queueId, ctx.callId),
-        onTimeout: () => services.queue.dequeue(queueId, ctx.callId),
-        onEnded: () => services.queue.dequeue(queueId, ctx.callId),
+        onRingAgent: (ext) => track(services.queue.markCallerRinging(queueId, ctx.callId, ext)),
+        onAgentNoAnswer: (ext) => track(services.queue.releaseRing(queueId, ctx.callId, ext)),
+        onConnected: (ext) => track(services.queue.markCallerConnected(queueId, ctx.callId, ext)),
+        onAbandoned: () => track(services.queue.dequeue(queueId, ctx.callId)),
+        onTimeout: () => track(services.queue.dequeue(queueId, ctx.callId)),
+        onEnded: () => track(services.queue.dequeue(queueId, ctx.callId)),
       },
     });
 
@@ -150,9 +151,14 @@ export class QueueHandler implements RouteHandler {
         services.db.updateCall(ctx.callId, { status: 'missed' });
         break;
       default:
-        services.queue.dequeue(queueId, ctx.callId);
+        track(services.queue.dequeue(queueId, ctx.callId));
         services.db.updateCall(ctx.callId, { status: 'failed' });
     }
     return true;
   }
+}
+
+/** Queue state updates from media callbacks run in the background; log failures. */
+function track(p: Promise<unknown>): void {
+  p.catch((err: any) => console.warn(`⚠️  queue state update failed: ${err?.message}`));
 }

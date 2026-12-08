@@ -5,10 +5,11 @@ import type { WidgetTokenClaims } from '@/core';
 import { SipStatus, CallStatus, CallDirection, UnreachableReason, CallNotifyEvent, CallNotifyReason } from '@/core/types';
 import { DatabaseService, TrunkService, AuditService, DialPlanService, RouteType } from '@/services';
 import type { DialResult, ConferenceService, QueueService, RoutingRuleRecord } from '@/services';
-import { PushService } from '@/services';
+import { PushService, RedisFailureStore } from '@/services';
 import type { RegistrationStore } from '@/services/registration';
 import type { RoutingOrchestrator } from '@/modules/routing';
 import { IVRSystem } from './ivr.system';
+import { AnchorUnavailableError, connectAnchored, destroyQuietly } from './media/anchored-call';
 import { SipAbuseGuard } from './abuse-guard';
 import {
   TrunkInboundHandler, TeamsMeetingHandler, ConferenceHandler, QueueHandler, EmergencyHandler, IvrHandler,
@@ -24,6 +25,7 @@ export class SipServer {
   private dialPlan = new DialPlanService();
   /** SIP rate limiter: tracks REGISTER/INVITE per IP */
   private sipRateMap = new Map<string, { count: number; resetAt: number }>();
+  private nextRateSweep = 0;
   private readonly SIP_RATE_LIMIT = config.sip.rateLimit; // per window per IP (env SIP_RATE_LIMIT)
   private readonly SIP_RATE_WINDOW = config.sip.rateWindowMs;
   /** Abuse guard: bans source IPs that repeatedly flood/scan/spoof. */
@@ -76,6 +78,7 @@ export class SipServer {
       banMs: config.sip.banDurationMs,
       firewallCmd: config.sip.firewallCmd,
       isTrusted: (ip) => this.trunk.isFromTrunk(ip) || config.sip.trustedIps.includes(ip),
+      store: new RedisFailureStore('sip:abuse'),
     });
   }
 
@@ -93,6 +96,7 @@ export class SipServer {
   /** Check SIP rate limit per source IP. Returns true if allowed. */
   private checkSipRate(ip: string): boolean {
     const now = Date.now();
+    if (now >= this.nextRateSweep) this.sweepSipRate(now);
     const entry = this.sipRateMap.get(ip);
     if (!entry || now > entry.resetAt) {
       this.sipRateMap.set(ip, { count: 1, resetAt: now + this.SIP_RATE_WINDOW });
@@ -100,6 +104,14 @@ export class SipServer {
     }
     entry.count++;
     return entry.count <= this.SIP_RATE_LIMIT;
+  }
+
+  /** Drop expired windows so IPs that stop sending (scanners) don't accumulate. */
+  private sweepSipRate(now: number): void {
+    for (const [ip, entry] of this.sipRateMap) {
+      if (now > entry.resetAt) this.sipRateMap.delete(ip);
+    }
+    this.nextRateSweep = now + this.SIP_RATE_WINDOW;
   }
 
   async start(): Promise<void> {
@@ -149,9 +161,15 @@ export class SipServer {
     console.log('🔄 IVR: Connecting to FreeSWITCH...');
     this.ivr = new IVRSystem(this.srf, this.db, undefined, this.routing);
     if (this.notifyFn) this.ivr.setNotifier(this.notifyFn);
+    this.conference.attachMedia(this.ivr);
+    this.ivr.setConferenceService(this.conference);
     const ok = await this.ivr.initialize();
-    if (ok) console.log('🎙️ IVR: Ready');
-    else console.warn('⚠️ IVR: Not available (media features disabled)');
+    if (ok) {
+      console.log('🎙️ IVR: Ready');
+      this.ivr.startBackgroundJobs();
+    } else {
+      console.warn('⚠️ IVR: Not available (media features disabled)');
+    }
   }
 
   // ─── SIP Method Handlers ─────────────────────────────
@@ -167,12 +185,12 @@ export class SipServer {
       try {
         const ip = req.source_address;
         // Banned source → refuse instantly, before any rate accounting or lookup.
-        if (this.abuse.isBanned(ip)) {
+        if (await this.abuse.isBanned(ip)) {
           res.send(SipStatus.Forbidden);
           return;
         }
         if (!this.checkSipRate(ip)) {
-          this.abuse.recordOffense(ip, 'register_flood');
+          void this.abuse.recordOffense(ip, 'register_flood');
           res.send(SipStatus.RateLimited);
           return;
         }
@@ -195,7 +213,7 @@ export class SipServer {
         if (!user) {
           console.log(`❌ SIP REGISTER: Unknown user "${username}" (available: ${this.db.getUsers().map(u => u.extension).join(',')})`);
           // Credential scanning — count it toward an IP ban.
-          this.abuse.recordOffense(ip, 'unknown_register');
+          void this.abuse.recordOffense(ip, 'unknown_register');
           res.send(SipStatus.Forbidden);
           return;
         }
@@ -220,7 +238,7 @@ export class SipServer {
           res.send(SipStatus.OK, { headers: { 'Contact': contact, 'Expires': expires.toString() } });
           // A valid registration clears this IP's offense tally so a real user
           // behind a shared NAT isn't punished for a scanner on the same address.
-          this.abuse.recordSuccess(ip);
+          void this.abuse.recordSuccess(ip);
 
           // Refresh this user's blocking/forwarding/PSTN detail from Postgres so
           // routing reflects any dashboard changes. Fire-and-forget: the 200 OK
@@ -246,12 +264,12 @@ export class SipServer {
       try {
         // Banned source → refuse instantly, before any rate accounting, routing,
         // DB lookup, or call-history write.
-        if (this.abuse.isBanned(ip)) {
+        if (await this.abuse.isBanned(ip)) {
           res.send(SipStatus.Forbidden);
           return;
         }
         if (!this.checkSipRate(ip)) {
-          this.abuse.recordOffense(ip, 'invite_flood');
+          void this.abuse.recordOffense(ip, 'invite_flood');
           res.send(SipStatus.RateLimited);
           return;
         }
@@ -303,7 +321,7 @@ export class SipServer {
           route = { ...route, type: RouteType.IVR };
         }
         if (!fromTrunk && !widgetClaims && !this.isInviteLegitimate(route, callingNumber)) {
-          this.abuse.recordOffense(ip, `unroutable:${route.type}`);
+          void this.abuse.recordOffense(ip, `unroutable:${route.type}`);
           console.warn(`🚫 Rejected INVITE ${callingNumber} → ${calledNumber} (${route.type}, src ${ip}) — not routable/spoofed`);
           this.audit.log('call_blocked', callingNumber, {
             to: calledNumber, reason: 'unroutable_or_spoofed', route: route.type,
@@ -569,10 +587,10 @@ export class SipServer {
     console.log(`   Sending INVITE to: ${contactUri}`);
 
     try {
-      // Create B2BUA with a 15s no-answer timeout
-      const { uas, uac } = await this.srf.createB2BUA(req, res, contactUri, b2bOpts);
+      // Ring the callee (15s no-answer timeout) and connect both legs.
+      const { uas, uac } = await this.connectCallLegs(req, res, contactUri, b2bOpts, callingNumber, calledExt);
 
-      console.log(`✅ Call connected: ${callingNumber} → ${calledExt} via B2BUA`);
+      console.log(`✅ Call connected: ${callingNumber} → ${calledExt}`);
       this.notifyFn?.(callingNumber, CallNotifyEvent.Answered, { target: calledExt, callId });
       this.audit.log('call_answered', callingNumber, { to: calledExt, callId });
 
@@ -580,8 +598,8 @@ export class SipServer {
         this.db.updateCall(callId, { status: CallStatus.Ended, endTime: new Date().toISOString() });
         this.audit.log('call_ended', callingNumber, { to: calledExt, callId });
       };
-      uas.on('destroy', () => { uac.destroy(); onDestroy(); });
-      uac.on('destroy', () => { uas.destroy(); onDestroy(); });
+      uas.on('destroy', () => { destroyQuietly(uac); onDestroy(); });
+      uac.on('destroy', () => { destroyQuietly(uas); onDestroy(); });
 
       this.db.updateCall(callId, { status: CallStatus.Answered });
     } catch (err: any) {
@@ -646,6 +664,38 @@ export class SipServer {
         if (!res.finalResponseSent) res.send(SipStatus.ServiceUnavailable);
       }
     }
+  }
+
+  /**
+   * Ring the callee and connect both legs. With ANCHOR_INTERNAL_CALLS the audio
+   * flows through FreeSWITCH (falling back to direct media when the media
+   * server is unavailable); otherwise a plain B2BUA with direct media. Either
+   * way the caller's INVITE stays open until the callee answers, and failures
+   * carry the callee's SIP status for the fallback chain.
+   */
+  private async connectCallLegs(
+    req: any, res: any, contactUri: string, b2bOpts: any, callingNumber: string, calledExt: string,
+  ): Promise<{ uas: Srf.Dialog; uac: Srf.Dialog }> {
+    if (config.sip.anchorInternalCalls && this.ivr) {
+      const ms = await this.ivr.mediaServer();
+      if (ms) {
+        try {
+          const domain = config.server.domain;
+          const name = String(req.callingName || this.db.getUser(callingNumber)?.name || '').replace(/"/g, '');
+          const call = await connectAnchored(this.srf, ms, req, res, contactUri, {
+            from: `${name ? `"${name}" ` : ''}<sip:${callingNumber}@${domain}>`,
+            to: `<sip:${calledExt}@${domain}>`,
+            timeoutMs: b2bOpts.timeout,
+          });
+          console.log(`🎚️ Anchored through FreeSWITCH: ${callingNumber} → ${calledExt}`);
+          return call;
+        } catch (err) {
+          if (!(err instanceof AnchorUnavailableError)) throw err;
+          console.warn(`⚠️ Anchoring unavailable (${err.message}) — using direct media`);
+        }
+      }
+    }
+    return this.srf.createB2BUA(req, res, contactUri, b2bOpts);
   }
 
   /**
@@ -801,8 +851,8 @@ export class SipServer {
       const onDestroy = () => {
         this.db.updateCall(callId, { status: CallStatus.Ended, endTime: new Date().toISOString() });
       };
-      uas.on('destroy', () => { uac.destroy(); onDestroy(); });
-      uac.on('destroy', () => { uas.destroy(); onDestroy(); });
+      uas.on('destroy', () => { destroyQuietly(uac); onDestroy(); });
+      uac.on('destroy', () => { destroyQuietly(uas); onDestroy(); });
 
       this.db.updateCall(callId, { status: CallStatus.Answered });
     } catch (fwdErr: any) {

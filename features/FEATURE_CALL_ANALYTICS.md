@@ -6,7 +6,7 @@
 > much *you* spent, and how your usage trends over time.
 >
 > **What already exists to build on:**
->   - Admin dashboard (`web/app/admin/page.tsx` OverviewTab): live engine metrics,
+>   - Admin dashboard (`web/app/control-plane/page.tsx` OverviewTab): live engine metrics,
 >     call-volume charts, status breakdown, spend-over-time. Uses recharts.
 >   - Go stats endpoint (`GET /api/g/stats`): aggregates `call_records` —
 >     `totalCalls`, `answeredCalls`, `avgDuration`, `totalCost`, per-day buckets.
@@ -108,7 +108,7 @@
 - [ ] Add an **Analytics** icon/tab to the main nav (bar chart icon) — or place
       it as a header button in the Recents screen (less intrusive for a personal
       phone).
-- [ ] The admin dashboard (`/admin`) stays separate — it's engine-level metrics.
+- [ ] The admin dashboard (`/control-plane`) stays separate — it's engine-level metrics.
       This is user-level.
 
 ## Guardrails / Edge Cases
