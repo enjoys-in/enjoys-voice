@@ -37,6 +37,11 @@ const SERVER_FIELDS = {
   recordingEnabled: "recording_enabled",
   voicemailEnabled: "voicemail_enabled",
   dnd: "dnd",
+  notifyMissedPush: "notify_missed_push",
+  notifyMissedEmail: "notify_missed_email",
+  notifyVoicemailPush: "notify_vm_push",
+  notifyVoicemailEmail: "notify_vm_email",
+  notificationEmail: "notification_email",
 } as const satisfies Partial<Record<keyof UserSettings, keyof GoSettingsInput>>;
 
 type ServerField = keyof typeof SERVER_FIELDS;
@@ -54,6 +59,11 @@ function fromServer(s: GoSettings): SavedSettings {
     recordingEnabled: s.recording_enabled,
     voicemailEnabled: s.voicemail_enabled,
     dnd: s.dnd,
+    notifyMissedPush: s.notify_missed_push,
+    notifyMissedEmail: s.notify_missed_email,
+    notifyVoicemailPush: s.notify_vm_push,
+    notifyVoicemailEmail: s.notify_vm_email,
+    notificationEmail: s.notification_email || "",
   };
 }
 

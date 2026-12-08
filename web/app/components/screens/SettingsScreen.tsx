@@ -16,6 +16,7 @@ import {
   Phone,
   Globe,
   BellOff,
+  Bell,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -483,6 +484,40 @@ export function SettingsScreen() {
                 checked={settings.voicemailEnabled}
                 onChange={(v) => saveSettings({ voicemailEnabled: v })}
               />
+            </div>
+          </SectionCard>
+
+          <SectionCard title="Notifications" icon={Bell}>
+            <div className="space-y-2">
+              <ToggleRow
+                label="Missed-call push"
+                checked={settings.notifyMissedPush}
+                onChange={(v) => saveSettings({ notifyMissedPush: v })}
+              />
+              <ToggleRow
+                label="Voicemail push"
+                checked={settings.notifyVoicemailPush}
+                onChange={(v) => saveSettings({ notifyVoicemailPush: v })}
+              />
+              <ToggleRow
+                label="Missed-call email"
+                checked={settings.notifyMissedEmail}
+                onChange={(v) => saveSettings({ notifyMissedEmail: v })}
+              />
+              <ToggleRow
+                label="Voicemail email"
+                checked={settings.notifyVoicemailEmail}
+                onChange={(v) => saveSettings({ notifyVoicemailEmail: v })}
+              />
+              <Separator className="opacity-40" />
+              <FormField label="Notification email" hint="Where email notifications go. Leave empty for none.">
+                <Input
+                  type="email"
+                  placeholder="you@example.com"
+                  value={settings.notificationEmail}
+                  onChange={(e) => saveSettings({ notificationEmail: e.target.value.trim() }, { typing: true })}
+                />
+              </FormField>
             </div>
           </SectionCard>
         </div>
