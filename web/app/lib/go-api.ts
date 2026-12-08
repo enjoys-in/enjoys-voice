@@ -805,6 +805,105 @@ export interface GoBlockedCaller {
   createdAt: string;
 }
 
+// ─── Conferences (admin) ────────────────────────────────
+
+export type GoConfMemberState = "invited" | "ringing" | "joined";
+
+export interface GoConfMember {
+  /** Extension or phone number. */
+  extension: string;
+  name: string;
+  state: GoConfMemberState;
+  joinedAt?: number;
+  muted: boolean;
+  deaf: boolean;
+  isHost: boolean;
+  memberId?: string;
+}
+
+export interface GoConfRoomOptions {
+  maxMembers: number;
+  announce: boolean;
+  waitHost: boolean;
+  quiet: boolean;
+}
+
+export interface GoLiveConference {
+  id: string;
+  name: string;
+  host: string;
+  /** Unix ms. */
+  createdAt: number;
+  locked: boolean;
+  recording: boolean;
+  scheduled: boolean;
+  pin: string;
+  options: GoConfRoomOptions;
+  members: GoConfMember[];
+}
+
+export type GoConfAction =
+  | "mute"
+  | "unmute"
+  | "deaf"
+  | "undeaf"
+  | "kick"
+  | "lock"
+  | "unlock"
+  | "record_start"
+  | "record_stop"
+  | "end"
+  | "dial";
+
+export interface GoConfControlInput {
+  action: GoConfAction;
+  member?: string;
+  number?: string;
+}
+
+export interface GoScheduledConference {
+  id: number;
+  /** 6-digit dial-in number. */
+  room: string;
+  name: string;
+  hostExtension: string;
+  pin: string;
+  invitees: string[];
+  startsAt: string;
+  endsAt: string;
+  maxMembers: number;
+  announce: boolean;
+  waitHost: boolean;
+  quiet: boolean;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GoScheduledConferenceInput {
+  name: string;
+  hostExtension: string;
+  /** "" = generate; else 4-6 digits. */
+  pin: string;
+  invitees: string[];
+  startsAt: string;
+  endsAt: string;
+  /** 0 = default cap; ≤100. */
+  maxMembers: number;
+  announce: boolean;
+  waitHost: boolean;
+  quiet: boolean;
+}
+
+export interface GoConfRecording {
+  id: number;
+  room: string;
+  roomName: string;
+  startedBy: string;
+  startedAt: string;
+  endedAt: string | null;
+}
+
 // ─── Call queues (admin-managed ACD queues) ─────────────
 
 export type GoQueueStrategy = "longest-idle" | "round-robin" | "sequential" | "ring-all";
@@ -1148,6 +1247,15 @@ export interface GoAuditLog {
 }
 
 // ─── Client ─────────────────────────────────────────────
+
+/** A call waiting in a park slot; dial the slot to pick it up. */
+export interface GoParkedCall {
+  slot: string;
+  caller: string;
+  name?: string;
+  parker: string;
+  since: number;
+}
 
 export const goApi = {
   // Auth — issues JWT access + refresh tokens and returns the SIP config.
@@ -1760,6 +1868,11 @@ export const goApi = {
   },
 
   // Company-wide caller block list (admin).
+  park: {
+    list(): Promise<GoParkedCall[]> {
+      return rawGoRequest<GoParkedCall[]>(`/park`);
+    },
+  },
   blockedCallers: {
     list(): Promise<GoBlockedCaller[]> {
       return goRequest<GoBlockedCaller[]>(`/blocked-callers`);
@@ -1772,6 +1885,53 @@ export const goApi = {
     },
     remove(id: number): Promise<void> {
       return goRequest<unknown>(`/blocked-callers/${id}`, {
+        method: "DELETE",
+      }).then(() => undefined);
+    },
+  },
+
+  // Conferences (admin): live rooms, booked rooms and recordings.
+  conferences: {
+    // Uncached: polled while the Live view is open.
+    live(): Promise<GoLiveConference[]> {
+      return rawGoRequest<GoLiveConference[]>(`/conferences/live`);
+    },
+    control(room: string, input: GoConfControlInput): Promise<unknown> {
+      return goRequest<unknown>(`/conferences/live/${encodeURIComponent(room)}/control`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+    listScheduled(): Promise<GoScheduledConference[]> {
+      return goRequest<GoScheduledConference[]>(`/conferences/scheduled`);
+    },
+    createScheduled(input: GoScheduledConferenceInput): Promise<GoScheduledConference> {
+      return goRequest<GoScheduledConference>(`/conferences/scheduled`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+    updateScheduled(id: number, input: GoScheduledConferenceInput): Promise<GoScheduledConference> {
+      return goRequest<GoScheduledConference>(`/conferences/scheduled/${id}`, {
+        method: "PUT",
+        body: JSON.stringify(input),
+      });
+    },
+    removeScheduled(id: number): Promise<void> {
+      return goRequest<unknown>(`/conferences/scheduled/${id}`, {
+        method: "DELETE",
+      }).then(() => undefined);
+    },
+    // Uncached: a recording's endedAt changes while it is still running.
+    recordings(room?: string): Promise<GoConfRecording[]> {
+      const q = room ? `?room=${encodeURIComponent(room)}` : "";
+      return rawGoRequest<GoConfRecording[]>(`/conferences/recordings${q}`);
+    },
+    recordingAudio(id: number): Promise<Blob> {
+      return goBlobRequest(`/conferences/recordings/${id}/audio`);
+    },
+    removeRecording(id: number): Promise<void> {
+      return goRequest<unknown>(`/conferences/recordings/${id}`, {
         method: "DELETE",
       }).then(() => undefined);
     },

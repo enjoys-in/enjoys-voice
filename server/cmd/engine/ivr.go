@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"path"
 
 	"gorm.io/gorm"
 
@@ -47,8 +48,12 @@ func newIVR(cfg config.EngineConfig, db *gorm.DB, valkey cache.Cache, calls ivrc
 			MaxWait:     cfg.Queues.MaxWait,
 			Domain:      cfg.SIP.Realm,
 		},
-		Teams:      ivrcall.TeamsConfig{DTMFDelay: cfg.Teams.DTMFDelay, JoinFail: cfg.Teams.JoinFail},
-		Conference: ivrcall.ConferenceConfig{Profile: cfg.Conferences.Profile},
+		Teams: ivrcall.TeamsConfig{DTMFDelay: cfg.Teams.DTMFDelay, JoinFail: cfg.Teams.JoinFail},
+		Conference: ivrcall.ConferenceConfig{
+			Profile:  cfg.Conferences.Profile,
+			NamesDir: path.Join(cfg.Conferences.RecordingsDir, "conference", "names"),
+			MOH:      cfg.Queues.MOH,
+		},
 	}, ivrcall.Deps{
 		Media:       media,
 		Flows:       store.NewFlows(db, valkey),

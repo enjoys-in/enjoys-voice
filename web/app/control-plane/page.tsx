@@ -22,6 +22,7 @@ import {
   Webhook,
   Bot,
   Cloud,
+  Presentation,
 } from "lucide-react";
 import { WorkspaceShell, type NavGroup } from "../components/layout/WorkspaceShell";
 import { StatusBadge } from "../components/ui/saas-kit";
@@ -37,6 +38,7 @@ import { RatesTab } from "./components/RatesTab";
 import { AuditTab } from "./components/AuditTab";
 import { TrunksTab } from "./components/TrunksTab";
 import { QueuesTab } from "./components/QueuesTab";
+import { ConferencesTab } from "./components/ConferencesTab";
 import { ApiKeysTab } from "./components/ApiKeysTab";
 import { ConnectorsTab } from "./components/ConnectorsTab";
 import { HoursTab } from "./components/HoursTab";
@@ -58,6 +60,7 @@ type Tab =
   | "trunks"
   | "cloudtrunks"
   | "queues"
+  | "conferences"
   | "hours"
   | "apikeys"
   | "webhooks"
@@ -71,6 +74,7 @@ const USER_TABS = new Set<Tab>([
   "calls",
   "voicemail",
   "routing",
+  "queues",
   "apikeys",
   "webhooks",
   "aiagents",
@@ -146,6 +150,7 @@ export default function AdminPage() {
           { id: "routing", label: "Call Routing", icon: Waypoints },
           { id: "aiagents", label: "AI Agents", icon: Bot },
           { id: "queues", label: "Queues", icon: Headphones },
+          { id: "conferences", label: "Conferences", icon: Presentation },
           { id: "hours", label: "Working Hours", icon: Clock },
           { id: "trunks", label: "Trunks", icon: Radio },
           { id: "cloudtrunks", label: "Cloud Trunks", icon: Cloud },
@@ -226,6 +231,7 @@ export default function AdminPage() {
         {tab === "trunks" && <TrunksTab />}
         {tab === "cloudtrunks" && <CloudTrunksTab />}
         {tab === "queues" && <QueuesTab users={users} />}
+        {tab === "conferences" && <ConferencesTab users={users} />}
         {tab === "hours" && <HoursTab users={users} />}
         {tab === "apikeys" && <ApiKeysTab />}
         {tab === "webhooks" && <WebhooksTab />}

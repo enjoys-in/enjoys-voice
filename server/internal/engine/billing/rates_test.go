@@ -52,3 +52,35 @@ func TestMinChargeAndUnrated(t *testing.T) {
 		t.Fatal("without a rate book nothing is unrated")
 	}
 }
+
+func TestAffordable(t *testing.T) {
+	b := NewBook([]Plan{{ID: 1, Currency: "USD", Default: true, Rates: []Rate{
+		{Prefix: "1", SellPerMin: 0.6, IncrementSecs: 6},
+		{Prefix: "44", SellPerMin: 1.2, SetupFee: 0.5, IncrementSecs: 60, MinSecs: 60},
+		{Prefix: "91", SellPerMin: 0},
+	}}})
+	cases := []struct {
+		number  string
+		balance float64
+		secs    int
+		limited bool
+	}{
+		{"+15550001111", 1.0, 96, true},
+		{"+15550001111", 0.05, 0, true},
+		{"+447700900000", 2.0, 60, true},
+		{"+447700900000", 1.6, 0, true},
+		{"+919876543210", 0, 0, false},
+		{"+33123456789", 10, 0, false},
+	}
+	for _, c := range cases {
+		secs, limited := b.Affordable(c.number, c.balance, nil)
+		if secs != c.secs || limited != c.limited {
+			t.Errorf("%s with %.2f: %d %v, want %d %v", c.number, c.balance, secs, limited, c.secs, c.limited)
+		}
+		if limited && secs > 0 {
+			if ch, _ := b.Rate(c.number, secs, nil); ch.Cost > c.balance+1e-9 {
+				t.Errorf("%s: %ds costs %.4f over %.2f", c.number, secs, ch.Cost, c.balance)
+			}
+		}
+	}
+}

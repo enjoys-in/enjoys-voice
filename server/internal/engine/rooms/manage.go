@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -18,6 +19,10 @@ import (
 // ConferenceService.
 
 const pinLength = 6
+
+// ScheduleOverrun is how long past its booking a room's state may outlive
+// a call still in it.
+const ScheduleOverrun = 2 * time.Hour
 
 var createScript = redis.NewScript(`
 if redis.call('SADD', KEYS[3], ARGV[1]) == 0 then return 0 end
@@ -64,6 +69,12 @@ redis.call('HSET', KEYS[2], ARGV[1], cjson.encode(m))
 return 1
 `)
 
+var optionsScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+redis.call('HSET', KEYS[1], 'maxMembers', ARGV[1], 'announce', ARGV[2], 'waitHost', ARGV[3], 'quiet', ARGV[4])
+return 1
+`)
+
 var roomSetScript = redis.NewScript(`
 if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
@@ -97,6 +108,15 @@ func (s *Store) Create(ctx context.Context, host, hostName, name string, invited
 			return nil, err
 		}
 		id := strconv.FormatInt(n, 10)
+		if s.schedules != nil {
+			reserved, err := s.schedules.Reserved(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if reserved {
+				continue
+			}
+		}
 		ok, err := createScript.Run(ctx, s.c, []string{roomKey(id), membersKey(id), roomsKey},
 			id, name, host, strconv.FormatInt(created, 10), pinText, string(hostJSON)).Int()
 		if err != nil {
@@ -111,6 +131,64 @@ func (s *Store) Create(ctx context.Context, host, hostName, name string, invited
 		s.publish(ctx, "updated", id, "")
 		return &Room{ID: id, Name: name, Host: host, CreatedAt: created, PIN: pinText, Members: map[string]Member{host: m}}, nil
 	}
+}
+
+// Open makes a booked room live with its own number and PIN, inviting its
+// host and invitees. It is a no-op when the room is already live.
+func (s *Store) Open(ctx context.Context, sc *Schedule) error {
+	hostName := sc.HostName
+	if hostName == "" {
+		hostName = sc.Host
+	}
+	hostJSON, err := json.Marshal(Member{Extension: sc.Host, Name: hostName, State: "invited", IsHost: true})
+	if err != nil {
+		return err
+	}
+	ok, err := createScript.Run(ctx, s.c, []string{roomKey(sc.ID), membersKey(sc.ID), roomsKey},
+		sc.ID, sc.Name, sc.Host, strconv.FormatInt(s.now().UnixMilli(), 10), sc.PIN, string(hostJSON)).Int()
+	if err != nil || ok == 0 {
+		return err
+	}
+	pipe := s.c.TxPipeline()
+	pipe.HSet(ctx, roomKey(sc.ID), "scheduled", "1")
+	if !sc.EndsAt.IsZero() {
+		pipe.ExpireAt(ctx, roomKey(sc.ID), sc.EndsAt.Add(ScheduleOverrun))
+		pipe.ExpireAt(ctx, membersKey(sc.ID), sc.EndsAt.Add(ScheduleOverrun))
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		return err
+	}
+	if err := s.SetOptions(ctx, sc.ID, sc.Options); err != nil {
+		return err
+	}
+	host := &Inviter{Extension: sc.Host, Name: hostName}
+	for _, inv := range sc.Invitees {
+		if inv.Extension == sc.Host {
+			continue
+		}
+		if _, err := s.run(ctx, inviteScript, sc.ID, inv.Extension, orName(inv), mustJSON(host), "", "0"); err != nil {
+			return err
+		}
+	}
+	s.publish(ctx, "updated", sc.ID, "")
+	return nil
+}
+
+// SetOptions stores a room's settings.
+func (s *Store) SetOptions(ctx context.Context, id string, o Options) error {
+	return s.update(ctx, optionsScript, id, strconv.Itoa(max(o.MaxMembers, 0)), flag(o.Announce), flag(o.WaitHost), flag(o.Quiet))
+}
+
+func orName(i Inviter) string {
+	if i.Name == "" {
+		return i.Extension
+	}
+	return i.Name
+}
+
+func mustJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
 }
 
 // Invite adds or refreshes an invited member; asHost also hands them the

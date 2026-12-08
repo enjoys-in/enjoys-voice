@@ -18,6 +18,7 @@ import (
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/queues"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/rooms"
 	"github.com/enjoys-in/enjoys-voice/api/internal/engine/store"
+	"github.com/enjoys-in/enjoys-voice/api/internal/service"
 	"github.com/enjoys-in/enjoys-voice/api/internal/signal"
 	"github.com/enjoys-in/enjoys-voice/api/internal/token"
 )
@@ -33,14 +34,36 @@ type signalDeps struct {
 	calls  signal.Calls
 	audit  signal.Audit
 	valkey cache.Cache
+	conf   conferences
+}
+
+// conferences is the API's side of conference rooms, shared by the
+// signaling socket and the Conferences tab.
+type conferences struct {
+	rdb   *redis.Client
+	rooms *rooms.Store
+	media *signal.EngineControl
+	svc   service.ConferenceService
+}
+
+// newConferences needs GO_ENGINE_URL and INTERNAL_API_KEY for controls (the
+// engine runs the FreeSWITCH side).
+func newConferences(cfg *config.Config, db *gorm.DB) conferences {
+	c := conferences{rdb: newPubSubClient(cfg)}
+	c.rooms = rooms.NewStore(c.rdb, rooms.Config{}).WithSchedules(rooms.DBSchedules{DB: db})
+	var media service.ConferenceMedia
+	if engineURL := strings.TrimSpace(os.Getenv("GO_ENGINE_URL")); engineURL != "" && cfg.InternalAPIKey != "" {
+		c.media = &signal.EngineControl{BaseURL: engineURL, Key: cfg.InternalAPIKey}
+		media = c.media
+	}
+	c.svc = service.NewConferenceService(db, c.rooms, media, cfg.ConferenceRecordingsDir)
+	return c
 }
 
 // mountSignal serves the signaling WebSocket and starts relaying its Valkey
-// feeds for the life of the process. Conferences need GO_ENGINE_URL and
-// INTERNAL_API_KEY (the engine runs the FreeSWITCH side); queues come from
-// the database.
+// feeds for the life of the process. Queues come from the database.
 func mountSignal(r *gin.Engine, cfg *config.Config, d signalDeps) {
-	rdb := newPubSubClient(cfg)
+	rdb := d.conf.rdb
 	logger := slog.Default()
 	queueCatalog := queues.NewCatalog(store.NewQueues(d.db), d.valkey, logger)
 	go queueCatalog.Run(context.Background())
@@ -50,14 +73,15 @@ func mountSignal(r *gin.Engine, cfg *config.Config, d signalDeps) {
 		Registrations: store.NewRegistrations(d.valkey),
 		Calls:         d.calls,
 		Audit:         d.audit,
-		Rooms:         rooms.NewStore(rdb, rooms.Config{}),
+		Rooms:         d.conf.rooms,
+		Recordings:    d.conf.svc,
 		Queues: queues.NewAgents(acd.NewStore(rdb), queueCatalog, store.NewRegistrations(d.valkey), logger).
 			WithNames(store.NewUserDirectory(d.db)),
 		PubSub: rdb,
 		Log:    logger,
 	}
-	if engineURL := strings.TrimSpace(os.Getenv("GO_ENGINE_URL")); engineURL != "" && cfg.InternalAPIKey != "" {
-		deps.ConfMedia = &signal.EngineControl{BaseURL: engineURL, Key: cfg.InternalAPIKey}
+	if d.conf.media != nil {
+		deps.ConfMedia = d.conf.media
 	}
 	srv := signal.New(signal.ConfigFromEnv(cfg.Sip.SipWsURL(), cfg.AdminExtensions), deps)
 	go srv.Run(context.Background())

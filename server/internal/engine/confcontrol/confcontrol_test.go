@@ -1,6 +1,7 @@
 package confcontrol
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -72,6 +73,36 @@ func TestHTTPGuards(t *testing.T) {
 		c.h.ServeHTTP(w, r)
 		if w.Code != c.code {
 			t.Errorf("case %d: %d %s", i, w.Code, w.Body)
+		}
+	}
+}
+
+type fakeDialer struct{ got string }
+
+func (f *fakeDialer) DialOut(_ context.Context, room, number, payer string) error {
+	f.got = room + " " + number + " " + payer
+	return nil
+}
+
+func TestDial(t *testing.T) {
+	d := &fakeDialer{}
+	h := &Handler{Key: "k", Dialer: d, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	post := func(body string) int {
+		req := httptest.NewRequest(http.MethodPost, "/internal/conference", strings.NewReader(body))
+		req.Header.Set("X-Internal-Key", "k")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w.Code
+	}
+	if code := post(`{"room":"123456","action":"dial","number":"+15550001111","by":"1001"}`); code != http.StatusOK || d.got != "123456 +15550001111 1001" {
+		t.Fatalf("dial: %d %q", code, d.got)
+	}
+	for _, bad := range []string{
+		`{"room":"123456","action":"dial","number":"555; hup","by":"1001"}`,
+		`{"room":"123456","action":"dial","number":"+15550001111","by":""}`,
+	} {
+		if code := post(bad); code != http.StatusBadRequest {
+			t.Errorf("%s: %d", bad, code)
 		}
 	}
 }

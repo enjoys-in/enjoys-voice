@@ -15,7 +15,9 @@ type conditionData struct {
 	IgnoreCase     bool   `json:"ignoreCase"`
 }
 
-func evaluate(c conditionData, s *State, now time.Time) bool {
+// evaluate tests a condition at now; hours is the business-hours status,
+// read only by the business_hours and holiday variables.
+func evaluate(c conditionData, s *State, now time.Time, hours func() BusinessHours) bool {
 	var subject string
 	switch c.Variable {
 	case "caller_id":
@@ -30,6 +32,10 @@ func evaluate(c conditionData, s *State, now time.Time) bool {
 		subject = strconv.Itoa(now.Hour())
 	case "day_of_week":
 		subject = strconv.Itoa(int(now.Weekday()))
+	case "business_hours":
+		subject = string(hours())
+	case "holiday":
+		subject = strconv.FormatBool(hours() == Holiday)
 	case "custom":
 		subject = s.Vars[c.CustomVariable]
 	default:

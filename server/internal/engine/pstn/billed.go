@@ -27,15 +27,25 @@ func (s *Service) DialBilled(ctx context.Context, callID, payer, number, localSD
 		log.Warn("unrated destination blocked")
 		return nil, nil, &drachtio.SipError{Status: 403, Reason: "Unrated Destination"}
 	}
-	if s.Billing.Prepaid {
-		if min, ok := book.MinCharge(number, sub.PlanID); ok && min.Cost > sub.Balance {
-			log.Warn("insufficient balance", "balance", sub.Balance, "required", min.Cost)
-			return nil, nil, &drachtio.SipError{Status: 402, Reason: "Payment Required"}
-		}
+	limit, err := s.allowance(number, sub, book, log)
+	if err != nil {
+		return nil, nil, err
 	}
 	d, err := s.Originate(ctx, number, localSDP, sub.CallerID)
 	if err != nil {
 		return nil, nil, err
+	}
+	if limit > 0 {
+		cut := time.AfterFunc(limit, func() {
+			log.Info("prepaid balance used up, hanging up", "after", limit)
+			tctx, cancel := context.WithTimeout(context.Background(), teardownTimeout)
+			defer cancel()
+			_ = d.Destroy(tctx, nil)
+		})
+		go func() {
+			<-d.Done()
+			cut.Stop()
+		}()
 	}
 	bill := func(talk time.Duration) { s.bill(callID, payer, number, talk, sub.PlanID, book, log) }
 	return d, bill, nil

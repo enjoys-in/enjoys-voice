@@ -289,9 +289,11 @@ func TestConditionOperators(t *testing.T) {
 		{conditionData{Variable: "caller_id", Operator: "neq", Value: "x"}, true},
 		{conditionData{Variable: "time_of_day", Operator: "in_range", Value: "0,23"}, true},
 		{conditionData{Variable: "unknown", Operator: "eq", Value: ""}, false},
+		{conditionData{Variable: "business_hours", Operator: "eq", Value: "holiday"}, true},
+		{conditionData{Variable: "holiday", Operator: "eq", Value: "true"}, true},
 	}
 	for i, tc := range cases {
-		if got := evaluate(tc.c, s, time.Now()); got != tc.want {
+		if got := evaluate(tc.c, s, time.Now(), func() BusinessHours { return Holiday }); got != tc.want {
 			t.Errorf("case %d: got %v", i, got)
 		}
 	}

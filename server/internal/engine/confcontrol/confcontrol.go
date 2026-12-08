@@ -30,16 +30,25 @@ const (
 var (
 	roomID   = regexp.MustCompile(`^[a-z0-9]{3,32}$`)
 	memberID = regexp.MustCompile(`^\d{1,10}$`)
+	phone    = regexp.MustCompile(`^\+?\d{3,15}$`)
+	payer    = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,20}$`)
 	failed   = regexp.MustCompile(`(?i)^-ERR|not found|no active conferences`)
 )
 
 // memberActions take a FreeSWITCH member id.
 var memberActions = map[string]bool{"mute": true, "unmute": true, "deaf": true, "undeaf": true, "hup": true}
 
+// Dialer calls a phone number into a room (ivrcall.Service).
+type Dialer interface {
+	DialOut(ctx context.Context, room, number, payer string) error
+}
+
 type Handler struct {
 	// Key is INTERNAL_API_KEY; without it the endpoint is disabled.
 	Key   string
 	Media func() *mrf.MediaServer
+	// Dialer is nil when rooms can't call phone numbers (no trunk).
+	Dialer Dialer
 	// RecordingsDir is where FreeSWITCH writes room recordings.
 	RecordingsDir string
 	Log           *slog.Logger
@@ -48,12 +57,15 @@ type Handler struct {
 
 // Request is one control. Action is mute, unmute, deaf, undeaf or hup (with
 // Member, the FreeSWITCH member id), hup_all, lock, unlock, record_start or
-// record_stop (with File, as returned by record_start).
+// record_stop (with File, as returned by record_start), or dial (with
+// Number, billed to By).
 type Request struct {
 	Room   string `json:"room"`
 	Action string `json:"action"`
 	Member string `json:"member,omitempty"`
 	File   string `json:"file,omitempty"`
+	Number string `json:"number,omitempty"`
+	By     string `json:"by,omitempty"`
 }
 
 type Response struct {
@@ -75,6 +87,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var in Request
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&in); err != nil {
 		write(w, http.StatusBadRequest, Response{Error: "invalid body"})
+		return
+	}
+	if in.Action == "dial" {
+		h.dial(w, r.Context(), in)
 		return
 	}
 	args, file, err := h.command(in)
@@ -133,6 +149,25 @@ func (h *Handler) command(in Request) (args, file string, err error) {
 		return "recording stop " + in.File, in.File, nil
 	}
 	return "", "", fmt.Errorf("unknown action")
+}
+
+func (h *Handler) dial(w http.ResponseWriter, ctx context.Context, in Request) {
+	if !roomID.MatchString(in.Room) || !phone.MatchString(in.Number) || !payer.MatchString(in.By) {
+		write(w, http.StatusBadRequest, Response{Error: "invalid dial-out"})
+		return
+	}
+	if h.Dialer == nil {
+		write(w, http.StatusServiceUnavailable, Response{Error: "dial-out unavailable"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, apiTimeout)
+	defer cancel()
+	if err := h.Dialer.DialOut(ctx, in.Room, in.Number, in.By); err != nil {
+		h.Log.Warn("conference dial-out failed", "component", "confcontrol", "room", in.Room, "err", err)
+		write(w, http.StatusOK, Response{Error: err.Error()})
+		return
+	}
+	write(w, http.StatusOK, Response{OK: true})
 }
 
 func (h *Handler) roomDir(room string) string {

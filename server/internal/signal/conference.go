@@ -29,12 +29,26 @@ type Rooms interface {
 	SetDeaf(ctx context.Context, id, ext string, on bool) error
 	SetLocked(ctx context.Context, id string, locked bool) error
 	SetRecording(ctx context.Context, id, file string) error
+	SetOptions(ctx context.Context, id string, o rooms.Options) error
 	Close(ctx context.Context, id string) error
 	PendingInvites(ctx context.Context, ext string) ([]rooms.PendingInvite, error)
 }
 
+// ConferenceRecordings keeps a list of room recordings for playback.
+type ConferenceRecordings interface {
+	RecordingStarted(ctx context.Context, room, roomName, file, by string) error
+	RecordingStopped(ctx context.Context, file string) error
+}
+
 // inviteTTL is how long an invitation rings before it is withdrawn.
 const inviteTTL = 60 * time.Second
+
+// maxRoomMembers bounds a room's own member cap.
+const maxRoomMembers = 100
+
+// phoneTarget is an invitee who is called through the trunk rather than
+// rung in the app: not a user, and long enough to be a phone number.
+var phoneTarget = regexp.MustCompile(`^\+?\d{7,15}$`)
 
 type conferences struct {
 	mu       sync.Mutex
@@ -62,17 +76,18 @@ func (s *Server) conference(ctx context.Context, cl *client, m inbound) {
 		return
 	}
 	var body struct {
-		Action         string `json:"action"`
-		RoomID         string `json:"roomId"`
-		Target         string `json:"target"`
-		Peer           string `json:"peer"`
-		Name           string `json:"name"`
-		Invite         []any  `json:"invite"`
-		TransferTarget string `json:"transferTarget"`
-		Muted          *bool  `json:"muted"`
-		Deaf           *bool  `json:"deaf"`
-		Locked         *bool  `json:"locked"`
-		Recording      *bool  `json:"recording"`
+		Action         string         `json:"action"`
+		RoomID         string         `json:"roomId"`
+		Target         string         `json:"target"`
+		Peer           string         `json:"peer"`
+		Name           string         `json:"name"`
+		Invite         []any          `json:"invite"`
+		TransferTarget string         `json:"transferTarget"`
+		Muted          *bool          `json:"muted"`
+		Deaf           *bool          `json:"deaf"`
+		Locked         *bool          `json:"locked"`
+		Recording      *bool          `json:"recording"`
+		Options        *rooms.Options `json:"options"`
 	}
 	if err := json.Unmarshal(m.raw, &body); err != nil {
 		cl.send(confError("Invalid conference control"))
@@ -80,7 +95,7 @@ func (s *Server) conference(ctx context.Context, cl *client, m inbound) {
 	}
 	roomID, target := strings.TrimSpace(body.RoomID), strings.TrimSpace(body.Target)
 	if err := s.conferenceAction(ctx, cl, body.Action, roomID, target, body.Peer, body.Name, body.TransferTarget, body.Invite,
-		control{muted: body.Muted, deaf: body.Deaf, locked: body.Locked, recording: body.Recording}); err != nil {
+		control{muted: body.Muted, deaf: body.Deaf, locked: body.Locked, recording: body.Recording, options: body.Options}); err != nil {
 		s.log.Warn("conference action failed", "action", body.Action, "err", err)
 		cl.send(confError("Conferencing unavailable"))
 	}
@@ -89,6 +104,7 @@ func (s *Server) conference(ctx context.Context, cl *client, m inbound) {
 // control holds the flag a mute / deaf / lock / record action sets.
 type control struct {
 	muted, deaf, locked, recording *bool
+	options                        *rooms.Options
 }
 
 func confError(message string) msg {
@@ -104,6 +120,13 @@ func (s *Server) conferenceAction(ctx context.Context, cl *client, action, roomI
 		if err != nil {
 			return err
 		}
+		if o := c.options; o != nil {
+			o.MaxMembers = min(max(o.MaxMembers, 0), maxRoomMembers)
+			if err := rs.SetOptions(ctx, room.ID, *o); err != nil {
+				return err
+			}
+			room.Options = *o
+		}
 		s.armInvite(room.ID, cl.ext)
 		cl.send(msg{"type": "conference_event", "event": "created", "roomId": room.ID, "room": snapshotOf(room)})
 		transferTarget = strings.TrimSpace(transferTarget)
@@ -116,7 +139,7 @@ func (s *Server) conferenceAction(ctx context.Context, cl *client, action, roomI
 			if ext == transferTarget {
 				note = host.Name + " wants to hand a call over to you"
 			}
-			if err := s.invite(ctx, room.ID, ext, &host, note); err != nil {
+			if err := s.inviteOrDial(ctx, cl, room.ID, ext, &host, note); err != nil {
 				return err
 			}
 		}
@@ -138,7 +161,7 @@ func (s *Server) conferenceAction(ctx context.Context, cl *client, action, roomI
 		if target == cl.ext {
 			return nil
 		}
-		return s.invite(ctx, roomID, target, &rooms.Inviter{Extension: cl.ext, Name: orDefault(cl.name, cl.ext)}, "")
+		return s.inviteOrDial(ctx, cl, roomID, target, &rooms.Inviter{Extension: cl.ext, Name: orDefault(cl.name, cl.ext)}, "")
 	case "decline", "leave":
 		if roomID != "" {
 			s.disarmInvite(roomID, cl.ext)
@@ -162,6 +185,30 @@ func (s *Server) conferenceAction(ctx context.Context, cl *client, action, roomI
 		}
 	default:
 		cl.send(confError("Unknown action: " + action))
+	}
+	return nil
+}
+
+// inviteOrDial rings a user in the app, or calls a phone number that isn't
+// one through the trunk.
+func (s *Server) inviteOrDial(ctx context.Context, cl *client, roomID, target string, by *rooms.Inviter, note string) error {
+	if phoneTarget.MatchString(target) {
+		if u, err := s.deps.Users.GetByExtension(ctx, target); err != nil || u == nil {
+			return s.dialIn(ctx, cl, roomID, target)
+		}
+	}
+	return s.invite(ctx, roomID, target, by, note)
+}
+
+// dialIn calls a phone number into the room on the inviter's account.
+func (s *Server) dialIn(ctx context.Context, cl *client, roomID, number string) error {
+	if s.deps.ConfMedia == nil {
+		cl.send(confError("Calling phone numbers is unavailable"))
+		return nil
+	}
+	if err := s.deps.ConfMedia.Dial(ctx, roomID, number, cl.ext); err != nil {
+		s.log.Warn("conference dial-out failed", "room", roomID, "err", err)
+		cl.send(confError("Couldn't call that number"))
 	}
 	return nil
 }
@@ -307,11 +354,19 @@ func (s *Server) controlRoom(ctx context.Context, roomID, actor, action, target 
 				return "Recording failed"
 			}
 			_ = s.deps.Rooms.SetRecording(ctx, roomID, file)
+			if rec := s.deps.Recordings; rec != nil {
+				if err := rec.RecordingStarted(ctx, roomID, room.Name, file, actor); err != nil {
+					s.log.Warn("recording not listed", "room", roomID, "err", err)
+				}
+			}
 		} else {
 			if _, err := media.Control(ctx, roomID, "record_stop", "", room.Recording); err != nil {
 				return "Recording failed"
 			}
 			_ = s.deps.Rooms.SetRecording(ctx, roomID, "")
+			if rec := s.deps.Recordings; rec != nil {
+				_ = rec.RecordingStopped(ctx, room.Recording)
+			}
 		}
 	}
 	return ""
@@ -513,5 +568,6 @@ func snapshotOf(r *rooms.Room) msg {
 	return msg{
 		"roomId": r.ID, "name": r.Name, "hostExtension": r.Host, "locked": r.Locked,
 		"recording": r.Recording != "", "pin": r.PIN, "participants": participants,
+		"maxMembers": r.MaxMembers, "announce": r.Announce, "waitHost": r.WaitHost, "quiet": r.Quiet,
 	}
 }

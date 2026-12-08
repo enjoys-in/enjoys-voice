@@ -36,6 +36,8 @@ type Handlers struct {
 	RingGroup      *handler.RingGroupHandler
 	FollowMe       *handler.FollowMeHandler
 	BlockedCaller  *handler.BlockedCallerHandler
+	Conference     *handler.ConferenceHandler
+	Park           *handler.ParkHandler
 	Webhook        *handler.WebhookHandler
 	AiAgent        *handler.AiAgentHandler
 	Edge           *handler.EdgeHandler
@@ -193,6 +195,21 @@ func Setup(r *gin.Engine, h *Handlers, tm *token.Manager, admins map[string]bool
 			protected.GET("/blocked-callers", admin, h.BlockedCaller.List)
 			protected.POST("/blocked-callers", admin, h.BlockedCaller.Add)
 			protected.DELETE("/blocked-callers/:id", admin, h.BlockedCaller.Remove)
+
+			// Conferences (admin): live rooms and controls, booked rooms,
+			// recordings.
+			protected.GET("/conferences/live", admin, h.Conference.Live)
+			protected.POST("/conferences/live/:room/control", admin, h.Conference.Control)
+			protected.GET("/conferences/scheduled", admin, h.Conference.ListScheduled)
+			protected.POST("/conferences/scheduled", admin, h.Conference.Schedule)
+			protected.PUT("/conferences/scheduled/:id", admin, h.Conference.UpdateScheduled)
+			protected.DELETE("/conferences/scheduled/:id", admin, h.Conference.DeleteScheduled)
+			protected.GET("/conferences/recordings", admin, h.Conference.Recordings)
+			protected.GET("/conferences/recordings/:id/audio", admin, h.Conference.RecordingAudio)
+			protected.DELETE("/conferences/recordings/:id", admin, h.Conference.DeleteRecording)
+
+			// Calls waiting in the park lot; anyone may pick one up.
+			protected.GET("/park", h.Park.List)
 
 			// Per-user outbound call-event webhooks. Self-service and strictly
 			// owner-scoped — a user only ever lists/reads/edits/deletes the

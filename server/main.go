@@ -77,6 +77,8 @@ func main() {
 		&models.RingGroup{},
 		&models.FollowMe{},
 		&models.BlockedCaller{},
+		&models.ScheduledConference{},
+		&models.ConferenceRecording{},
 	); err != nil {
 		log.Fatalf("Failed to migrate: %v", err)
 	}
@@ -187,6 +189,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("Cloud trunks: %v", err)
 	}
+	conf := newConferences(cfg, db)
 	handlers := &router.Handlers{
 		Auth:           handler.NewAuthHandler(authSvc, otpSvc, tokenMgr, cfg.Sip, cfg.Cookie),
 		User:           handler.NewUserHandler(userSvc),
@@ -212,6 +215,8 @@ func main() {
 		RingGroup:      handler.NewRingGroupHandler(service.NewRingGroupService(repository.NewRingGroupRepository(db))),
 		FollowMe:       handler.NewFollowMeHandler(service.NewFollowMeService(repository.NewFollowMeRepository(db))),
 		BlockedCaller:  handler.NewBlockedCallerHandler(service.NewBlockedCallerService(repository.NewBlockedCallerRepository(db))),
+		Conference:     handler.NewConferenceHandler(conf.svc),
+		Park:           handler.NewParkHandler(conf.rdb),
 		Webhook:        handler.NewWebhookHandler(webhookSvc),
 		AiAgent:        handler.NewAiAgentHandler(aiAgentSvc),
 		Edge:           handler.NewEdgeHandler(edgeSvc, cfg.VoicemailDir),
@@ -245,7 +250,7 @@ func main() {
 	// ─── Router ──────────────────────────────────────────
 	r := gin.Default()
 	router.Setup(r, handlers, tokenMgr, middleware.AdminSet(cfg.AdminExtensions), cfg.InternalAPIKey)
-	mountSignal(r, cfg, signalDeps{db: db, tokens: tokenMgr, users: userRepo, calls: callRepo, audit: auditRepo, valkey: valkey})
+	mountSignal(r, cfg, signalDeps{db: db, tokens: tokenMgr, users: userRepo, calls: callRepo, audit: auditRepo, valkey: valkey, conf: conf})
 	mountVoiceHook(r, cfg, db, valkey)
 
 	// ─── Start ───────────────────────────────────────────

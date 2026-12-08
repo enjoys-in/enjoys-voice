@@ -57,6 +57,8 @@ export const CONDITION_VARIABLES = [
   "digits",
   "time_of_day",
   "day_of_week",
+  "business_hours",
+  "holiday",
   "custom",
 ] as const;
 

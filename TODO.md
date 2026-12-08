@@ -18,9 +18,8 @@
       IDs API); add the other providers when needed.
 
 ## Billing
-- [ ] **Mid-call cutoff (prepaid):** compute the max affordable seconds from
-      the balance and hang up near the limit (FreeSWITCH `sched_hangup` or an
-      engine timer) — in the Go engine.
+- [ ] Prepaid cutoff works per call: two calls at once from one payer can
+      each spend the whole balance. Untested on a live call.
 - [ ] Rounding/increment policy must match each carrier's so margin isn't
       negative. Operational: set per-rate `IncrementSecs` / `MinSecs` /
       `SetupFee` + buy/sell from each carrier's rate sheet.
@@ -34,8 +33,6 @@
 > History in `queue_calls`.
 - [ ] Untested on a live call: ring-all, position/wait announcements,
       callback placement (agent first, then customer), overflow to a flow.
-- [ ] Show the Queues tab to agents (not only admins) so they can pause
-      themselves (`USER_TABS` in `control-plane/page.tsx`).
 - [ ] Agents on a direct (non-queue) call still count as free to the queue.
 
 ## Routing
@@ -45,7 +42,6 @@
       members, no-answer destinations), follow-me, 433/603 screening.
 - [ ] Ring groups answer the caller and play ringback while members ring;
       forking the INVITE unanswered would avoid early billing.
-- [ ] Admins can't edit another user's follow-me from the Users tab.
 - [ ] Old `ai_agent` rules still exist in the DB; only voicehook reads them.
 
 ## Transfer
@@ -64,20 +60,23 @@
 - [ ] Park needs every engine on the same FreeSWITCH (pickup uses
       `uuid_bridge`).
 - [ ] Web softphone still transfers through conference rooms; it could
-      use SIP.js REFER instead. No park slot list in the web app yet
-      (apps get a `parked` event with the slot).
+      use SIP.js REFER instead.
 
 ## Conference
 > Today: Redis rooms (`engine/rooms`) with PIN, lock, mute / deaf, host
 > hand-over, member cap and PIN lockout. Server-side recording through
 > `confcontrol`. IVR `conference_join` node; dialling `conf<room>`;
 > softphone controls.
-- [ ] Dial out to PSTN numbers to invite them (today extensions only).
-- [ ] Join and leave tones; optional recorded-name announcement.
-- [ ] Hold music until the host joins.
-- [ ] Member cap per room (today one global `MaxMembers`).
-- [ ] Control Plane Conferences tab: live rooms with roster and controls,
-      scheduled rooms, recordings.
+> Rooms have options (`maxMembers`, `announce` names, `waitHost` with hold
+> music, `quiet` = no join/leave tones). Inviting a phone number dials it
+> through the trunk, billed to the inviter. Booked rooms
+> (`scheduled_conferences`) open from 10 min before start. Recordings are
+> listed in `conference_recordings`; the API reads the files from
+> `CONFERENCE_RECORDINGS_DIR`. Control Plane → Conferences (admin).
+- [ ] Untested on a live call: tones, name announcement (deleted through
+      FreeSWITCH `system rm`), host wait, dial-out, booked rooms.
+- [ ] Host wait polls Valkey every 2s; the hold music file plays once.
+- [ ] `.env.example`: add `CONFERENCE_RECORDINGS_DIR` (API side).
 
 ## Recording & Voicemail
 - [ ] Server-side call recording per flow, queue or extension (today 1:1
@@ -91,8 +90,8 @@
 > (nodes registered in `runner.go`).
 
 ### Runtime fixes
-- [ ] **Holidays in condition node** — `time_of_day` / `day_of_week` use the
-      business timezone but ignore holiday exceptions.
+- [ ] Condition node: `business_hours` (open / closed / holiday) and
+      `holiday` exist; `time_of_day` / `day_of_week` still ignore holidays.
 
 ### Templates that work with today's nodes
 - [ ] **Sales / Support / Billing menu** — 1/2/3, 0 = operator

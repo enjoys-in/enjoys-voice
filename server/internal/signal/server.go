@@ -87,6 +87,8 @@ type Deps struct {
 	// Rooms and ConfMedia run conferences; nil Rooms reports them unavailable.
 	Rooms     Rooms
 	ConfMedia ConferenceMedia
+	// Recordings lists room recordings; optional.
+	Recordings ConferenceRecordings
 	// Queues serves call-queue dashboards; nil reports them unavailable.
 	Queues Queues
 	// PubSub receives the feeds this server relays to browsers.

@@ -117,6 +117,12 @@ func (f *fakeRooms) SetRecording(_ context.Context, id, file string) error {
 	f.mu.Unlock()
 	return nil
 }
+func (f *fakeRooms) SetOptions(_ context.Context, id string, o rooms.Options) error {
+	f.mu.Lock()
+	f.rooms[id].Options = o
+	f.mu.Unlock()
+	return nil
+}
 func (f *fakeRooms) Close(_ context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -150,6 +156,14 @@ func (m *fakeMedia) Control(_ context.Context, room, action, member, file string
 		return "/rec/" + room + ".wav", nil
 	}
 	return "", nil
+}
+
+func (m *fakeMedia) Dial(_ context.Context, room, number, by string) error {
+	m.calls = append(m.calls, fmt.Sprintf("%s dial %s %s", room, number, by))
+	if m.fail {
+		return errControlFailed
+	}
+	return nil
 }
 
 func confServer(t *testing.T) (*Server, *fakeRooms, *fakeMedia) {
@@ -320,5 +334,28 @@ func TestPendingInvitesAreResentOnConnect(t *testing.T) {
 	s.onConnect(context.Background(), bob)
 	if m := next(t, bob); m["event"] != "invited" || m["roomId"] != room.ID || m["fromName"] != "Alice" {
 		t.Fatalf("got %v", m)
+	}
+}
+
+func TestInvitingAPhoneNumberDialsIt(t *testing.T) {
+	s, fr, fm := confServer(t)
+	host := connect(s, "1001")
+	id := joinedRoom(t, s, fr, host)
+
+	send(s, host, fmt.Sprintf(`{"type":"conference","action":"invite","roomId":"%s","target":"+919876543210"}`, id))
+	send(s, host, fmt.Sprintf(`{"type":"conference","action":"invite","roomId":"%s","target":"1005"}`, id))
+	if strings.Join(fm.calls, "|") != id+" dial +919876543210 1001" {
+		t.Fatalf("media calls %v", fm.calls)
+	}
+}
+
+func TestStartStoresRoomOptions(t *testing.T) {
+	s, fr, _ := confServer(t)
+	host := connect(s, "1001")
+	send(s, host, `{"type":"conference","action":"start","options":{"maxMembers":500,"announce":true}}`)
+	id := next(t, host)["roomId"].(string)
+	room, _ := fr.Get(context.Background(), id)
+	if room.MaxMembers != maxRoomMembers || !room.Announce {
+		t.Fatalf("options %+v", room.Options)
 	}
 }

@@ -71,6 +71,33 @@ func (b *Book) MinCharge(number string, planID *uint) (Charge, bool) {
 	return b.charge(number, 1, planID)
 }
 
+// Affordable is the longest call to number that balance pays for, in
+// seconds. ok is false when the call isn't rated or costs nothing per
+// minute, so there is no limit.
+func (b *Book) Affordable(number string, balance float64, planID *uint) (secs int, ok bool) {
+	p := b.plan(planID)
+	if p == nil {
+		return 0, false
+	}
+	r := match(p, digits(number))
+	if r == nil || r.SellPerMin <= 0 {
+		return 0, false
+	}
+	increment := r.IncrementSecs
+	if increment <= 0 {
+		increment = 60
+	}
+	left := balance - r.SetupFee
+	if left <= 0 {
+		return 0, true
+	}
+	billed := int(math.Floor(left/r.SellPerMin*60+1e-9)) / increment * increment
+	if billed < r.MinSecs {
+		return 0, true
+	}
+	return billed, true
+}
+
 // Unrated reports a destination with no rate while a rate book exists.
 func (b *Book) Unrated(number string, planID *uint) bool {
 	p := b.plan(planID)

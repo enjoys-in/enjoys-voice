@@ -4,6 +4,7 @@
 //
 //	conf:rooms                SET of live room ids
 //	conf:room:<id>            HASH id | name | host | createdAt | locked | recording | pin
+//	                               | maxMembers | announce | waitHost | quiet | scheduled
 //	conf:room:<id>:members    HASH extension -> JSON member
 //
 // Rooms are created and controlled from the apps (Node); the Go engine admits
@@ -51,7 +52,40 @@ type Room struct {
 	// Recording is the FreeSWITCH path of the active recording, "" if none.
 	Recording string
 	PIN       string
-	Members   map[string]Member
+	// Scheduled rooms are booked ahead and close once everyone has left.
+	Scheduled bool
+	Options
+	Members map[string]Member
+}
+
+// Options are a room's settings; zero values keep the defaults.
+type Options struct {
+	// MaxMembers caps the room below the engine-wide cap; 0 keeps that cap.
+	MaxMembers int `json:"maxMembers"`
+	// Announce asks callers for their name and plays it as they join and leave.
+	Announce bool `json:"announce"`
+	// WaitHost holds members on music until the host is in.
+	WaitHost bool `json:"waitHost"`
+	// Quiet turns the join and leave tones off.
+	Quiet bool `json:"quiet"`
+}
+
+// Schedule is a booked room: a fixed number and PIN, opened when someone
+// dials in during its window.
+type Schedule struct {
+	ID, Name, Host, HostName, PIN string
+	Invitees                      []Inviter
+	// EndsAt bounds how long the room's state is kept if nobody comes.
+	EndsAt time.Time
+	Options
+}
+
+// Schedules finds booked rooms.
+type Schedules interface {
+	// Active is the booking for id whose window is open now, nil if none.
+	Active(ctx context.Context, id string) (*Schedule, error)
+	// Reserved reports a booked room number, which new rooms must not take.
+	Reserved(ctx context.Context, id string) (bool, error)
 }
 
 func (r *Room) joined() int {
@@ -104,7 +138,7 @@ local all = redis.call('HGETALL', KEYS[2])
 local active, best, bestAt = false, nil, nil
 for i = 2, #all, 2 do
   local m = cjson.decode(all[i])
-  if m.state == 'joined' or m.state == 'ringing' or m.isHost == true then active = true end
+  if m.state == 'joined' or m.state == 'ringing' or (m.isHost == true and redis.call('HGET', KEYS[1], 'scheduled') ~= '1') then active = true end
   if m.state == 'joined' and (bestAt == nil or (m.joinedAt or 0) < bestAt) then best, bestAt = m, (m.joinedAt or 0) end
 end
 if not active then
@@ -150,9 +184,17 @@ type Config struct {
 }
 
 type Store struct {
-	c   redis.UniversalClient
-	cfg Config
-	now func() time.Time
+	c         redis.UniversalClient
+	cfg       Config
+	now       func() time.Time
+	schedules Schedules
+}
+
+// WithSchedules opens booked rooms on demand and keeps new rooms off their
+// numbers.
+func (s *Store) WithSchedules(sc Schedules) *Store {
+	s.schedules = sc
+	return s
 }
 
 func NewStore(c redis.UniversalClient, cfg Config) *Store {
@@ -169,8 +211,11 @@ func (s *Store) Get(ctx context.Context, id string) (*Room, error) {
 		return nil, err
 	}
 	created, _ := strconv.ParseInt(hash["createdAt"], 10, 64)
+	maxMembers, _ := strconv.Atoi(hash["maxMembers"])
 	r := &Room{ID: hash["id"], Name: hash["name"], Host: hash["host"], CreatedAt: created, Locked: hash["locked"] == "1",
-		Recording: hash["recording"], PIN: hash["pin"], Members: make(map[string]Member, len(raw))}
+		Recording: hash["recording"], PIN: hash["pin"], Scheduled: hash["scheduled"] == "1",
+		Options: Options{MaxMembers: maxMembers, Announce: hash["announce"] == "1", WaitHost: hash["waitHost"] == "1", Quiet: hash["quiet"] == "1"},
+		Members: make(map[string]Member, len(raw))}
 	for ext, j := range raw {
 		var m Member
 		if json.Unmarshal([]byte(j), &m) == nil {
@@ -183,7 +228,7 @@ func (s *Store) Get(ctx context.Context, id string) (*Room, error) {
 // Admit reports whether ext may enter: only invited members and the host,
 // and not once the room is locked or full (members already in may rejoin).
 func (s *Store) Admit(ctx context.Context, id, ext string) (Admission, error) {
-	r, err := s.Get(ctx, id)
+	r, err := s.getOrOpen(ctx, id)
 	if err != nil || r == nil {
 		return NotFound, err
 	}
@@ -195,10 +240,35 @@ func (s *Store) Admit(ctx context.Context, id, ext string) (Admission, error) {
 		return Admitted, nil
 	case r.Locked:
 		return Locked, nil
-	case s.cfg.MaxMembers >= 0 && r.joined() >= s.cfg.MaxMembers:
+	case s.full(r):
 		return Full, nil
 	}
 	return Admitted, nil
+}
+
+// full reports a room at its cap: its own, or the engine-wide one if lower.
+func (s *Store) full(r *Room) bool {
+	limit := s.cfg.MaxMembers
+	if r.MaxMembers > 0 && (limit < 0 || r.MaxMembers < limit) {
+		limit = r.MaxMembers
+	}
+	return limit >= 0 && r.joined() >= limit
+}
+
+// getOrOpen returns a live room, opening a booked one whose window is open.
+func (s *Store) getOrOpen(ctx context.Context, id string) (*Room, error) {
+	r, err := s.Get(ctx, id)
+	if err != nil || r != nil || s.schedules == nil {
+		return r, err
+	}
+	sc, err := s.schedules.Active(ctx, id)
+	if err != nil || sc == nil {
+		return nil, err
+	}
+	if err := s.Open(ctx, sc); err != nil {
+		return nil, err
+	}
+	return s.Get(ctx, id)
 }
 
 // AdmitGuest checks a phone caller's room id and PIN. An unknown room reads
@@ -207,7 +277,7 @@ func (s *Store) AdmitGuest(ctx context.Context, id, pin, caller string) (Admissi
 	if blocked, err := s.GuestBlocked(ctx, caller); err != nil || blocked {
 		return PINBlocked, err
 	}
-	r, err := s.Get(ctx, id)
+	r, err := s.getOrOpen(ctx, id)
 	if err != nil {
 		return InvalidPIN, err
 	}
@@ -221,7 +291,7 @@ func (s *Store) AdmitGuest(ctx context.Context, id, pin, caller string) (Admissi
 	if r.Locked {
 		return Locked, nil
 	}
-	if s.cfg.MaxMembers >= 0 && r.joined() >= s.cfg.MaxMembers {
+	if s.full(r) {
 		return Full, nil
 	}
 	return Admitted, nil

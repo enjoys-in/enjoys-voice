@@ -29,6 +29,9 @@ type Config struct {
 	// FreeSWITCH-canonical format. Defaults to "ffmpeg" (resolved on PATH); a
 	// sidecar/installed ffmpeg satisfies it. Empty disables IVR transcoding.
 	FFmpegPath string
+	// ConferenceRecordingsDir is where the API reads room recordings
+	// (FreeSWITCH's <recordings>/conference).
+	ConferenceRecordingsDir string
 	// IvrDir is where normalized IVR prompts (.wav) are written. It must be on a
 	// volume the FreeSWITCH container can read (IVR prompts are played server-side
 	// by FS), so it is configured separately from UploadDir (browser-fetched tunes).
@@ -269,6 +272,8 @@ func Load() *Config {
 		VoicemailDir:  getEnv("VOICEMAIL_DIR", "./recordings/voicemail"),
 		MigrationsDir: getEnv("MIGRATIONS_DIR", "migrations"),
 		FFmpegPath:    getEnv("FFMPEG_PATH", "ffmpeg"),
+		// FreeSWITCH writes conference/<room>/<ms>.wav under its recordings root.
+		ConferenceRecordingsDir: getEnv("CONFERENCE_RECORDINGS_DIR", "./recordings/conference"),
 		// Dev default points into the docker/ FreeSWITCH-shared sounds tree (sibling
 		// of server/), so a native `go run .` writes IVR prompts where the dockerized
 		// FS reads them. Prod/containers override IVR_SOUND_DIR to their bind-mounted

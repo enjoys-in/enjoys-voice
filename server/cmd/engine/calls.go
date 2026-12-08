@@ -93,7 +93,7 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 		MaxMembers:     cfg.Conferences.MaxMembers,
 		PINMaxFailures: cfg.Conferences.PINMaxFailures,
 		PINLockout:     cfg.Conferences.PINLockout,
-	})
+	}).WithSchedules(rooms.DBSchedules{DB: db})
 	var ai ivrcall.AIAgents
 	if cfg.IVR.AIStreamEnabled {
 		mp := newMediaPipeline(cfg, db, rdb, sec.tokens, log)
@@ -143,9 +143,11 @@ func newCallRouter(cfg config.EngineConfig, sec *sipSecurity, db *gorm.DB, valke
 	if cfg.Conferences.Enabled {
 		cr := &rooms.Route{Store: conferences, Media: ivrSvc, Calls: calls, Log: log}
 		r.Handle(dialplan.Conference, cr.Handle)
-		e.HandleHTTP(confcontrol.Pattern, (&confcontrol.Handler{
-			Key: cfg.InternalKey, Media: media, RecordingsDir: cfg.Conferences.RecordingsDir, Log: log,
-		}).ServeHTTP)
+		ctl := &confcontrol.Handler{Key: cfg.InternalKey, Media: media, RecordingsDir: cfg.Conferences.RecordingsDir, Log: log}
+		if t.Host != "" {
+			ctl.Dialer = ivrSvc
+		}
+		e.HandleHTTP(confcontrol.Pattern, ctl.ServeHTTP)
 	}
 	e.HandleHTTP(callback.Pattern, (&callback.Handler{
 		Key: cfg.InternalKey, TrunkEnabled: t.Host != "", Media: ivrSvc, Calls: calls, Start: e.Start, Log: log,

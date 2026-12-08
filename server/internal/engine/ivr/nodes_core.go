@@ -141,7 +141,18 @@ func conditionNode(ctx context.Context, n *Node, s *State) Outcome {
 	if l, ok := s.Services.Schedule.(Locator); ok {
 		now = now.In(l.Location(ctx))
 	}
-	truthy := evaluate(decode[conditionData](n), s, now)
+	hours := func() BusinessHours {
+		if s.Services.Schedule == nil {
+			return Open
+		}
+		st, err := s.Services.Schedule.Status(ctx, now)
+		if err != nil {
+			s.Services.Log.Warn("ivr business hours unavailable", "call_id", s.Call.ID, "err", err)
+			return Open
+		}
+		return st
+	}
+	truthy := evaluate(decode[conditionData](n), s, now, hours)
 	branch := "false"
 	if truthy {
 		branch = "true"

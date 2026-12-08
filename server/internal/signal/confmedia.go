@@ -16,6 +16,8 @@ type ConferenceMedia interface {
 	// hup_all, lock, unlock, record_start, record_stop with file). It returns
 	// the recording path for record_start.
 	Control(ctx context.Context, room, action, member, file string) (string, error)
+	// Dial calls a phone number into the room, billed to by.
+	Dial(ctx context.Context, room, number, by string) error
 }
 
 // errControlFailed is FreeSWITCH refusing a command.
@@ -30,7 +32,16 @@ type EngineControl struct {
 }
 
 func (e *EngineControl) Control(ctx context.Context, room, action, member, file string) (string, error) {
-	body, err := json.Marshal(map[string]string{"room": room, "action": action, "member": member, "file": file})
+	return e.post(ctx, map[string]string{"room": room, "action": action, "member": member, "file": file})
+}
+
+func (e *EngineControl) Dial(ctx context.Context, room, number, by string) error {
+	_, err := e.post(ctx, map[string]string{"room": room, "action": "dial", "number": number, "by": by})
+	return err
+}
+
+func (e *EngineControl) post(ctx context.Context, in map[string]string) (string, error) {
+	body, err := json.Marshal(in)
 	if err != nil {
 		return "", err
 	}

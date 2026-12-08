@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -48,6 +50,42 @@ type parked struct {
 	Name   string `json:"name,omitempty"`
 	Parker string `json:"parker"`
 	At     int64  `json:"at"`
+}
+
+// ParkedCall is a call waiting in a park slot.
+type ParkedCall struct {
+	Slot   string `json:"slot"`
+	Caller string `json:"caller"`
+	Name   string `json:"name,omitempty"`
+	Parker string `json:"parker"`
+	Since  int64  `json:"since"`
+}
+
+// ListParked reads the calls in the park lot, by slot.
+func ListParked(ctx context.Context, kv redis.Cmdable) ([]ParkedCall, error) {
+	var keys []string
+	iter := kv.Scan(ctx, 0, ParkKey+"*", 100).Iterator()
+	for iter.Next(ctx) {
+		keys = append(keys, iter.Val())
+	}
+	if err := iter.Err(); err != nil || len(keys) == 0 {
+		return []ParkedCall{}, err
+	}
+	sort.Strings(keys)
+	vals, err := kv.MGet(ctx, keys...).Result()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ParkedCall, 0, len(keys))
+	for i, v := range vals {
+		raw, ok := v.(string)
+		var p parked
+		if !ok || json.Unmarshal([]byte(raw), &p) != nil {
+			continue
+		}
+		out = append(out, ParkedCall{Slot: strings.TrimPrefix(keys[i], ParkKey), Caller: p.Caller, Name: p.Name, Parker: p.Parker, Since: p.At})
+	}
+	return out, nil
 }
 
 // EnablePark turns on call park with slots lot+1 .. lot+slots.

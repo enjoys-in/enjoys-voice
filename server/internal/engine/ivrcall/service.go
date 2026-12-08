@@ -257,6 +257,15 @@ func (s *Service) attach(ctx context.Context, call ivr.Call, dlg *drachtio.Dialo
 		onHangup()
 	default:
 	}
+	go func() {
+		select {
+		case <-dlg.Done():
+			onHangup()
+		case <-ep.Done():
+			onHangup()
+		case <-callCtx.Done():
+		}
+	}()
 	return &media{svc: s, ep: ep, dlg: dlg, ms: ms, call: call, hungUp: hungUp, log: log}, callCtx, hangup
 }
 

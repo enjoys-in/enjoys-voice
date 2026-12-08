@@ -275,6 +275,8 @@ export const VARIABLE_LABELS: Record<ConditionVariable, string> = {
   digits: "Collected digits",
   time_of_day: "Time of day",
   day_of_week: "Day of week",
+  business_hours: "Business hours (open / closed / holiday)",
+  holiday: "Holiday today (true / false)",
   custom: "Flow variable",
 };
 

@@ -121,12 +121,10 @@ func (s *Service) Handle(ctx context.Context, call *dispatch.Call, req *drachtio
 		s.reject(call, res, 403, "failed")
 		return
 	}
-	if s.Billing.Prepaid {
-		if min, ok := book.MinCharge(number, sub.PlanID); ok && min.Cost > sub.Balance {
-			log.Warn("insufficient balance", "balance", sub.Balance, "required", min.Cost, "currency", min.Currency)
-			s.reject(call, res, 402, "failed")
-			return
-		}
+	limit, err := s.allowance(number, sub, book, log)
+	if err != nil {
+		s.reject(call, res, 402, "failed")
+		return
 	}
 
 	from := sub.CallerID
@@ -140,8 +138,31 @@ func (s *Service) Handle(ctx context.Context, call *dispatch.Call, req *drachtio
 	if err != nil {
 		return
 	}
-	talk := s.hold(ctx, call, connected, log)
+	talk := s.hold(ctx, call, connected, limit, log)
 	s.bill(call.ID, payer, number, talk, sub.PlanID, book, log)
+}
+
+var errNoBalance = &drachtio.SipError{Status: 402, Reason: "Payment Required"}
+
+// allowance is how long a prepaid payer can talk to number, 0 for no limit.
+// It refuses a call the balance can't pay the first increment of.
+func (s *Service) allowance(number string, sub store.Subscriber, book *billing.Book, log *slog.Logger) (time.Duration, error) {
+	if !s.Billing.Prepaid {
+		return 0, nil
+	}
+	if min, ok := book.MinCharge(number, sub.PlanID); ok && min.Cost > sub.Balance {
+		log.Warn("insufficient balance", "balance", sub.Balance, "required", min.Cost, "currency", min.Currency)
+		return 0, errNoBalance
+	}
+	secs, limited := book.Affordable(number, sub.Balance, sub.PlanID)
+	if !limited {
+		return 0, nil
+	}
+	if secs <= 0 {
+		log.Warn("insufficient balance", "balance", sub.Balance)
+		return 0, errNoBalance
+	}
+	return time.Duration(secs) * time.Second, nil
 }
 
 // sponsor is who pays for a call: the owner of the routing rule or widget
@@ -167,7 +188,7 @@ func (s *Service) HandleEmergency(ctx context.Context, call *dispatch.Call, req 
 	}
 	connected, err := s.dialTrunk(ctx, call, req, call.Route.Target, "", "failed", log)
 	if err == nil {
-		s.hold(ctx, call, connected, log)
+		s.hold(ctx, call, connected, 0, log)
 	}
 }
 
@@ -182,7 +203,7 @@ func (s *Service) CallMobile(ctx context.Context, call *dispatch.Call, req *drac
 	log := s.Log.With("call_id", call.ID, "from", call.Caller, "mobile", number)
 	log.Info("calling mobile")
 	if connected, err := s.dialTrunk(ctx, call, req, dialplan.NormalizeE164(number), "", failStatus, log); err == nil {
-		s.hold(ctx, call, connected, log)
+		s.hold(ctx, call, connected, 0, log)
 	}
 	return true
 }
@@ -238,7 +259,7 @@ func (s *Service) HandlePeer(ctx context.Context, call *dispatch.Call, req *drac
 	log.Info("calling sip peer", "uri", uri)
 	connected, err := s.dial(ctx, call, req, uri, opts, "failed", log)
 	if err == nil {
-		s.hold(ctx, call, connected, log)
+		s.hold(ctx, call, connected, 0, log)
 	}
 }
 
@@ -317,11 +338,20 @@ func (s *Service) dial(ctx context.Context, call *dispatch.Call, req *drachtio.R
 
 // hold waits for either side to hang up, ends the call and returns the
 // talk time.
-func (s *Service) hold(ctx context.Context, call *dispatch.Call, l legs, log *slog.Logger) time.Duration {
+// A limit above zero hangs up when the payer's balance runs out.
+func (s *Service) hold(ctx context.Context, call *dispatch.Call, l legs, limit time.Duration, log *slog.Logger) time.Duration {
+	var cutoff <-chan time.Time
+	if limit > 0 {
+		t := time.NewTimer(limit)
+		defer t.Stop()
+		cutoff = t.C
+	}
 	select {
 	case <-l.uas.Done():
 	case <-l.uac.Done():
 	case <-ctx.Done():
+	case <-cutoff:
+		log.Info("prepaid balance used up, hanging up", "after", limit)
 	}
 	talk := time.Since(l.at)
 	tctx, cancel := context.WithTimeout(context.Background(), teardownTimeout)

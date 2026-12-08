@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Users, RefreshCw } from "lucide-react";
+import { Users, RefreshCw, Route } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
@@ -13,6 +14,7 @@ import {
 } from "@/components/ui/select";
 import { PageHeader, SectionCard, StatusBadge, TableSkeleton } from "../../components/ui/saas-kit";
 import { goApi, type RatePlan, type UserResponse } from "../../lib/go-api";
+import { FollowMeCard } from "../../components/screens/FollowMeCard";
 
 export function UsersTab({
   users,
@@ -24,6 +26,7 @@ export function UsersTab({
   onRefresh: () => void;
 }) {
   const [plans, setPlans] = useState<RatePlan[] | null>(null);
+  const [followMe, setFollowMe] = useState<UserResponse | null>(null);
 
   useEffect(() => {
     goApi.getRatePlans().then(setPlans).catch(() => setPlans([]));
@@ -43,20 +46,21 @@ export function UsersTab({
       />
 
       <SectionCard title="Directory" flush>
-        <div className="grid grid-cols-[1fr_1fr_1fr_auto_180px] gap-4 border-b border-border/50 px-4 py-2.5 text-xs font-medium text-muted-foreground">
+        <div className="grid grid-cols-[1fr_1fr_1fr_auto_180px_auto] gap-4 border-b border-border/50 px-4 py-2.5 text-xs font-medium text-muted-foreground">
           <span>Extension</span>
           <span>Name</span>
           <span>Username</span>
           <span>Status</span>
           <span>Rate plan</span>
+          <span>Follow-me</span>
         </div>
         {loading ? (
-          <TableSkeleton cols={5} />
+          <TableSkeleton cols={6} />
         ) : (
           users.map((u) => (
             <div
               key={u.extension}
-              className="grid grid-cols-[1fr_1fr_1fr_auto_180px] items-center gap-4 border-b border-border/30 px-4 py-3 text-sm last:border-0"
+              className="grid grid-cols-[1fr_1fr_1fr_auto_180px_auto] items-center gap-4 border-b border-border/30 px-4 py-3 text-sm last:border-0"
             >
               <span className="font-mono font-medium">{u.extension}</span>
               <span className="truncate">{u.name}</span>
@@ -67,10 +71,24 @@ export function UsersTab({
                 dot={u.registered}
               />
               <UserRatePlanSelect extension={u.extension} plans={plans} />
+              <Button size="sm" variant="ghost" onClick={() => setFollowMe(u)}>
+                <Route className="h-3.5 w-3.5" /> Edit
+              </Button>
             </div>
           ))
         )}
       </SectionCard>
+
+      <Dialog open={!!followMe} onOpenChange={(open) => !open && setFollowMe(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              Follow-me · {followMe?.name} ({followMe?.extension})
+            </DialogTitle>
+          </DialogHeader>
+          {followMe && <FollowMeCard extension={followMe.extension} />}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
