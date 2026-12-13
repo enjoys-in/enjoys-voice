@@ -15,7 +15,8 @@ export function SplashScreen() {
         <BrandMark className="relative h-16 w-16 rounded-2xl shadow-lg shadow-primary/30" />
       </div>
 
-      <p className="mt-6 text-sm font-semibold tracking-tight text-foreground/80">Enjoys Voice</p>
+      {/* Server-rendered first paint: gives crawlers the page's single H1. */}
+      <h1 className="mt-6 text-sm font-semibold tracking-tight text-foreground/80">Enjoys Voice</h1>
 
       <div className="mt-3 flex gap-1.5">
         <span className="h-1.5 w-1.5 rounded-full bg-primary/60 animate-bounce [animation-delay:-0.3s]" />

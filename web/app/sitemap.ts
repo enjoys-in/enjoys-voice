@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+import { SITE_URL as siteUrl } from "./lib/site";
 
 // Generates /sitemap.xml. Only the public landing route is listed; the
 // authenticated app shell and admin area are intentionally excluded.

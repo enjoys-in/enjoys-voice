@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Instrument_Sans, JetBrains_Mono } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
+import { SITE_URL } from "./lib/site";
 
 const instrument = Instrument_Sans({
   variable: "--font-sans",
@@ -16,7 +17,7 @@ const jetbrainsMono = JetBrains_Mono({
   subsets: ["latin"],
 });
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+const siteUrl = SITE_URL;
 const repoUrl = "https://github.com/enjoys-in/enjoys-voice";
 const authorUrl = "https://github.com/enjoys-in";
 
@@ -57,7 +58,7 @@ export const metadata: Metadata = {
     title: "Enjoys Voice — Browser VoIP Calling",
     description:
       "Make and receive crystal-clear VoIP calls right from your browser. Dialer, call history, contacts, voicemail and IVR.",
-    url: siteUrl,
+    url: "/",
     locale: "en_US",
   },
   twitter: {
@@ -65,6 +66,7 @@ export const metadata: Metadata = {
     title: "Enjoys Voice — Browser VoIP Calling",
     description:
       "Make and receive crystal-clear VoIP calls right from your browser.",
+    site: "@enjoys_in",
     creator: "@enjoys_in",
   },
   robots: {

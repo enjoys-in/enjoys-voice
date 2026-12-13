@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+import { SITE_URL as siteUrl } from "./lib/site";
 
 // Generates /robots.txt. The app is a private VoIP dashboard, so only the
 // public landing route is crawlable; the authenticated app shell and admin

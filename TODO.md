@@ -194,3 +194,26 @@
 ## Docs
 - [ ] `.env.example`: add `CARTESIA_*`, `TTS_PROVIDER`, `WHATSAPP_OTP_API_KEY`,
       `WHATSAPP_API_URL`; mark `QUEUES` as a one-time import.
+https://github.com/voxcom-us/mod_audio_stream
+
+This is what I spent the last days on (SIP Phone <> FreeSWITCH (mod_audio_stream) <> WS Server (Google Gemini Live Model).
+
+I started with this fork of `mod_audio_stream` (open-source, not freemium) that already contains bi-directional audio.
+
+I then added a few things to the package:
+
+Support for different input/output sample rates based on channel vars (`mod_audio_stream` resamples input to 16KHz and output (from WS) comes in at 24KHz and gets resampled correctly - these are the rates Gemini uses)
+
+Ring buffer that holds all the audio responses from the WS and plays them back in real time (AI models like to dump the whole audio response (10-20sec) within 1-2 sec, leaving the responsibility to play it in real time with you).
+
+Automatic playback of the buffer as soon as it comes in.
+
+Support for sending commands via WS as JSON packages. For example:
+
+Commands for Hangup, Redirect etc. (has to be executed by your ESL controller though)
+
+Barge-in command that clears the playback buffer as soon as the AI signals that the user started talking (so the AI shuts up).
+
+Not in the package, but ofc an ESL controller that listens to FreeSWITCH events and then executes commands (connect to current WS server, hangup, redirect, etc).
+
+Just pour some money into Claude Opus to iterate on that. Works smooth like butter now!
