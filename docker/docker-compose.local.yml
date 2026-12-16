@@ -3,10 +3,18 @@
 # Usage: docker compose -f docker-compose.local.yml up -d
 name: voip-local
 
+# Cap every container's logs (json-file rotates by size): 50k x 2 files.
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "50k"
+    max-file: "2"
+
 services:
   drachtio-server:
     image: drachtio/drachtio-server
     container_name: drachtio-server
+    logging: *default-logging
     ports:
       - "127.0.0.1:9022:9022"
       - "5060:5060/udp"
@@ -26,6 +34,7 @@ services:
   drachtio-freeswitch:
     image: mullayam06/freeswitch-audiostream-piper:latest
     container_name: drachtio-freeswitch
+    logging: *default-logging
     ports:
       - "8021:8021"
       - "5090:5090/udp"
@@ -56,6 +65,7 @@ services:
   coturn:
     image: coturn/coturn:latest
     container_name: callnet-coturn
+    logging: *default-logging
     command: ["-c", "/etc/coturn/turnserver.conf"]
     ports:
       - "3478:3478/udp"
@@ -72,6 +82,7 @@ services:
       context: ..
       dockerfile: Dockerfile
     container_name: callnet-api
+    logging: *default-logging
     ports:
       - "3001:3001"
       - "3002:3002"

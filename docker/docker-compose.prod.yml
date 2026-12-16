@@ -1,4 +1,3 @@
-version: '3.8'
 name: voip-stack
 
 # Cap every container's logs so they can't grow unbounded. Docker's json-file
@@ -28,7 +27,7 @@ services:
       - "127.0.0.1:9022:9022" # Drachtio control socket — loopback only (server-to-server)
       - "5060:5060/udp" # SIP UDP
       - "5060:5060/tcp" # SIP TCP
-      - "5065:5065/tcp" # SIP WebSocket (for browser SIP.js)
+      - "127.0.0.1:5065:5065/tcp" # SIP WebSocket — Caddy proxies wss://…/sip here
     environment:
       - DRACHTIO_SECRET=siprocks
       - DRACHTIO_LISTEN=tcp,udp
@@ -53,9 +52,10 @@ services:
     container_name: drachtio-freeswitch
     logging: *default-logging
     ports:
-      - "8021:8021" # ESL (Event Socket)
-      - "5090:5090/udp" # MRF SIP (drachtio_mrf profile)
-      - "5090:5090/tcp"
+      # ESL + MRF SIP are loopback-only: api/drachtio reach FS over voipnet.
+      - "127.0.0.1:8021:8021" # ESL (Event Socket)
+      - "127.0.0.1:5090:5090/udp" # MRF SIP (drachtio_mrf profile)
+      - "127.0.0.1:5090:5090/tcp"
       - "16384-16500:16384-16500/udp" # RTP media
     cap_add:
       - SYS_NICE
@@ -83,8 +83,6 @@ services:
       # behaviour (file referenced ONLY here). Longer dest path wins over the dir.
       - ../prod/freeswitch/dialplan-mrf.xml:/etc/freeswitch/dialplan/mrf.xml:ro
       - ../prod/freeswitch/tts_commandline.conf.xml:/etc/freeswitch/autoload_configs/tts_commandline.conf.xml:ro
-
-
       - ./freeswitch_sounds:/usr/share/freeswitch/sounds
       - ./recordings:/usr/local/freeswitch/recordings
     # The image's /healthcheck.sh authenticates with the DEFAULT ESL password
@@ -135,12 +133,14 @@ services:
     logging: *default-logging
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: postgres
     ports:
-      - "5442:5432" # host 5442 -> container 5432 (5432 is busy on host)
+      - "127.0.0.1:5442:5432" # loopback only; host 5442 -> container 5432 (5432 is busy on host)
     volumes:
-      - callnet-pgdata:/var/lib/postgresql/data
+      # postgres 18+ keeps data in /var/lib/postgresql/18/docker; a volume on the
+      # old .../data path would leave the real data in an anonymous volume.
+      - callnet-pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
       interval: 5s
@@ -156,7 +156,7 @@ services:
     logging: *default-logging
     command: ["valkey-server", "--save", "60", "1", "--appendonly", "no"]
     ports:
-      - "6372:6379" # host 6372 -> container 6379 (6379 is busy on host)
+      - "127.0.0.1:6372:6379" # loopback only; host 6372 -> container 6379
     volumes:
       - callnet-valkeydata:/data
     healthcheck:
@@ -175,17 +175,17 @@ services:
     container_name: callnet-go-api
     logging: *default-logging
     ports:
-      - "3003:3003" # host 3003 -> container 3003 (Go CRUD API)
+      - "127.0.0.1:3003:3003" # Go CRUD API — public via Caddy only
     environment:
       # Values mirror server/.env.example. Inside the compose network the stores
       # are reachable by service name on their STANDARD ports (the host port
       # shift only affects host access).
       PORT: "3003"
-      DATABASE_URL: postgres://postgres:postgres@postgres:5432/postgres?sslmode=disable
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/postgres?sslmode=disable
       VALKEY_ADDR: valkey:6379
       VALKEY_PASSWORD: ""
       VALKEY_DB: "0"
-      JWT_SECRET: change-this-to-a-secure-random-string
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in docker/.env}
       UPLOAD_DIR: ./uploads/sounds
       # ffmpeg normalizes IVR sound uploads to 16 kHz mono PCM WAV. The binary
       # ships in the go-api image (server/Dockerfile). IVR_SOUND_DIR is bind-
@@ -198,8 +198,8 @@ services:
       # the code default (../docker/...) resolves outside /app in the container.
       FS_SYSTEM_SOUNDS_DIR: ./freeswitch_sounds/en/us/callie
       # The auth cookies (token + refresh_token) are served over HTTPS at
-      # voice.enjoys.in, so mark them Secure. SameSite defaults to "lax" and the
-      # domain is host-only (empty) — correct for the single same-origin domain.
+      # voice.enjoys.in, so mark them Secure. The domain is .voice.enjoys.in so
+      # the cookie is shared by voice.enjoys.in and api.voice.enjoys.in.
       COOKIE_SECURE: "true"
       COOKIE_DOMAIN: ".voice.enjoys.in"
       COOKIE_SAMESITE: "lax"
@@ -234,10 +234,11 @@ services:
     container_name: callnet-api
     logging: *default-logging
     ports:
-      - "3001:3001" # HTTP REST API
-      - "3002:3002" # signaling WebSocket
-      - "3004:3004" # media-stream WS
-      - "3005:3005" # browser-bridge WS     
+      # Loopback only — Caddy (host network) is the public entry point.
+      - "127.0.0.1:3001:3001" # HTTP REST API
+      - "127.0.0.1:3002:3002" # signaling WebSocket
+      - "127.0.0.1:3004:3004" # media-stream WS
+      - "127.0.0.1:3005:3005" # browser-bridge WS
     environment:
       # Stores are reachable by service name on their STANDARD ports inside the
       # compose network (the host port shift only affects host access).
@@ -245,12 +246,12 @@ services:
       WS_PORT: "3002"
       MEDIA_STREAM_WS_PORT: "3004"
       MEDIA_STREAM_BRIDGE_PORT: "3005"
-      DATABASE_URL: postgres://postgres:postgres@postgres:5432/postgres?sslmode=disable
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/postgres?sslmode=disable
       VALKEY_ADDR: valkey:6379
       VALKEY_PASSWORD: ""
       VALKEY_DB: "0"
       # Must match the Go API so the signaling WS can verify its access tokens.
-      JWT_SECRET: change-this-to-a-secure-random-string
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in docker/.env}
       # SIP realm/domain — MUST match the Go API DOMAIN so the REGISTER the
       # browser sends (sip:<ext>@voice.enjoys.in) is accepted.
       DOMAIN: voice.enjoys.in
@@ -315,7 +316,7 @@ services:
     container_name: callnet-web
     logging: *default-logging
     ports:
-      - "4500:4500" # Next.js frontend
+      - "127.0.0.1:4500:4500" # Next.js frontend — public via Caddy only
     environment:
       # Runtime config injected into public/runtime-config.js at container start.
       # Point the browser at the public Caddy domain (must match prod/Caddyfile:
@@ -332,7 +333,7 @@ services:
       # httpOnly cookie). MUST match the go-api/api JWT_SECRET above so prod
       # fully verifies token signatures; without it the web falls back to an
       # unverified decode. NOT exposed to the browser (no PUBLIC_ prefix).
-      JWT_SECRET: change-this-to-a-secure-random-string
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in docker/.env}
     depends_on:
       - go-api
     networks:
@@ -351,9 +352,6 @@ networks:
         - subnet: 10.89.0.0/24
 
 volumes:
-  freeswitch-sounds:
-  freeswitch-recordings:
-  tele-conf:
   callnet-pgdata:
   callnet-valkeydata:
   callnet-recordings:
